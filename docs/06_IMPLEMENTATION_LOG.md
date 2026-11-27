@@ -297,3 +297,62 @@ Tradeoff:
 The 5-minute probe is still an arbitrary signal with no claimed edge. It is calibrated to produce decisions in a short session so the risk loop is exercised; its PnL is a plumbing diagnostic, not evidence of profitability.
 
 Next step: restart the full 15-minute session with the corrected probe.
+
+## 11. Full 15-Minute Live Paper Session
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 11 |
+| Local time | 2026-11-27T12:47:05+03:30 |
+| UTC time | 2026-11-27T09:17:05Z |
+| Run window | 2026-11-27T12:32:03.716+03:30 to 12:47:05.650+03:30 (901.934 s) |
+| Command | `/usr/bin/python3.12 hyperliquid_paper.py --duration 900 --poll-sec 2 --out-dir live_run` |
+
+Observed results:
+
+- 448 live book ticks and 461 audit events; no fetch errors.
+- 130 closed daily candles seeded 129 returns. Seeded `sigma_fast=0.009807`, `sigma_slow=0.017131`.
+- `sigma_eff` stayed in `0.03402–0.03420` daily, dominated by the 3% `vol_floor` after the stress multiplier.
+- Spread: median `0.1620 bps`, p95 `0.1621 bps`, max `4.0484 bps`, mean `0.1808 bps`.
+- Book latency: median `688.2 ms`, p95 `938.9 ms`, max `1175.0 ms`.
+- Stress multiplier: `1.134–1.140`, median `1.138`. Last context: funding `0.0000125/hour` (`10.95%` annualized), OI `34,553.3 BTC`, daily volume `$2.066B`, OI/volume `1.032`.
+- Six evaluations: three entries (`RESIZE`, `CAPPED_BY_S_STRUCT`) and three exits (`ALLOW`, `REDUCE_ONLY_ALWAYS_ALLOWED`).
+- Entry `S_price`: `19.51`, `19.48`, `19.47`; entry `S_struct`: `0.30` each. Requested notional `$29,987.22` was reduced to `$8,996.16` (70.0% shaved).
+- Three round trips, all net losses: gross `-$2.67`, fees `$8.99`, net `-$11.67`. Win rate `0/3`; max drawdown `0.117%`; final equity `$9,988.33`; floor `$8,000.00`.
+- Exit reasons: two `MAX_HOLD`, one `MOMENTUM_FLIP`. The position was flat at the end, so the end-of-run close path was not triggered.
+- No stale rejects, reconciliation halts, or Canary events.
+- Forensics verified the chain with head `a419a72e08b1cc21d55d4960e7b2a97f016857d736d9111a9319e3135215ece2`.
+- The summary's tamper test modified one fill and detected it at line 200. A separate manual tamper copy reproduced the detection.
+- Artifact SHA-256: audit `2e29750f3c4df630267025b0edf2056abda2aa96d9afe64119a93f2d5aa2961d`, ticks `894336d210b2a2c6a49af12dd8d38f448cb9b2be14206293ea46d9602ca24a89`, summary `6f27c0335ad2c8ab45769080a52f2bbf00e5ff767b78b13a2cd9c426f6c85ab9`.
+
+Interpretation:
+
+- The live adapter drove the real sidecar, core, and forensics loop with public data only.
+- The structural cap bound before the price cap: at the approved $3,000 size, `S_price` was about 19.5; at the requested $10,000 size it would have been about 5.9 and `S_price` would have bound instead.
+- The three losses are a friction observation, not an edge result. The sample is three trades in one regime.
+- The summary's `s_price_on_decisions` aggregate includes three reduce-only `Infinity` values, so its median prints as `Infinity`. Entry-only values are reported above and in the audit report.
+
+Next step: write the candid audit report and update the empirical findings document.
+
+## 12. Final Audit Report and Evidence Commit
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 12 |
+| Local time | 2026-11-27T12:53:49+03:30 |
+| UTC time | 2026-11-27T09:23:49Z |
+| Checkpoint | `docs(audit): add live paper report and evidence` |
+
+Actions:
+
+- Added `LIVE_AUDIT_REPORT.md` with the verified invariants, ranked findings and tradeoffs, adapter design, live metrics, forensics result, and explicit non-claims.
+- Added Experiment 11 to `docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`.
+- Committed the full-run artifacts under `live_run/` and linked the report from the README.
+- Kept the aborted 30-second attempt out of the repository; it remains in `/tmp/live_run_aborted_20261127_1230` for inspection.
+
+Checks:
+
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- `/usr/bin/python3.12 forensics.py live_run/audit.jsonl` -> chain verified, 461 events, 6 evaluations, net realized PnL `-$11.67`.
+- Manual tamper copy -> `TAMPERED at line #200`.
+- `git status --short` -> clean after the evidence commit.

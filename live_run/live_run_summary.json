@@ -1,0 +1,234 @@
+{
+  "run": {
+    "started_local": "2026-11-27T12:32:03.715983+03:30",
+    "started_utc": "2026-11-27T09:02:03.715983+00:00",
+    "ended_local": "2026-11-27T12:47:05.649776+03:30",
+    "ended_utc": "2026-11-27T09:17:05.649776+00:00",
+    "requested_duration_sec": 900.0,
+    "actual_duration_sec": 901.934,
+    "coin": "BTC",
+    "strategy_id": "paper_btc_momentum",
+    "venue": "hyperliquid",
+    "collateral": "USDC",
+    "endpoint": "https://api.hyperliquid.xyz/info",
+    "public_read_only": true,
+    "private_keys_used": false,
+    "real_orders_placed": false,
+    "error": null
+  },
+  "initialization": {
+    "closed_daily_candles": 130,
+    "daily_returns": 129,
+    "candle_latency_ms": 970.776,
+    "exchange_status": {
+      "specialStatuses": null,
+      "time": 1795770122361,
+      "_latency_ms": 867.1787790372036
+    },
+    "sigma_fast": 0.0098072524,
+    "sigma_slow": 0.0171312475
+  },
+  "config": {
+    "min_s_price": 10.0,
+    "max_s_struct": 0.3,
+    "initial_floor_ratio": 0.8,
+    "vol_floor": 0.03,
+    "hedge_alpha": 0.25,
+    "lease_ttl_sec": 30.0,
+    "max_recon_drift": 0.02,
+    "canary_ratio": 0.05,
+    "canary_unlock_ret": 0.12,
+    "canary_unlock_trades": 15,
+    "canary_unlock_sec": 86400.0,
+    "max_slippage_vol_mult": 0.5,
+    "config_timelock_sec": 86400.0
+  },
+  "paper_assumptions": {
+    "taker_fee_bps_per_side": 5.0,
+    "lookback_sec": 300.0,
+    "max_hold_sec": 120.0,
+    "poll_sec": 2.0,
+    "context_refresh_sec": 10.0,
+    "horizon_days": 1.0,
+    "fill_model": "displayed L2 book VWAP; partial fill when displayed depth is insufficient",
+    "funding_payments": "not simulated",
+    "stress_neutral_fields": {
+      "spread_vs_normal": 1.0,
+      "liq_wall_dist_pct": 0.15
+    }
+  },
+  "market": {
+    "spread_bps": {
+      "n": 448,
+      "min": 0.161764,
+      "median": 0.161992,
+      "p95": 0.162136,
+      "max": 4.048419,
+      "mean": 0.180764
+    },
+    "book_latency_ms": {
+      "n": 448,
+      "min": 490.395,
+      "median": 688.2105,
+      "p95": 938.856,
+      "max": 1174.95,
+      "mean": 707.753225
+    },
+    "market_stress_mult": {
+      "n": 448,
+      "min": 1.134,
+      "median": 1.138,
+      "p95": 1.14,
+      "max": 1.14,
+      "mean": 1.137915
+    },
+    "last_context": {
+      "coin": "BTC",
+      "received_at": 1795771025.2318947,
+      "mark_px": 61732.0,
+      "mid_px": 61729.5,
+      "funding_hourly": 1.25e-05,
+      "abs_funding_annual": 0.10950000000000001,
+      "open_interest": 34553.2860799999,
+      "day_notional_volume": 2066043603.0193624,
+      "oi_to_volume": 1.0324290606322521,
+      "stress_mult": 1.136,
+      "latency_ms": 930.6663899915293
+    }
+  },
+  "risk": {
+    "sigma_eff": {
+      "n": 448,
+      "min": 0.03402,
+      "median": 0.03414,
+      "p95": 0.0342,
+      "max": 0.0342,
+      "mean": 0.034137
+    },
+    "s_price_on_decisions": {
+      "n": 6,
+      "min": 19.47,
+      "median": "Infinity",
+      "p95": "Infinity",
+      "max": "Infinity",
+      "mean": "Infinity"
+    },
+    "s_struct_on_decisions": {
+      "n": 6,
+      "min": 0.0,
+      "median": 0.15,
+      "p95": 0.3,
+      "max": 0.3,
+      "mean": 0.15
+    },
+    "ticks": 448,
+    "canary_events": 0,
+    "stale_rejects": 0,
+    "recon_halts": 0,
+    "final_sleeve_equity": 9988.33430323,
+    "final_canary": false,
+    "final_floor": 8000.0
+  },
+  "trades": {
+    "count": 3,
+    "wins": 0,
+    "win_rate": 0.0,
+    "gross_pnl": -2.67091993,
+    "fees": 8.99477683,
+    "net_pnl": -11.66569677,
+    "mean_return_pct": -0.129663,
+    "max_drawdown_pct": 0.116657,
+    "open_position": null,
+    "records": [
+      {
+        "side": "long",
+        "entry_ts": "2026-11-27T12:38:38.763716+03:30",
+        "exit_ts": "2026-11-27T12:40:41.422206+03:30",
+        "hold_sec": 122.658,
+        "entry_price": 61796.0,
+        "exit_vwap": 61740.0,
+        "entry_notional": 3000.0,
+        "exit_notional": 2997.281377,
+        "entry_slippage_bps": 0.080912,
+        "exit_slippage_bps": 3.96668,
+        "gross_pnl": -2.71862256,
+        "fees": 2.99864069,
+        "net_pnl": -5.71726325,
+        "return_pct": -0.190575,
+        "exit_reason": "MAX_HOLD",
+        "partial_exit_fills": 1
+      },
+      {
+        "side": "short",
+        "entry_ts": "2026-11-27T12:42:37.369237+03:30",
+        "exit_ts": "2026-11-27T12:44:40.802031+03:30",
+        "hold_sec": 123.433,
+        "entry_price": 61718.0,
+        "exit_vwap": 61684.0,
+        "entry_notional": 2998.28,
+        "exit_notional": 2996.628269,
+        "entry_slippage_bps": -1.539496,
+        "exit_slippage_bps": -0.891562,
+        "gross_pnl": 1.65173078,
+        "fees": 2.99745413,
+        "net_pnl": -1.34572336,
+        "return_pct": -0.044883,
+        "exit_reason": "MAX_HOLD",
+        "partial_exit_fills": 1
+      },
+      {
+        "side": "short",
+        "entry_ts": "2026-11-27T12:44:43.651446+03:30",
+        "exit_ts": "2026-11-27T12:45:51.928590+03:30",
+        "hold_sec": 68.277,
+        "entry_price": 61676.0,
+        "exit_vwap": 61709.0,
+        "entry_notional": 2997.88,
+        "exit_notional": 2999.484028,
+        "entry_slippage_bps": 1.215884,
+        "exit_slippage_bps": -0.891201,
+        "gross_pnl": -1.60402815,
+        "fees": 2.99868201,
+        "net_pnl": -4.60271016,
+        "return_pct": -0.153532,
+        "exit_reason": "MOMENTUM_FLIP",
+        "partial_exit_fills": 1
+      }
+    ]
+  },
+  "forensics": {
+    "total_events": 461,
+    "total_evaluations": 6,
+    "actions": {
+      "RESIZE": 3,
+      "ALLOW": 3
+    },
+    "reasons": {
+      "CAPPED_BY_S_STRUCT": 3,
+      "REDUCE_ONLY_ALWAYS_ALLOWED": 3
+    },
+    "total_desired_notional": 29987.22,
+    "total_approved_notional": 8996.16,
+    "risk_shaved_pct": 70.0,
+    "realized_pnl_total": -11.67,
+    "canary_triggers": 0,
+    "recon_halts": 0,
+    "stale_rejects": 0,
+    "config_loosen_attempts": 0,
+    "config_tighten_count": 0,
+    "chain_valid": true,
+    "head_hash": "a419a72e08b1cc21d55d4960e7b2a97f016857d736d9111a9319e3135215ece2",
+    "tamper_line": null
+  },
+  "tamper_test": {
+    "method": "modified_fill",
+    "detected": true,
+    "tamper_line": 200
+  },
+  "artifacts": {
+    "state": "live_run/state.json",
+    "audit": "live_run/audit.jsonl",
+    "ticks": "live_run/ticks.jsonl",
+    "summary": "live_run/live_run_summary.json"
+  }
+}

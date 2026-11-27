@@ -1,0 +1,40 @@
+[paper] 2026-11-27T12:32:04.610815+03:30 mid=61788.50 spread=0.162bps stress=1.138 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:32:35.133590+03:30 mid=61761.50 spread=0.162bps stress=1.138 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:33:05.141470+03:30 mid=61765.50 spread=0.162bps stress=1.138 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:33:35.722712+03:30 mid=61729.50 spread=0.162bps stress=1.138 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:34:07.804695+03:30 mid=61729.50 spread=0.162bps stress=1.136 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:34:37.910936+03:30 mid=61767.50 spread=0.162bps stress=1.134 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:35:09.755178+03:30 mid=61771.50 spread=0.162bps stress=1.139 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:35:39.856410+03:30 mid=61754.50 spread=0.162bps stress=1.139 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:36:12.014086+03:30 mid=61736.50 spread=0.162bps stress=1.139 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:36:43.654848+03:30 mid=61739.50 spread=0.162bps stress=1.138 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:37:13.760226+03:30 mid=61753.50 spread=0.162bps stress=1.138 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:37:43.968156+03:30 mid=61764.50 spread=0.162bps stress=1.139 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:38:15.812727+03:30 mid=61795.50 spread=0.162bps stress=1.139 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T12:38:46.532224+03:30 mid=61811.50 spread=0.162bps stress=1.139 equity=9999.25 position=long trades=0
+[paper] 2026-11-27T12:39:17.265614+03:30 mid=61801.50 spread=0.162bps stress=1.140 equity=9998.77 position=long trades=0
+[paper] 2026-11-27T12:39:47.458645+03:30 mid=61809.50 spread=0.162bps stress=1.140 equity=9999.16 position=long trades=0
+[paper] 2026-11-27T12:40:17.665669+03:30 mid=61771.50 spread=0.162bps stress=1.139 equity=9997.31 position=long trades=0
+[paper] 2026-11-27T12:40:49.409430+03:30 mid=61707.50 spread=0.162bps stress=1.138 equity=9994.28 position=flat trades=1
+[paper] 2026-11-27T12:41:19.514914+03:30 mid=61740.50 spread=0.162bps stress=1.139 equity=9994.28 position=flat trades=1
+[paper] 2026-11-27T12:41:49.517843+03:30 mid=61728.50 spread=0.162bps stress=1.138 equity=9994.28 position=flat trades=1
+[paper] 2026-11-27T12:42:21.409394+03:30 mid=61728.50 spread=0.162bps stress=1.138 equity=9994.28 position=flat trades=1
+[paper] 2026-11-27T12:42:53.431047+03:30 mid=61710.50 spread=0.162bps stress=1.138 equity=9993.15 position=short trades=1
+[paper] 2026-11-27T12:43:24.046465+03:30 mid=61722.50 spread=0.162bps stress=1.138 equity=9992.56 position=short trades=1
+[paper] 2026-11-27T12:43:54.341747+03:30 mid=61708.50 spread=0.162bps stress=1.138 equity=9993.25 position=short trades=1
+[paper] 2026-11-27T12:44:24.937407+03:30 mid=61701.50 spread=0.162bps stress=1.138 equity=9993.59 position=short trades=1
+[paper] 2026-11-27T12:44:55.589084+03:30 mid=61676.50 spread=0.162bps stress=1.137 equity=9991.41 position=short trades=2
+[paper] 2026-11-27T12:45:26.312085+03:30 mid=61680.50 spread=0.162bps stress=1.136 equity=9991.22 position=short trades=2
+[paper] 2026-11-27T12:45:58.043296+03:30 mid=61701.50 spread=0.162bps stress=1.135 equity=9988.33 position=flat trades=3
+[paper] 2026-11-27T12:46:28.574334+03:30 mid=61728.50 spread=0.162bps stress=1.136 equity=9988.33 position=flat trades=3
+[paper] 2026-11-27T12:47:00.202666+03:30 mid=61731.50 spread=0.162bps stress=1.136 equity=9988.33 position=flat trades=3
+=== POST-FLIGHT RISK FORENSICS ===
+Audit Hash Chain        : VERIFIED (head=a419a72e08b1...)
+Total Audit Events      : 461 (6 trade evaluations)
+Action Breakdown        : {'RESIZE': 3, 'ALLOW': 3}
+Top Gate Reasons        : {'CAPPED_BY_S_STRUCT': 3, 'REDUCE_ONLY_ALWAYS_ALLOWED': 3}
+Notional Requested/Appr : $29,987.22 -> $8,996.16 (70.0% risk shaved)
+Net Realized PnL        : $-11.67
+Infra / Health Alerts   : stale_rejects=0, recon_halts=0, canary_evals=0
+Operator Discipline     : loosen_attempts(timelocked)=0, tighten_applied=0
+Saved paper-run summary to live_run/live_run_summary.json

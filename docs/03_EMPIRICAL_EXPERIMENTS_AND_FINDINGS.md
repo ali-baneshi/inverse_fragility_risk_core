@@ -145,3 +145,32 @@ Initial position: `10 ETH @ $1,000 = $10,000` collateral, `$7,000` debt (**`$3,0
 | **3. True Deep Crash (`-45%` gap)** | **`-$1,606`** *(Bad Debt!)* | `$120` | **`$120`** |
 
 **Key Finding:** Applying our core principle (**Fail-Safe Asymmetry**) to soft liquidation eliminated *both* catastrophic failure modes (Hard Liquidation's `-$1,606` bad debt AND Symmetric Soft Liquidation's `-$722` sawtooth wipeout), achieving zero bad debt across all three regimes.
+
+---
+
+## Experiment 11 — Live Public-Data Paper Session (Hyperliquid BTC, 15 Minutes)
+
+**Date:** 2026-11-27, 12:32:03–12:47:05 local time (09:02:03–09:17:05 UTC).
+**Data:** Public, unauthenticated Hyperliquid `info` endpoint. 130 closed daily candles seeded volatility; live L2 book polled every 2 seconds; funding and open interest refreshed every 10 seconds.
+**Execution model:** Displayed-L2 VWAP on the tick after the decision, 5 bps taker fee per side, long entry/short exit at asks, short entry/long exit at bids. No mid-price fills. No private keys or real orders.
+
+The probe was a 5-minute momentum signal entering when the move exceeded `2 * fee_bps + spread_bps`. It was a plumbing exercise, not a claimed edge.
+
+| Result | Value |
+| :--- | :--- |
+| Book ticks / audit events | 448 / 461 |
+| Trade evaluations | 6 (3 entries, 3 reduce-only exits) |
+| Entry `S_price` | 19.51, 19.48, 19.47 (minimum 10.0) |
+| Entry `S_struct` | 0.30, 0.30, 0.30 (cap 0.30) |
+| `σ_eff` | 3.402%–3.420% daily |
+| Seeded `σ_fast` / `σ_slow` | 0.981% / 1.713% |
+| Spread | median 0.162 bps, max 4.048 bps |
+| Book latency | median 688 ms, p95 939 ms |
+| Stress multiplier | 1.134–1.140 |
+| Requested → approved notional | $29,987 → $8,996 (70.0% shaved) |
+| Trades | 3, 0 wins, gross −$2.67, fees $8.99, net −$11.67 |
+| Max drawdown | 0.117% |
+| Final equity / floor | $9,988.33 / $8,000.00 |
+| Forensics | SHA-256 chain verified; modified fill detected at line 200 |
+
+**Key Finding:** The live loop worked end to end, and the structural cap did the work: every entry was resized from roughly the full sleeve to about $3,000 because `S_struct` reached 30%. `S_price` was about 19.5 at the approved size, so it was not binding. All three round trips lost money after real spread and fees; the second trade had positive gross PnL and still lost after the round trip. This is a plumbing and friction observation, not evidence of an edge. The 15-minute window contained no crash, the stress multiplier was stable near 1.14, and `σ_eff` was dominated by the 3% volatility floor rather than the measured daily candles. The run cannot establish profitability, tail resilience, or fill realism beyond displayed depth.

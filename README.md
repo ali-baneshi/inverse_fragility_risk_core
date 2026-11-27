@@ -116,6 +116,7 @@ Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md
 - [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Complete Monte Carlo results across all 10 studies (Canary Unlock, FTX collapse, isolated sleeves, Convex+Concave pairing, blind rebalance trap, Limit adverse selection, 5-year Cold Vault sweep, AMM LVR auctions, and Asymmetric Hysteresis soft liquidations).
 - [**04 — Research, Execution & DeFi Playbook**](docs/04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) — Forced-flow structural edges, dark-forest microstructure survival, 5-stage anti-self-deception research loop, and DeFi systemic risk checklist.
 - [**05 — API, CLI & Operations Guide**](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md) — Full module map, `RiskConfig` parameters, Python API, Sidecar HTTP schema, CLI commands, operational runbook, and boundaries.
+- [**Live Public-API Audit Report**](LIVE_AUDIT_REPORT.md) — Dated Hyperliquid BTC paper session, ranked audit findings and tradeoffs, live metrics, SHA-256 chain verification, and explicit non-claims.
 - [**MANIFESTO.md**](MANIFESTO.md) — Condensed first-principles manifesto in Persian.
 
 ---
