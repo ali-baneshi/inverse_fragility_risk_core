@@ -657,3 +657,33 @@ Checks:
 
 - `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including a normal exit with a 10% adverse next-tick gap that triggers Reality-Gap Canary, a stale exit that refreshes its reference and records delay, end-of-run decision recording, evaluation-count equality, and last-mid recovery from a trailing error tick.
 - `python3 run_all.py` -> all nine suites passed.
+
+## 23. Second-Round Audit Phase 4 — Supporting Adapters and Solidity Blueprint
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 23 |
+| Local time | 2026-11-27T16:33:31+0330 |
+| UTC time | 2026-11-27T13:03:31Z |
+| Checkpoint | `fix(adapters): harden stress, exits, and contract config` |
+
+Discovery:
+
+- `compute_crypto_stress_mult` accepted `NaN` telemetry and invalid `max_mult` bounds, allowing a malformed stress input to fail open.
+- `GuardedExchange.create_order` divided by `expected_price` after calling `RiskCore.evaluate`, so a zero or non-finite price could leak an in-flight reservation.
+- The concave carry sleeve cleared its notional directly instead of using the same audited reduce-only exit path as the trend sleeve.
+- The Solidity activation path emitted `ConfigTightened` for a loosening, had no constructor validation, and did not state the different `isLong` meaning in its reduce-only branch.
+
+Actions:
+
+- Added finite, non-boolean validation for all four telemetry fields and `max_mult`, with `max_mult >= 1.0`.
+- Validated positive finite `expected_price` before evaluation in the guarded adapter.
+- Routed carry exits through `/evaluate` with `reduce_only=True` and then `/fill`, failing visibly on unexpected rejection.
+- Added `ConfigLoosened`, constructor guards for addresses and config ranges, and NatSpec clarifying that Solidity `isLong` identifies the position side on reduce-only calls while Python execution `side` identifies the order side.
+
+Checks:
+
+- `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including invalid telemetry, invalid stress bounds, and invalid adapter prices with no reservation leak.
+- `python3 reference_bot.py` -> completed with 687 audit events, verified chain, 32 evaluations, and no reconciliation or Canary alerts.
+- `python3 run_all.py` -> all nine suites passed.
+- Solidity compilation was not run because the available `forge` executable is not Foundry and no Solidity compiler project is present; the contract change was checked by static inspection.

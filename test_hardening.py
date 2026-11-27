@@ -11,6 +11,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from adapter_example import GuardedExchange, _MockExchange
 from forensics import analyze_audit_log
 from hyperliquid_paper import (
     BookSnapshot,
@@ -28,6 +29,7 @@ from hyperliquid_paper import (
     simulate_market_fill,
     simulate_market_fill_by_qty,
 )
+from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import MAX_BODY_BYTES, SidecarEngine, make_handler
 from xray import run_xray
@@ -602,6 +604,46 @@ def test_xray_rejects_non_finite_and_invalid_parameters() -> None:
             pass
         else:
             raise AssertionError("Invalid X-Ray input was accepted")
+
+
+def test_market_stress_rejects_non_finite_and_invalid_bounds() -> None:
+    telemetry = CryptoMarketTelemetry(1.0, 0.2, 2.0, 0.10)
+    assert 1.0 <= compute_crypto_stress_mult(telemetry) <= 3.0
+    for bad in (
+        CryptoMarketTelemetry(float("nan"), 0.2, 2.0, 0.10),
+        CryptoMarketTelemetry(1.0, float("inf"), 2.0, 0.10),
+        CryptoMarketTelemetry(1.0, 0.2, float("nan"), 0.10),
+        CryptoMarketTelemetry(1.0, 0.2, 2.0, float("inf")),
+    ):
+        try:
+            compute_crypto_stress_mult(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Invalid telemetry was accepted: {bad}")
+    for bad_max in (0.99, float("nan"), True):
+        try:
+            compute_crypto_stress_mult(telemetry, bad_max)  # type: ignore[arg-type]
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Invalid max_mult was accepted: {bad_max!r}")
+
+
+def test_adapter_rejects_invalid_expected_price_without_reservation() -> None:
+    core = _fresh_core()
+    exchange = _MockExchange(equity=10000.0)
+    guarded = GuardedExchange(exchange, core, strategy_id="A", venue="venue", collateral="USDC")
+    for bad_price in (0.0, -1.0, float("nan"), float("inf"), True, "100"):
+        try:
+            guarded.create_order(
+                "BTC", "long", desired_notional=100.0, expected_price=bad_price, now=1001.0
+            )
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Invalid expected price was accepted: {bad_price!r}")
+        assert core.in_flight == {}
 
 
 def test_forensics_rejects_unhashed_and_malformed_records() -> None:
@@ -1603,6 +1645,8 @@ def run_hardening_tests() -> None:
     test_duplicate_sleeve_and_invalid_intent()
     test_invalid_config_and_restart_are_fail_closed()
     test_xray_rejects_non_finite_and_invalid_parameters()
+    test_market_stress_rejects_non_finite_and_invalid_bounds()
+    test_adapter_rejects_invalid_expected_price_without_reservation()
     test_forensics_rejects_unhashed_and_malformed_records()
     test_sidecar_stress_passthrough_and_fill_audit()
     test_sidecar_refuses_tampered_audit_and_rejected_inputs()

@@ -210,7 +210,39 @@ def run_reference_bot() -> None:
                     now=now + 5,
                 )
                 if daily_fund <= 0 or stress_mult > 2.2:
-                    carry_notional = 0.0  # cleanly exit carry before extreme stress
+                    code, dec = engine.handle(
+                        "/evaluate",
+                        {
+                            "intent": {
+                                "strategy_id": "carry_concave",
+                                "asset": "BTC_CARRY",
+                                "venue": "okx",
+                                "collateral": "USDT",
+                                "side": "short",
+                                "desired_notional": carry_notional,
+                                "horizon_days": 1.0,
+                                "reduce_only": True,
+                            }
+                        },
+                        now=now + 6,
+                    )
+                    if code != 200 or dec["action"] != "ALLOW":
+                        raise RuntimeError(f"carry exit evaluation rejected: {dec}")
+                    code, fill = engine.handle(
+                        "/fill",
+                        {
+                            "strategy_id": "carry_concave",
+                            "realized_pnl": 0.0,
+                            "raw_return": 0.0,
+                            "is_close": True,
+                            "counts_for_canary": True,
+                            "side": "short",
+                        },
+                        now=now + 7,
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"carry exit fill rejected: {fill}")
+                    carry_notional = 0.0
             elif daily_fund * 365.0 > 0.15 and stress_mult < 1.8:
                 desired_c = engine.core.sleeves["carry_concave"].equity
                 _, dec = engine.handle(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -74,6 +75,14 @@ class GuardedExchange:
         now: Optional[float] = None,
     ) -> Dict[str, Any]:
         ts = now if now is not None else time.time()
+        if (
+            isinstance(expected_price, bool)
+            or not isinstance(expected_price, (int, float))
+            or not math.isfinite(float(expected_price))
+            or float(expected_price) <= 0.0
+        ):
+            raise ValueError("expected_price must be finite and positive")
+        expected_price = float(expected_price)
         intent = TradeIntent(
             strategy_id=self.strategy_id,
             asset=asset,

@@ -38,6 +38,7 @@ contract ExAnteRiskGuard {
     event TradeApproved(address indexed venue, bytes32 indexed asset, bool isLong, uint256 notional, bool reduceOnly);
     event ConfigTightened(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps);
     event ConfigLoosenQueued(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps, uint256 activatesAt);
+    event ConfigLoosened(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps);
     event VaultSwept(address indexed coldVault, uint256 amount, uint256 newFloor);
 
     error Unauthorized();
@@ -46,6 +47,7 @@ contract ExAnteRiskGuard {
     error StructuralBulkheadBreached();
     error PriceSurvivalBreached();
     error TimelockNotReady();
+    error InvalidConfig();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert Unauthorized();
@@ -66,6 +68,15 @@ contract ExAnteRiskGuard {
         uint256 _volFloorBps,
         uint256 _maxOracleAge
     ) {
+        if (
+            _coldVault == address(0)
+                || _operator == address(0)
+                || _minSPrice == 0
+                || _maxStructBps == 0
+                || _maxStructBps > BPS
+                || _volFloorBps == 0
+                || _maxOracleAge == 0
+        ) revert InvalidConfig();
         owner = msg.sender;
         coldVault = _coldVault;
         operator = _operator;
@@ -113,7 +124,7 @@ contract ExAnteRiskGuard {
         maxStructBps = pendingMaxStructBps;
         volFloorBps = pendingVolFloorBps;
         hasPendingConfig = false;
-        emit ConfigTightened(minSPrice, maxStructBps, volFloorBps);
+        emit ConfigLoosened(minSPrice, maxStructBps, volFloorBps);
     }
 
     /// @notice Ex-Ante Survival Gate called by off-chain bot before routing a trade.
@@ -125,6 +136,8 @@ contract ExAnteRiskGuard {
     ///      aggregate can remain inflated or be zeroed prematurely. A production guard needs a
     ///      position registry keyed by venue/asset (or signed exposure deltas) so reductions use
     ///      the same sigma that was added at entry.
+    ///      For `reduceOnly`, `isLong` identifies the position side being reduced. This differs
+    ///      from Python `RiskCore`, where `side` identifies the execution order side.
     function checkAndRecordTrade(
         address venue,
         bytes32 asset,
