@@ -105,7 +105,18 @@ sweep = core.suggest_vault_sweep("trend_A", sweep_ratio=0.40, trigger_pct=0.10)
 if sweep > 0:
     # Execute withdrawal externally to cold wallet, then record flow:
     core.record_capital_flow("trend_A", -sweep, is_vault_sweep=True)
+
+# 5. Validate an intent at a boundary without evaluating it (public contract)
+core.validate_intent(TradeIntent(...))  # raises ValueError on malformed input
 ```
+
+Contract notes for the frozen `v0.2.0` core:
+
+- `total_equity` between snapshots is conservative: `sum(equity + min(0.0, unrealized_pnl))`. Unrealized losses shrink capacity immediately; unconfirmed unrealized gains never inflate it. Reconciliation inside `on_snapshot` still compares the exact marked ledger against confirmed equity.
+- Entering or restarting Canary uses `max(last_snapshot_ts, fill_timestamp)`, so an old heartbeat can never backdate `canary_entered_at` and collapse the wall-time unlock gate to seconds.
+- `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
+- `suggest_vault_sweep` rejects non-finite values, `sweep_ratio` outside `(0, 1]`, and negative `trigger_pct`.
+- `RiskCore.load_state` raises `ValueError` for any structural violation (non-object root, non-dict `cfg`/`sleeves`/`vols`, non-dict entries, malformed or unactivated `pending_cfg`).
 
 ---
 
@@ -129,6 +140,8 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
 
 The HTTP handler always supplies `time.time()` to `SidecarEngine.handle(route, body, now=...)`. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
+
+Every audit append creates the audit parent directory if needed, then `flush()` + `os.fsync()` before returning, matching the atomic state write's crash durability.
 
 ---
 
@@ -169,11 +182,11 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 | Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, and neutral `spread_vs_normal` / `liq_wall_dist_pct` inputs. |
 | Decision | A 5-minute momentum probe triggers a `TradeIntent` when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a conservative floor for the short probe horizon; it is passed explicitly to the core and telemetry. |
 | Paper fill | Walk displayed L2 levels for a VWAP; entries are sized by approved notional, exits by target quantity. Partial exits keep a pending exit active and retry on subsequent ticks. Long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. Entry and exit `levels_consumed` are persisted on trades and tick actions. |
-| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time. A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops lease renewal. A pending entry older than `--stale-action-sec` expires; stale exits refresh their decision reference and still execute as `reduce_only`. |
+| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time from `LocalMonotonicClock` (wall anchor + `time.monotonic`), so an NTP step-back cannot reject the session's own snapshots. A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops lease renewal. A pending entry older than `--stale-action-sec` expires; stale exits refresh their decision reference and still execute as `reduce_only`. |
 | HTTP | `http.client` keeps the TLS connection alive between polls. HTTP 429, 5xx, malformed JSON, and transient network errors retry with exponential backoff (`--max-retries`, `--backoff-base-sec`, `--backoff-max-sec`). Request, retry, and reconnect counts are in the summary. |
 | Exit | Momentum flip, `--max-hold-sec` maximum hold, or end of run; exits are `reduce_only`. If the end-of-run book cannot be fetched or displayed depth is insufficient, the position stays open and the summary reports it. |
 
-Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check.
+Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `live_run_v4`.
 
 Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge. The independent broker ledger makes `recon_mismatch` a genuine cross-check, but a zero gap only proves the paper fills and fees were recorded consistently; it does not prove exchange truth.
 
@@ -185,6 +198,7 @@ Limitations of this runner: it does not simulate funding payments, queue positio
 - **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, inspect the exchange for unrecorded withdrawals, funding payments, or manual trades; resolve via `/capital_flow` or sleeve adjustment before posting the next `/snapshot`.
 - **Audit Integrity:** `SidecarEngine` verifies the existing `audit.jsonl` chain before appending. A tampered or structurally invalid log causes startup to fail closed. `forensics.py` requires `hash` and `prev_hash` on every non-empty record and reports missing hashes or malformed JSON as tampering.
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.
+- **State Loading:** `RiskCore.load_state` validates the JSON shape before restoring anything and raises `ValueError` on a non-object root, missing or non-dict `cfg`/`sleeves`/`vols`, non-dict entries, or a `pending_cfg` without a finite activation time.
 - **Sleeve Registration:** `register_sleeve` rejects an existing strategy ID. It never resets an existing floor, Canary state, or vault high-water mark.
 - **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the core's monotonic high-water mark. The sidecar uses server time for HTTP requests; in-process adapters should pass monotonic local receive time and record exchange timestamps separately. Canary elapsed time and pending-config activation advance only with confirmed snapshots.
 - **CLI Audit Boundary:** `cli.py eval` is intentionally non-audited. It is useful for deterministic checks and state transitions, but it is not a substitute for the sidecar's append-only audit trail.

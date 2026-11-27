@@ -57,11 +57,11 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 
 ## Quickstart (Zero External Dependencies — Python 3.10+)
 
-### 1. Run the Complete 9-Suite Verification Runner
+### 1. Run the Complete 10-Suite Verification Runner
 ```bash
 python3 run_all.py
 ```
-Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 5,000-step adversarial invariant fuzzer (populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks), focused core hardening regressions, the deterministic fault-injection drill, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, and Sidecar `SHA-256` tamper-detection tests.
+Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 5,000-step adversarial invariant fuzzer (populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks), focused core hardening regressions, the deterministic fault-injection drill, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, Sidecar `SHA-256` tamper-detection tests, and the offline Path A real-data research harness.
 
 ### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
 ```bash
@@ -98,12 +98,19 @@ python3 reference_bot.py
 python3 pipeline_demo.py
 ```
 
+### 5b. Path A — Real-Data Structural-Edge Research (Offline, Reproducible)
+```bash
+python3 research/fetch_public_data.py --verify   # committed snapshot, SHA-256 manifest
+python3 research/strategy_research.py            # 5-stage study on real Hyperliquid data
+```
+`research/` is separate from the frozen core and consumes it only through the `SidecarEngine` contract. The committed snapshot covers BTC, ETH, and SOL daily candles plus hourly funding from 2023-05-12. The current honest outcome is recorded in `research/results/path_a_summary.json`: no trend candidate passed the in-sample gates, and the carry candidate earned only a cold-start Canary plan under `LAB_OVERFIT_RISK`.
+
 ### 6. Live Public-Data Paper Session (Read-Only, No Keys)
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v3
-python3 forensics.py live_run_v3/audit.jsonl
+python3 hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir live_run_v4
+python3 forensics.py live_run_v4/audit.jsonl
 ```
-`hyperliquid_paper.py` is a thin adapter edge for the public Hyperliquid `info` endpoint. It seeds volatility from recent daily candles, polls the live L2 book, computes the optional crypto stress multiplier from funding and open interest, and runs each decision through the real `SidecarEngine` / `RiskCore` / `Forensics` loop. Paper fills walk the displayed book, pay a taker fee on each side, and are executed on the next tick rather than at the decision mid. Normal exits measure slippage against the decision-tick mid; only exits delayed past `--stale-action-sec` refresh to the current book. An independent paper-broker cash ledger, updated only by fills, fees, and injected drift, supplies reconciliation equity; it is never read back from `RiskCore.sleeves`. Entry and exit `levels_consumed` are persisted on trades. `live_run/` is the historical v1 baseline; `live_run_v2/` is the first post-remediation run; `live_run_v3/` is the second-round remediation run. No private keys, authenticated endpoints, or real orders are used. The included momentum probe exists to exercise the risk loop; it is not a claimed edge, and the run is not evidence of profitability or tail resilience.
+`hyperliquid_paper.py` is a thin adapter edge for the public Hyperliquid `info` endpoint. It seeds volatility from recent daily candles, polls the live L2 book, computes the optional crypto stress multiplier from funding and open interest, and runs each decision through the real `SidecarEngine` / `RiskCore` / `Forensics` loop. Paper fills walk the displayed book, pay a taker fee on each side, and are executed on the next tick rather than at the decision mid. Normal exits measure slippage against the decision-tick mid; only exits delayed past `--stale-action-sec` refresh to the current book. An independent paper-broker cash ledger, updated only by fills, fees, and injected drift, supplies reconciliation equity; it is never read back from `RiskCore.sleeves`. Entry and exit `levels_consumed` are persisted on trades. `live_run/` is the historical v1 baseline; `live_run_v2/` and `live_run_v3/` are the earlier remediation runs; `live_run_v4/` is the 30-minute run against the frozen `v0.2.0` core. Receive time comes from a monotonic local clock so NTP step-backs cannot break a long session, and `exit_slippage_bps` is quantity-weighted across partial exits. No private keys, authenticated endpoints, or real orders are used. The included momentum probe exists to exercise the risk loop; it is not a claimed edge, and the run is not evidence of profitability or tail resilience.
 
 ---
 
@@ -113,10 +120,10 @@ Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md
 
 - [**01 — First Principles & Philosophy**](docs/01_FIRST_PRINCIPLES_AND_PHILOSOPHY.md) — Multiplicative growth, variance drag, Knightian uncertainty, endogenous risk, Statistical Fog, Lab Error, Smooth-Line Trap, Inverse Fragility, and the Numéraire Paradox.
 - [**02 — Architecture & Design Tradeoffs**](docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md) — The 4 core design constraints, pruning 12 mechanisms, exact formulas, 6 hardened production traps, SHA-256 audit chains, and on-chain guard architecture.
-- [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Monte Carlo results across 11 studies, with an explicit label on which have executable code in this repository and which are historical design-study summaries.
+- [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Monte Carlo results across the design studies, the Path A real-data study, and the live paper sessions, with an explicit label on which have executable code in this repository and which are historical design-study summaries.
 - [**04 — Research, Execution & DeFi Playbook**](docs/04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) — Forced-flow structural edges, dark-forest microstructure survival, 5-stage anti-self-deception research loop, and DeFi systemic risk checklist.
 - [**05 — API, CLI & Operations Guide**](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md) — Full module map, `RiskConfig` parameters, Python API, Sidecar HTTP schema, CLI commands, operational runbook, and boundaries.
-- [**Live Public-API Audit Report**](LIVE_AUDIT_REPORT.md) — Dated Hyperliquid BTC paper sessions (v1 baseline, v2 first remediation, v3 second-round remediation), ranked audit findings and tradeoffs, live metrics, SHA-256 chain verification, and explicit non-claims.
+- [**Live Public-API Audit Report**](LIVE_AUDIT_REPORT.md) — Dated Hyperliquid BTC paper sessions (v1 baseline through v4 against frozen `v0.2.0`), ranked audit findings and tradeoffs, live metrics, SHA-256 chain verification, and explicit non-claims.
 - [**MANIFESTO.md**](MANIFESTO.md) — Condensed first-principles manifesto in Persian.
 
 ---

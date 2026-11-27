@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-27 (Asia/Tehran, UTC+03:30)
 **Repository:** `inverse_fragility_risk_core`
-**Live runs:** v1 2026-11-27 12:32:03–12:47:05 local time (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local time (11:46:16–12:01:18 UTC)
+**Live runs:** v1 2026-11-27 12:32:03–12:47:05 local (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local (11:46:16–12:01:18 UTC); v3 2026-11-27 16:46–17:01 local (13:16–13:31 UTC); v4 2026-11-27 19:08–19:39 local (15:38–16:09 UTC), 30 minutes against the frozen `v0.2.0` core
 **Venue:** Hyperliquid public `info` endpoint, read-only
 **Mode:** Paper execution. No private keys, authenticated endpoints, or real orders.
 
@@ -353,13 +353,81 @@ What v3 could not prove: an edge or profitability (four trades from an arbitrary
 
 ---
 
+## 8. Third-Round Pre-Freeze Remediation, `v0.2.0` Freeze, Path A, and Live v4 (2026-11-27)
+
+### 8.1 Final pre-freeze defects
+
+An independent line-by-line audit of `9201e65` found twelve remaining issues. Each was fixed at the level where the invariant lives, then frozen.
+
+| # | Defect | Fix | Regression test |
+| :--- | :--- | :--- | :--- |
+| 1 | Canary wall-time gate could be backdated to a stale snapshot heartbeat, unlocking in seconds | `on_fill` uses `enter_ts = max(heartbeat, fill timestamp)` for both slippage shocks and floor breaches | `test_canary_stale_snapshot_does_not_unlock_early` |
+| 2 | Unbounded `released_unrealized_pnl` could inflate `total_equity` and `S_struct` capacity | `_sync_total_equity` sums `equity + min(0.0, unrealized_pnl)`; reconciliation keeps the exact marked ledger | `test_conservative_total_equity_blocks_unconfirmed_gain_inflation` |
+| 3 | `suggest_vault_sweep` accepted `NaN`, `sweep_ratio > 1`, negative `trigger_pct` | Explicit finite and range validation raising `ValueError` | `test_suggest_vault_sweep_rejects_invalid_bounds` |
+| 4 | `reduce_only` dust (`0.001`) rounded to `0.0` | Positive sub-cent dust preserved; rounding never exceeds the requested notional | `test_reduce_only_preserves_sub_cent_dust` |
+| 5 | `load_state` raised inconsistent `TypeError`/`KeyError`/`AttributeError` on malformed shapes | Structural validation of root, `cfg`, `sleeves`, `vols`, and `pending_cfg`, all as `ValueError` | `test_load_state_rejects_malformed_shapes` |
+| 6 | `sidecar.py` called a private validator | Public `RiskCore.validate_intent` (private alias retained internally) | `test_public_validate_intent_api` |
+| 7 | `cli.py xray --out` crashed on negative-edge CSVs (`trades_for_95pct_proof = inf`) | Payload normalized through `_json_safe` before strict serialization | `test_cli_xray_negative_edge_writes_strict_json` |
+| 8 | `SidecarEngine._audit` failed when the audit parent directory did not exist, and did not fsync | Parent directory created; `flush()` + `os.fsync()` on every append | `test_sidecar_creates_nested_audit_parent` |
+| 9 | `ExAnteRiskGuard.requestConfigUpdate` accepted zero/oversized safety thresholds | `InvalidConfig()` guard mirroring the constructor | Manual review (no Solidity toolchain in this environment) |
+| 10 | Reference bot double-stepped Canary/EMA on carry exit days | Zero-PnL carry close passes `counts_for_canary=False`; `run_reference_bot(audit_out=...)` exposes the audit trail | `test_reference_bot_carry_exit_does_not_double_step_canary` |
+| 11 | Paper runner: NTP step-backs, unweighted exit slippage, non-finite seed returns, stale default output dir | `LocalMonotonicClock`; quantity-weighted `exit_slippage_bps` with per-fill records; finite seed validation; default `live_run_v4` | `test_paper_quantity_weighted_exit_slippage`, `test_paper_local_clock_survives_wall_clock_step_back`, `test_paper_seed_volatility_rejects_non_finite` |
+| 12 | Tests sent the JSON string `"NaN"` instead of a literal `NaN` token; fuzzer reconciliation assertion was stale | Real HTTP server now receives literal `NaN`/`Infinity`; fuzzer mirrors the non-positive-ledger rule | `test_sidecar_http_boundaries_fail_closed_without_bricking_forensics`, `test_invariants.py` |
+
+`v0.2.0` was tagged at `db5c258` after all ten verification suites passed on a clean tree. From that point `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are frozen; `git diff v0.2.0..HEAD -- risk_core.py sidecar.py forensics.py xray.py` is empty.
+
+### 8.2 Path A real-data study
+
+`research/` holds a committed, SHA-256-manifested Hyperliquid snapshot (2,001 daily candles and 30,526 funding records per coin for BTC/ETH/SOL) and a stdlib-only 5-stage study. Honest outcome: no trend parameter set passed the in-sample gates (every cell's mean turns negative after removing the top three trades), and one carry candidate passed and then earned only `DEPLOY_COLD_START_CANARY` under `LAB_OVERFIT_RISK` (t = 1.65 against an 18-trial noise bar of 3.40). The holdout replay through frozen `v0.2.0` halved trend drawdown (31.4% raw → 14.0% protected) and cut carry exposure. Details and tables are in `docs/03` Experiment 14.
+
+### 8.3 Live v4 metrics (30 minutes, frozen `v0.2.0`)
+
+| Metric | Value |
+| :--- | :--- |
+| Duration | 1,801.6 s, 19:08:48 → 19:38:50 local (15:38:48 → 16:08:50 UTC) |
+| Ticks / valid books | 781 / 780 |
+| Audit events / evaluations | 840 / 28 (`s_struct_on_decisions.n = 28`) |
+| Actions | 14 `RESIZE` (`CAPPED_BY_S_STRUCT`), 14 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
+| Requested → approved notional | $139,611.77 → $41,883.48 (70.0% shaved) |
+| Entry `S_price` | n=14, min 21.79, median 21.955, max 22.22 |
+| `S_struct` on decisions | n=28, median 0.15, max 0.30 |
+| `sigma_eff` | 0.0300 on every tick (3% floor binding) |
+| Spread | median 0.1667 bps, p95 0.6668 bps, max 3.9995 bps |
+| Book / context latency | median 484 ms / 1,320 ms; p95 1,974 ms / 3,973 ms |
+| Stress multiplier | 1.000 throughout |
+| Trades | 14, 1 win, gross −$10.06, fees $41.88, net −$51.94 |
+| Max drawdown | 0.519% |
+| Broker cash / core sleeve / gap | $9,948.05846489 / $9,948.05846489 / $0.00 |
+| HTTP | 942 requests, 5 retries, 5 reconnects |
+| `levels_consumed` | entries 1–7 (mean 1.5), exits 1–2 (mean 1.07) |
+| Forensics | chain verified, head `63b4cac374559f0fbb0fed29da62a652a7c454cfc3288ff15223089b4ed87cb5`; tampered copy detected at line 147 |
+| `sha256sum` | audit `b173940a186dbb6bceeddfd4cd25839bf96574543a1e450c90822c72ead29532`; ticks `5841492ae2dc13459a10fd186075f3a87acefd363089359eec5ecb30b7c6161a`; summary `74cb18c8d4ca5b4f8556fc24cee61c53311f1112168d2394ca5303ae5e7a2db8`; state `336ddd99086810abbb1b43d2bef3177fa18290dc1f0125188273781831b721b9` |
+
+`exit_slippage_bps` for the 14 exits: 2.662407, 1.250010, 0.303446, −2.251670, −0.416663, 0.750244, 3.585335, −1.913016, 0.832044, −2.581505, 2.585466, 0.250156, 0.083374, 0.083335. Each was recomputed independently from `ticks.jsonl` (`decision_mid` and `fill_price` on the exit action) and matches to six decimals, with the sign convention following the execution side. The two 0.083 values are the half-spread of a 0.1667 bps book on ticks where the mid did not move. This is direct evidence that normal exits still measure decision-tick-to-execution-tick slippage and are not flattened to half-spread.
+
+`live_run/`, `live_run_v2/`, and `live_run_v3/` are untouched: `git diff 9201e65..HEAD -- live_run live_run_v2 live_run_v3` is empty.
+
+### 8.4 Explicit non-claims
+
+- The 30-minute window was calm: stress 1.000, `sigma_eff` pinned to the 3% floor, no funding flip, no outage, no frozen book, no Canary event, no reconciliation halt. Those paths are covered only by deterministic drills.
+- Fourteen round trips cannot establish an edge, tail resilience, or profitability. Fees ($41.88) dominated gross PnL (−$10.06).
+- Paper fills assume displayed depth is executable and ignore queue position, hidden liquidity, funding payments, cross-margin, liquidation, and maker rebates.
+- A zero broker-to-core gap proves the paper fills and fees were recorded consistently; it does not prove exchange truth.
+- Path A is one 70/30 split of one window with 18 trials and nine holdout trades per sleeve. The carry result sits inside the statistical fog and the trend result is negative.
+- The audit head hash is run-specific integrity evidence, not a reproducible byte value; only `research/results/path_a_summary.json`'s `metrics_sha256` is deterministic.
+
+---
+
 ## Reproduction
 
 ```bash
-/usr/bin/python3.12 run_all.py
-/usr/bin/python3.12 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v2
-/usr/bin/python3.12 forensics.py live_run_v2/audit.jsonl
-/usr/bin/python3.12 test_fault_injection.py
+python3 run_all.py                      # 10 suites, including the offline Path A harness
+python3 pipeline_demo.py                # baseline out-of-sample replay
+python3 research/fetch_public_data.py --verify
+python3 research/strategy_research.py
+python3 hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir live_run_v4
+python3 forensics.py live_run_v4/audit.jsonl
+python3 test_fault_injection.py
 ```
 
-Artifacts: `live_run/` (v1 historical baseline), `live_run_v2/` (first post-remediation run), and `live_run_v3/` (second-round remediation run), each with `audit.jsonl`, `ticks.jsonl`, `state.json`, `live_run_summary.json`, and `run.log`. The implementation log in `docs/06_IMPLEMENTATION_LOG.md` records the order of work, including the aborted 30-second probe attempt and the corrective commits.
+Artifacts: `live_run/` (v1 historical baseline), `live_run_v2/` (first post-remediation run), `live_run_v3/` (second-round remediation run), and `live_run_v4/` (30-minute run against the frozen `v0.2.0` core). Each holds `audit.jsonl`, `ticks.jsonl`, `state.json`, `live_run_summary.json`, and `run.log`. Earlier runs are kept as historical evidence and are not rewritten. The implementation log in `docs/06_IMPLEMENTATION_LOG.md` records the order of work, including aborted probe attempts and the corrective commits.

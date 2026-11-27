@@ -892,3 +892,34 @@ Non-claims:
 - The window was calm: stress 1.000, `sigma_eff` pinned to the 3% floor, no funding flip, outage, frozen book, Canary event, or reconciliation halt.
 - Fourteen round trips cannot establish an edge; fees dominated gross PnL.
 - Paper fills ignore queue position, hidden liquidity, funding payments, cross-margin, and liquidation.
+
+## 30. Path A Phase 6 — Documentation Reconciliation, Final Verification, and Clean Tree
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 30 |
+| Local time | 2026-11-27T19:50:00+0330 |
+| UTC time | 2026-11-27T16:20:00Z |
+| Checkpoint | `docs(audit): record v0.2.0 freeze, Path A real-data study, and 30m live v4` |
+
+Actions:
+
+- `LIVE_AUDIT_REPORT.md`: header now lists v1–v4 with dates; new Section 8 covers the twelve pre-freeze defects, the `v0.2.0` freeze, the Path A outcome, the full live v4 metrics table (including every `exit_slippage_bps`), the forensics head hash, the tamper line, and the SHA-256 digests; the Reproduction block now uses the 10-suite runner, the research commands, and `live_run_v4`.
+- `docs/03`: added Experiment 14 (Path A real-data 5-stage study with the full IS grids, holdout table, and frozen-core replay) and Experiment 15 (30-minute live v4 session); the executable-vs-historical callout now includes Experiments 14 and 15.
+- `docs/02`: documented the conservative `total_equity`, the Canary `enter_ts` rule, sub-cent `reduce_only` preservation, structural `load_state`/`suggest_vault_sweep` validation, the monotonic local clock, and quantity-weighted exit slippage.
+- `docs/05`: added the public `validate_intent` contract, the conservative equity rule, dust preservation, state-loading validation, audit `fsync`/parent-directory behavior, the monotonic clock, per-fill slippage records, and the new default `--out-dir`.
+- `README.md`: 10-suite runner, Path A quickstart, `live_run_v4` command and artifact history, and updated documentation pointers.
+
+Final verification matrix:
+
+- `python3 run_all.py` -> all 10 suites passed (12 production scenarios, adapter checks, 5,000-step fuzzer, core hardening regressions, fault-injection drills, X-Ray diagnostics, CLI X-Ray, reference bot, sidecar hash chain, Path A harness).
+- `python3 pipeline_demo.py` -> baseline unchanged (raw med $134,729 / protected med $27,872; tail-bomb blocked; overfit scalper in cold-start Canary).
+- `python3 test_invariants.py` -> 5,000 steps, zero invariant violations.
+- `python3 test_fault_injection.py` -> all 7 drills passed.
+- `python3 research/strategy_research.py` -> reran cleanly; committed artifacts restored afterwards so the tree stays clean and the documented `metrics_sha256` still matches.
+- `python3 forensics.py` on `live_run/`, `live_run_v2/`, `live_run_v3/`, `live_run_v4/` -> all four chains verified (heads `a419a72e08b1…`, `209034627b25…`, `d06101128d97…`, `63b4cac37455…`).
+- CLI smoke: negative-edge `xray --out` writes strict JSON (`"Infinity"` string, `deploy=false`); `init`; `eval --reduce-only` with `0.001` returns `ALLOW` and `approved_notional=0.001`.
+- `rg -n "position_side"` -> only the historical log/report prose and the unrelated tick key `open_position_side`.
+- `git diff v0.2.0..HEAD -- risk_core.py sidecar.py forensics.py xray.py` -> empty.
+- `git diff 9201e65..HEAD -- live_run live_run_v2 live_run_v3` -> empty.
+- `git tag -l` -> `v0.2.0` at `db5c258`.
