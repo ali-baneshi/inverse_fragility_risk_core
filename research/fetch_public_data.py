@@ -1,0 +1,297 @@
+"""Fetch a reproducible snapshot of real Hyperliquid public historical data.
+
+Read-only, unauthenticated, standard library only.  The snapshot is written to
+``research/data/`` with a SHA-256 manifest so every later experiment runs
+offline against byte-identical inputs.
+
+    python3 research/fetch_public_data.py            # fetch + write snapshot
+    python3 research/fetch_public_data.py --verify   # re-check manifest only
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.client
+import json
+import math
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+INFO_HOST = "api.hyperliquid.xyz"
+INFO_PATH = "/info"
+COINS = ("BTC", "ETH", "SOL")
+DATA_DIR = Path(__file__).resolve().parent / "data"
+FUNDING_PAGE = 500
+DAY_MS = 86_400_000
+
+
+class _Client:
+    """Single reused TLS connection with reconnect and backoff on transient errors."""
+
+    def __init__(self, retries: int = 6) -> None:
+        self.retries = retries
+        self.conn: Optional[http.client.HTTPSConnection] = None
+        self.requests = 0
+
+    def _connection(self) -> http.client.HTTPSConnection:
+        if self.conn is None:
+            self.conn = http.client.HTTPSConnection(INFO_HOST, timeout=20.0)
+        return self.conn
+
+    def _close(self) -> None:
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            finally:
+                self.conn = None
+
+    def post(self, payload: Dict[str, Any]) -> Any:
+        body = json.dumps(payload).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "inverse-fragility-research/1.0",
+        }
+        last_error: Optional[Exception] = None
+        for attempt in range(self.retries + 1):
+            try:
+                conn = self._connection()
+                conn.request("POST", INFO_PATH, body=body, headers=headers)
+                response = conn.getresponse()
+                raw = response.read()
+                if response.status == 429 or 500 <= response.status < 600:
+                    raise RuntimeError(f"HTTP {response.status}: {raw[:200]!r}")
+                if response.status != 200:
+                    raise RuntimeError(f"HTTP {response.status}: {raw[:200]!r}")
+                self.requests += 1
+                return json.loads(raw.decode("utf-8"))
+            except (OSError, http.client.HTTPException, RuntimeError, json.JSONDecodeError) as exc:
+                last_error = exc
+                self._close()
+                if attempt < self.retries:
+                    time.sleep(min(10.0, 0.5 * 2**attempt))
+                    continue
+                raise
+        raise RuntimeError(f"request failed: {last_error}")
+
+
+_CLIENT = _Client()
+
+
+def _post(payload: Dict[str, Any]) -> Any:
+    return _CLIENT.post(payload)
+
+
+def fetch_daily_candles(coin: str, days: int = 2001) -> List[Dict[str, Any]]:
+    now_ms = int(time.time() * 1000)
+    data = _post(
+        {
+            "type": "candleSnapshot",
+            "req": {
+                "coin": coin,
+                "interval": "1d",
+                "startTime": now_ms - days * DAY_MS,
+                "endTime": now_ms,
+            },
+        }
+    )
+    if not isinstance(data, list):
+        raise ValueError(f"candleSnapshot({coin}) returned a non-list")
+    candles = [
+        candle
+        for candle in data
+        if isinstance(candle, dict) and candle.get("i") == "1d" and int(candle["T"]) <= now_ms
+    ]
+    candles.sort(key=lambda candle: int(candle["t"]))
+    return candles
+
+
+def fetch_funding(coin: str, start_ms: int, end_ms: int) -> List[Dict[str, Any]]:
+    records: List[Dict[str, Any]] = []
+    cursor = start_ms
+    while cursor < end_ms:
+        page = _post(
+            {"type": "fundingHistory", "coin": coin, "startTime": cursor, "endTime": end_ms}
+        )
+        if not isinstance(page, list):
+            raise ValueError(f"fundingHistory({coin}) returned a non-list")
+        if not page:
+            break
+        records.extend(page)
+        last_time = max(int(item["time"]) for item in page)
+        if len(page) < FUNDING_PAGE or last_time + 1 <= cursor:
+            break
+        cursor = last_time + 1
+    records.sort(key=lambda item: int(item["time"]))
+    deduped: List[Dict[str, Any]] = []
+    seen = set()
+    for item in records:
+        stamp = int(item["time"])
+        if stamp in seen:
+            continue
+        seen.add(stamp)
+        deduped.append(item)
+    return deduped
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
+
+
+def _iso(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000.0, timezone.utc).isoformat()
+
+
+def validate_candles(coin: str, candles: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if len(candles) < 100:
+        raise ValueError(f"{coin}: fewer than 100 daily candles")
+    previous = 0
+    gaps = 0
+    for candle in candles:
+        open_ms = int(candle["t"])
+        close_ms = int(candle["T"])
+        if open_ms <= previous:
+            raise ValueError(f"{coin}: candle timestamps are not strictly increasing")
+        if close_ms <= open_ms:
+            raise ValueError(f"{coin}: candle close time precedes open time")
+        for field in ("o", "c", "h", "l"):
+            value = float(candle[field])
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{coin}: non-positive or non-finite {field}")
+        if float(candle["h"]) < float(candle["l"]):
+            raise ValueError(f"{coin}: candle high below low")
+        if previous and open_ms - previous > DAY_MS * 1.5:
+            gaps += 1
+        previous = open_ms
+    return {
+        "records": len(candles),
+        "first": _iso(int(candles[0]["t"])),
+        "last": _iso(int(candles[-1]["t"])),
+        "gaps": gaps,
+    }
+
+
+def validate_funding(coin: str, records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not records:
+        raise ValueError(f"{coin}: no funding records")
+    previous = 0
+    for item in records:
+        stamp = int(item["time"])
+        if stamp <= previous:
+            raise ValueError(f"{coin}: funding timestamps are not strictly increasing")
+        rate = float(item["fundingRate"])
+        if not math.isfinite(rate):
+            raise ValueError(f"{coin}: non-finite funding rate")
+        if abs(rate) > 0.05:
+            raise ValueError(f"{coin}: implausible hourly funding rate {rate}")
+        previous = stamp
+    per_day: Dict[str, int] = {}
+    for item in records:
+        day = _iso(int(item["time"]))[:10]
+        per_day[day] = per_day.get(day, 0) + 1
+    complete_days = sum(1 for count in per_day.values() if count == 24)
+    return {
+        "records": len(records),
+        "first": _iso(int(records[0]["time"])),
+        "last": _iso(int(records[-1]["time"])),
+        "days": len(per_day),
+        "complete_24h_days": complete_days,
+        "partial_days": len(per_day) - complete_days,
+    }
+
+
+def fetch_snapshot() -> Dict[str, Any]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    datasets: Dict[str, Any] = {}
+    integrity: Dict[str, Any] = {}
+
+    funding_start = int(time.time() * 1000) - 2001 * DAY_MS
+    funding_end = int(time.time() * 1000)
+    for coin in COINS:
+        candles = fetch_daily_candles(coin)
+        path = DATA_DIR / f"candles_{coin}_1d.json"
+        _write_json(path, candles)
+        datasets[path.name] = {
+            "kind": "daily_candles",
+            "coin": coin,
+            "interval": "1d",
+            "sha256": _sha256(path),
+        }
+        integrity[f"candles_{coin}"] = validate_candles(coin, candles)
+        print(f"[candles] {coin}: {len(candles)} bars", flush=True)
+
+        funding = fetch_funding(coin, funding_start, funding_end)
+        path = DATA_DIR / f"funding_{coin}.json"
+        _write_json(path, funding)
+        datasets[path.name] = {
+            "kind": "funding_history",
+            "coin": coin,
+            "sha256": _sha256(path),
+        }
+        integrity[f"funding_{coin}"] = validate_funding(coin, funding)
+        print(f"[funding] {coin}: {len(funding)} records", flush=True)
+
+    common_start = max(integrity[f"funding_{c}"]["first"] for c in COINS)
+    common_end = min(integrity[f"funding_{c}"]["last"] for c in COINS)
+    manifest = {
+        "fetched_at_utc": fetched_at,
+        "endpoint": f"https://{INFO_HOST}{INFO_PATH}",
+        "access": "public read-only; no keys, no orders",
+        "coins": list(COINS),
+        "datasets": datasets,
+        "integrity": integrity,
+        "funding_window": {
+            "requested_start": _iso(funding_start),
+            "requested_end": _iso(funding_end),
+            "common_start": common_start,
+            "common_end": common_end,
+            "common_days": round(
+                (
+                    datetime.fromisoformat(common_end) - datetime.fromisoformat(common_start)
+                ).total_seconds()
+                / 86400.0,
+                2,
+            ),
+        },
+    }
+    _write_json(DATA_DIR / "manifest.json", manifest)
+    return manifest
+
+
+def verify_snapshot() -> Dict[str, Any]:
+    manifest = json.loads((DATA_DIR / "manifest.json").read_text(encoding="utf-8"))
+    for name, meta in manifest["datasets"].items():
+        path = DATA_DIR / name
+        if not path.exists():
+            raise ValueError(f"missing dataset file: {name}")
+        if _sha256(path) != meta["sha256"]:
+            raise ValueError(f"dataset hash mismatch: {name}")
+    return manifest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", action="store_true", help="only re-check the manifest")
+    args = parser.parse_args()
+    if args.verify:
+        manifest = verify_snapshot()
+        print(json.dumps(manifest["funding_window"], indent=2))
+        print("manifest verified")
+        return
+    manifest = fetch_snapshot()
+    print(json.dumps(manifest["funding_window"], indent=2))
+    print(f"wrote {len(manifest['datasets'])} datasets to {DATA_DIR}")
+    if len(sys.argv) > 1:
+        return
+
+
+if __name__ == "__main__":
+    main()

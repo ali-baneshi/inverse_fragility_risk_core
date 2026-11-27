@@ -795,3 +795,29 @@ Checks:
 - `python3 test_fault_injection.py` -> all 7 drills passed.
 - CLI smoke: `init`, `eval --reduce-only` (approved 0.001, strict JSON `"Infinity"`), `xray sample_trades.csv --out`, and negative-edge `xray --out` all succeed.
 - Solidity: no Foundry toolchain is installed in this environment (`forge` resolves to an unrelated shell tool), so the contract change was reviewed by hand against the constructor guard; it mirrors the existing `InvalidConfig()` checks.
+
+## 27. Path A Phase 3 — Real Public Hyperliquid Dataset Snapshot
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 27 |
+| Local time | 2026-11-27T18:55:00+0330 |
+| UTC time | 2026-11-27T15:25:00Z |
+| Checkpoint | `feat(research): fetch and snapshot real Hyperliquid public historical dataset` |
+
+Actions:
+
+- Added `research/fetch_public_data.py` (stdlib only, `http.client`, reused TLS connection, exponential backoff on 429/5xx/network errors, read-only `POST https://api.hyperliquid.xyz/info`).
+- Fetched 2,001 daily candles per coin (`candleSnapshot`, interval `1d`) for BTC, ETH, SOL and the full public `fundingHistory` (paged 500 records at a time) for each coin.
+- Wrote `research/data/{candles,funding}_<COIN>.json` plus `manifest.json` with fetch time, endpoint, per-file SHA-256, coverage, gap counts, and the common funding window. `--verify` re-checks every hash offline.
+
+Integrity results:
+
+- Candles: 2,001 bars each, 2021-06-05 → 2026-11-26, zero timestamp gaps, all prices positive and finite.
+- Funding: 30,526 records each, 2023-05-12 → 2026-11-27; 1,265 complete 24-hour days per coin, 31 partial days (excluded from carry signals).
+- Common window across BTC/ETH/SOL: 2023-05-12 → 2026-11-27 (1,295.6 days).
+- `python3 research/fetch_public_data.py --verify` -> manifest verified.
+
+Notes:
+
+- The first fetch attempt died on a transient DNS failure after ~5 minutes; the script was changed to reuse one TLS connection with reconnect-and-backoff, and the retry completed cleanly. No data were fabricated or backfilled.
