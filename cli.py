@@ -1,0 +1,142 @@
+"""Zero-dependency CLI for Pre-Flight X-Ray & Ex-Ante RiskCore (usable from any language/bot)."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import List
+
+from forensics import analyze_audit_log, print_report
+from pipeline_demo import derive_deployment_plan
+from risk_core import Position, RiskConfig, RiskCore, TradeIntent
+from xray import run_xray
+
+
+def _load_returns_from_csv(path: str, column: str) -> List[float]:
+    returns: List[float] = []
+    with open(path, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or column not in reader.fieldnames:
+            raise ValueError(f"Column '{column}' not found. Available: {reader.fieldnames}")
+        for row in reader:
+            val = row[column].strip()
+            if val:
+                returns.append(float(val))
+    return returns
+
+
+def cmd_xray(args: argparse.Namespace) -> None:
+    rets = _load_returns_from_csv(args.csv, args.column)
+    rep = run_xray(Path(args.csv).stem, rets, ruin_dd=args.ruin_dd, num_trials=args.trials)
+    plan = derive_deployment_plan(rep, ruin_dd=args.ruin_dd)
+
+    print(f"=== X-RAY REPORT: {rep.name} ===")
+    print(f"Verdict          : {rep.verdict}")
+    print(f"Trades / WinRate : {rep.n_trades} trades | {rep.win_rate:.1%} wins")
+    print(f"Mean / Std / Skew: {rep.mean_ret:+.2%} | {rep.std_ret:.2%} | {rep.skewness:+.2f}")
+    print(f"Worst Trade      : {rep.worst_trade:+.2%} ({rep.tail_to_win_ratio:.1f}x avg win)")
+    print(f"Mean w/o Top 3   : {rep.mean_without_top3:+.2%}")
+    print(f"Friction BreakEv : +{rep.friction_break_even:.2%} extra round-trip cost kills edge")
+    print(f"95% Proof Horizon: {rep.trades_for_95pct_proof:.0f} trades")
+    print(f"Safe Left-of-K   : {rep.safe_left_f:.2f}x (EmpKelly={rep.empirical_kelly_f:.2f}x)")
+    print(f"Ruin Odds (>{args.ruin_dd:.0%}): at 1.0x = {rep.bootstrap_ruin_prob_at_1x:.1%} -> at Safe = {rep.bootstrap_ruin_prob_at_safe:.1%}")
+    print(f"Flags            : {rep.flags or ['NONE']}")
+    print(f"Deployment Plan  : {plan.note}")
+
+    if args.out:
+        payload = {
+            "report": asdict(rep),
+            "deploy": plan.deploy,
+            "start_in_canary": plan.start_in_canary,
+            "config": asdict(plan.config),
+        }
+        Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        print(f"Saved plan to {args.out}")
+
+
+def cmd_init(args: argparse.Namespace) -> None:
+    cfg = RiskConfig()
+    start_canary = False
+    if args.plan:
+        pdata = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        if not pdata.get("deploy", False):
+            print("REFUSED: Plan verdict is DANGEROUS (deploy=false).", file=sys.stderr)
+            sys.exit(2)
+        cfg = RiskConfig(**pdata["config"])
+        start_canary = bool(pdata.get("start_in_canary", False))
+
+    core = RiskCore(cfg)
+    now = time.time()
+    for spec in args.sleeve:
+        sid, eq_str = spec.split(":", 1)
+        core.register_sleeve(sid, float(eq_str))
+        if start_canary:
+            core.sleeves[sid].in_canary = True
+            core.sleeves[sid].canary_entered_at = now
+
+    Path(args.state).write_text(core.dump_state(), encoding="utf-8")
+    print(f"Initialized RiskCore state at {args.state} with {len(core.sleeves)} sleeve(s).")
+
+
+def cmd_eval(args: argparse.Namespace) -> None:
+    state_path = Path(args.state)
+    core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
+    now = args.now if args.now is not None else time.time()
+
+    if args.snapshot:
+        snap = json.loads(args.snapshot)
+        positions = [Position(**p) for p in snap.get("positions", [])]
+        core.on_snapshot(
+            timestamp=snap.get("timestamp", now),
+            confirmed_total_equity=snap["total_equity"],
+            positions=positions,
+            asset_daily_returns=snap.get("asset_daily_returns"),
+            sleeve_unrealized_pnl=snap.get("sleeve_unrealized_pnl"),
+        )
+
+    intent_data = json.loads(args.intent)
+    dec = core.evaluate(TradeIntent(**intent_data), now=now)
+    state_path.write_text(core.dump_state(), encoding="utf-8")
+    print(json.dumps(asdict(dec), indent=2))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Market-Agnostic Ex-Ante Risk Core & Pre-Flight X-Ray")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_x = sub.add_parser("xray", help="Run Pre-Flight X-Ray on a CSV of trade returns")
+    p_x.add_argument("csv", help="Path to CSV file")
+    p_x.add_argument("--column", default="return", help="Return column name (decimal, e.g. 0.02 = +2%)")
+    p_x.add_argument("--ruin-dd", type=float, default=0.25, help="Personal ruin drawdown boundary (e.g. 0.25)")
+    p_x.add_argument("--trials", type=int, default=1, help="Number of backtest trials tested before picking this one")
+    p_x.add_argument("--out", help="Optional JSON path to save derived RiskCore plan")
+    p_x.set_defaults(func=cmd_xray)
+
+    p_i = sub.add_parser("init", help="Initialize persistent RiskCore state JSON")
+    p_i.add_argument("--state", required=True, help="Path to state JSON file")
+    p_i.add_argument("--sleeve", action="append", required=True, help="Sleeve spec id:equity (repeatable)")
+    p_i.add_argument("--plan", help="Optional plan JSON produced by `xray --out`")
+    p_i.set_defaults(func=cmd_init)
+
+    p_e = sub.add_parser("eval", help="Evaluate a TradeIntent JSON against persisted RiskCore state")
+    p_e.add_argument("--state", required=True, help="Path to state JSON file")
+    p_e.add_argument("--intent", required=True, help="TradeIntent as JSON string")
+    p_e.add_argument("--snapshot", help="Optional live snapshot JSON to renew Dead-Man's Lease")
+    p_e.add_argument("--now", type=float, help="Optional Unix timestamp override (for deterministic replay)")
+    p_e.set_defaults(func=cmd_eval)
+
+    p_f = sub.add_parser("forensics", help="Run Post-Flight Forensics & SHA-256 chain check on audit.jsonl")
+    p_f.add_argument("audit_log", help="Path to audit.jsonl")
+    p_f.set_defaults(func=lambda a: print_report(analyze_audit_log(Path(a.audit_log))))
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
