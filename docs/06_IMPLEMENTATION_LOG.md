@@ -1,0 +1,99 @@
+# 06 — Dated Implementation and Audit Log
+
+This log records the work performed on the repository in chronological order. Each entry states the date and time, the action taken, the commands or checks used, the observed result, and the next step. Times are recorded in the environment timezone (`Asia/Tehran`, UTC+03:30) and UTC. Entries are appended after the work occurs; earlier entries are not rewritten to make later results look better.
+
+## 1. Baseline and Phase 1/2 Verification
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 1 |
+| Local time | 2026-11-27T11:38:03+03:30 |
+| UTC time | 2026-11-27T08:08:03Z |
+| Git baseline | `master` at `75b941c` (`docs: add manifesto, documentation suite, and README`), clean working tree |
+| Python | `/usr/bin/python3.12` = 3.12.13; `python3` = 3.14.7 |
+
+Actions:
+
+- Read the repository source and documentation, including `README.md`, `MANIFESTO.md`, all five `docs/*.md` files, every Python module, `ExAnteRiskGuard.sol`, and `sample_trades.csv`.
+- Confirmed the architecture layers: Pre-Flight X-Ray, In-Flight `RiskCore`/`SidecarEngine`, optional market-stress and adapter edges, CLI, and Post-Flight Forensics.
+- Ran the existing verification suites and demos.
+
+Observed results:
+
+- `/usr/bin/python3.12 run_all.py` passed all seven suites:
+  - 12 hardened production scenarios
+  - GuardedExchange adapter checks
+  - 5,000-step adversarial invariant fuzzer
+  - Pre-Flight X-Ray diagnostics
+  - CLI X-Ray on `sample_trades.csv`
+  - 1-year dual-sleeve reference bot
+  - Sidecar, vault sweep, and SHA-256 tamper check
+- `/usr/bin/python3.12 pipeline_demo.py` reproduced the documented headline results:
+  - Honest Trend: `CAUTION`, `SafeLeft=0.56x`, protected median `$27,872`, p10 `$13,164`, max drawdown `26.7%`.
+  - Smooth Tail-Bomb: `DANGEROUS`, blocked, protected `$10,000`, `0.0%` drawdown.
+  - Overfit Scalper: `CAUTION`, `SafeLeft=0.15x`, cold-start Canary, protected median `$9,744`, max drawdown `2.9%`.
+- `python3 run_all.py` under Python 3.14.7 failed before the CLI X-Ray suite:
+  - `ValueError: unsupported format character ')' (0x29) at index 44`
+  - Root cause: the literal `%` in `cli.py`'s `--column` help string is interpreted by `argparse` as a format character.
+
+## 2. Phase 3 Adversarial Audit
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 2 |
+| Local time | 2026-11-27T11:38:03+03:30 |
+| UTC time | 2026-11-27T08:08:03Z |
+| Method | Direct read-only probes against `RiskCore`, `SidecarEngine`, and `Forensics` |
+
+Confirmed defects and mismatches:
+
+1. Malformed snapshot positions are trusted. A negative notional position produced an `ALLOW` decision with negative `S_struct`; non-finite values can poison the structural and price calculations.
+2. Non-finite fill PnL can wipe a sleeve to zero because `max(0.0, NaN)` does not preserve the prior equity.
+3. A duplicate fill with an already-settled `order_id` applies realized PnL twice.
+4. Favorable slippage triggers the Reality-Gap Canary because slippage is measured as an absolute difference rather than adverse direction.
+5. The Ulysses timelock does not cover all loosening fields. For example, increasing `max_recon_drift` applied immediately.
+6. Re-registering an existing sleeve resets its floor, Canary state, and vault high-water mark.
+7. `forensics.py` accepts records with no `hash`; an appended unhashed fill was included in PnL while the chain still reported valid.
+8. The sidecar `/snapshot` route does not pass `market_stress_mult` to `RiskCore`.
+9. The sidecar `/fill` audit record omits execution fields needed to reconstruct slippage and fees.
+10. X-Ray accepts non-finite returns and can produce a misleading `CAUTION` result instead of rejecting the input.
+11. Clock skew can permit new risk when `now` is earlier than the last snapshot.
+12. The README's CLI quickstart implies `cli.py eval` produces an audit log, but the CLI only writes state JSON.
+13. The Solidity blueprint covers venue and asset exposure only; it does not implement collateral or look-through `risk_roots`, and its equity and volatility inputs are operator-supplied.
+
+Structural boundaries identified and retained:
+
+- `reduce_only` remains unconditionally allowed after intent validation; the exchange or adapter must enforce the actual position reduction.
+- State persistence intentionally omits positions, in-flight orders, the last snapshot timestamp, reconciliation state, and market stress. Restart is fail-closed until a fresh snapshot.
+- The core does not model partial fills, order-book depth, queue position, funding timing, cross-margin liquidation, exchange insolvency, or emergency flattening.
+- X-Ray bootstrap resampling is a diagnostic, not proof of future tail behavior.
+- The reference bot and pipeline demo use synthetic data and idealized fills; they are not live-execution evidence.
+
+## 3. Live Public-Data Venue Check
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 3 |
+| Local time | 2026-11-27T11:38:03+03:30 |
+| UTC time | 2026-11-27T08:08:03Z |
+| Endpoint | `POST https://api.hyperliquid.xyz/info` |
+
+- Confirmed the public, unauthenticated Hyperliquid `info` endpoint is reachable.
+- Confirmed useful payloads: `l2Book`, `metaAndAssetCtxs`, `candleSnapshot`, `fundingHistory`, and `exchangeStatus`.
+- Observed BTC book latency of roughly 0.8 seconds in the current environment.
+- Observed a BTC book with a bid/ask spread of about 0.16 bps and a current funding rate of `0.0000125` per hour.
+- Confirmed 130 closed daily candles were available for volatility initialization.
+- No private keys or order endpoints were used.
+
+## 4. Implementation Checkpoints
+
+The following checkpoints are planned and will be recorded here as they complete:
+
+1. `docs(audit): start dated implementation log`
+2. `fix(core): fail closed on malformed snapshots and fills`
+3. `fix(audit): enforce chain integrity and sidecar telemetry`
+4. `fix(xray): validate inputs and support Python 3.14 CLI`
+5. `feat(live): add Hyperliquid public-data paper runner`
+6. `docs(audit): add live paper report and evidence`
+
+Each checkpoint will include the related code, tests, documentation, and the log update in the same unsigned commit. If a later check finds a defect, a new corrective commit will be added rather than rewriting history.
