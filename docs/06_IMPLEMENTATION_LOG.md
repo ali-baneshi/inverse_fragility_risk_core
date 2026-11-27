@@ -854,3 +854,41 @@ Checks:
 
 - `python3 run_all.py` -> all 10 suites passed.
 - `python3 research/test_research.py` -> passed.
+
+## 29. Frozen v0.2.0 and Path A Phase 5 — 30-Minute Live Public-Data Paper Session (`live_run_v4/`)
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 29 |
+| Local time | 2026-11-27T19:40:00+0330 |
+| UTC time | 2026-11-27T16:10:00Z |
+| Checkpoint | `test(live): add 30-minute live v4 evidence after v0.2.0 freeze` |
+
+Freeze:
+
+- `git tag v0.2.0` -> `db5c258d9772982412364b368acc49b2357e0a5a`, created on a clean tree after all ten suites passed.
+- `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` have had no changes since the tag.
+
+Run:
+
+- Command: `python3 hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir live_run_v4 2>&1 | tee -a live_run_v4/run.log`.
+- Public read-only Hyperliquid `info` endpoint only; no keys, no authenticated endpoints, no real orders.
+- 1,801.6 s, 781 ticks, 780 valid books, 840 audit events, 28 evaluations, 14 completed trades, no run error.
+- 14 `RESIZE` (`CAPPED_BY_S_STRUCT`) entries and 14 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) exits; $139,611.77 requested, $41,883.48 approved (70.0% shaved).
+- Entry `S_price` n=14, min 21.79, median 21.955, max 22.22; `S_struct` n=28, median 0.15, max 0.30; `sigma_eff` 0.0300 on every tick; stress 1.000 throughout.
+- Spread median 0.1667 bps, p95 0.6668 bps, max 3.9995 bps; book latency median 484 ms (p95 1,974 ms, max 8,961 ms); context latency median 1,320 ms (p95 3,973 ms).
+- Trades: 1 win, gross -$10.06, fees $41.88, net -$51.94; max drawdown 0.519%; final sleeve equity $9,948.06 against an $8,000 floor.
+- Broker cash equals core sleeve equity ($9,948.05846489), `ledger_gap = 0.0`, `recon_mismatch = false`, `recon_halts = 0`.
+- HTTP: 942 requests, 5 retries, 5 reconnects, connection reuse enabled.
+- `levels_consumed`: entries 1-7 (mean 1.5), exits 1-2 (mean 1.07). One entry walked seven displayed ask levels.
+- `summary.risk.s_struct_on_decisions.n = 28` equals `forensics.total_evaluations = 28`.
+- `exit_slippage_bps`: 2.662407, 1.250010, 0.303446, -2.251670, -0.416663, 0.750244, 3.585335, -1.913016, 0.832044, -2.581505, 2.585466, 0.250156, 0.083374, 0.083335. Each was recomputed from `ticks.jsonl` `decision_mid`/`fill_price` and matches to six decimals; the two 0.083 values are half-spread on ticks with no mid movement, not a flattened model.
+- Forensics: chain verified, head `63b4cac374559f0fbb0fed29da62a652a7c454cfc3288ff15223089b4ed87cb5`; tampered copy detected at line 147.
+- `sha256sum`: audit `b173940a186dbb6bceeddfd4cd25839bf96574543a1e450c90822c72ead29532`; ticks `5841492ae2dc13459a10fd186075f3a87acefd363089359eec5ecb30b7c6161a`; summary `74cb18c8d4ca5b4f8556fc24cee61c53311f1112168d2394ca5303ae5e7a2db8`; state `336ddd99086810abbb1b43d2bef3177fa18290dc1f0125188273781831b721b9`.
+- `git diff 9201e65..HEAD -- live_run live_run_v2 live_run_v3` -> empty; earlier artifacts untouched.
+
+Non-claims:
+
+- The window was calm: stress 1.000, `sigma_eff` pinned to the 3% floor, no funding flip, outage, frozen book, Canary event, or reconciliation halt.
+- Fourteen round trips cannot establish an edge; fees dominated gross PnL.
+- Paper fills ignore queue position, hidden liquidity, funding payments, cross-margin, and liquidation.
