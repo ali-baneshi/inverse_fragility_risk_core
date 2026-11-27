@@ -687,3 +687,53 @@ Checks:
 - `python3 reference_bot.py` -> completed with 687 audit events, verified chain, 32 evaluations, and no reconciliation or Canary alerts.
 - `python3 run_all.py` -> all nine suites passed.
 - Solidity compilation was not run because the available `forge` executable is not Foundry and no Solidity compiler project is present; the contract change was checked by static inspection.
+
+## 24. Second-Round Audit Phase 5 — Regression Coverage, Fault Drill, and Live v3
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 24 |
+| Local time | 2026-11-27T16:55:00+0330 |
+| UTC time | 2026-11-27T13:25:00Z |
+| Checkpoint | `test(live): cover exit gaps, restarts, and live v3 evidence` |
+| Live run window | 2026-11-27T16:38:31.047+03:30 to 16:53:31.593+03:30 (900.545 s) |
+
+Discovery:
+
+- While validating the new closed-form price capacity against a brute-force bisection, the hedged branch used `max_dollar_vol < opposite + alpha * own`. The correct regime boundary is `(1 + alpha) * opposite`. Between those thresholds the helper overestimated capacity by up to several multiples, which would have admitted positions that breach `S_price`.
+- The 5,000-step fuzzer did not yet require a slippage shock while already in Canary, a multi-position mark release, or a post-restart backdated snapshot.
+- The fault-injection suite did not yet prove that a normal (non-stale) next-tick exit gap uses the decision mid and trips the Reality-Gap Canary.
+- End-of-run thin-book retry had no explicit two-attempt regression.
+
+Actions:
+
+- Replaced the hedged capacity condition with the exact piecewise boundary and added three assertions around the boundary (`M=95`, `M=100`, `M=110`) plus a 20,000-case randomized comparison against bisection (zero mismatches).
+- Extended `test_invariants.py` to require nonzero counts for `canary_slippage_reset`, `multi_position_release`, and `restart_clock`, and to attempt a backdated snapshot after every restart.
+- Added `drill_normal_exit_gap_triggers_canary` to `test_fault_injection.py`; a 10% next-tick gap on a normal exit uses the decision mid and enters Canary.
+- Added `test_paper_end_of_run_retries_thin_book_partial`: a short position that cannot be closed in one pass is retried, closes on the second attempt, and both evaluations appear in `ticks.jsonl` and forensics.
+
+Checks:
+
+- `python3 run_all.py` -> all nine suites passed, zero skips.
+- `python3 test_invariants.py` -> `FUZZER PASSED 5000 ADVERSARIAL STEPS WITH ZERO INVARIANT VIOLATIONS!`; breakdown included `fill_entry=174`, `fill_close=176`, `fill_partial=70`, `canary_slippage_reset=42`, `multi_position_release=43`, `restart_clock=138`, `risk_roots=858`, `stress_gt1=770`, `capital_flow=278`, `timelock=347`.
+- `python3 test_fault_injection.py` -> seven drills passed, including `drill_normal_exit_gap_triggers_canary`.
+- `python3 pipeline_demo.py` -> baseline scenarios unchanged (Honest Trend protected median $27,872 / p10 $13,164; Smooth Tail-Bomb blocked; Overfit Scalper protected median $9,744).
+- `python3 cli.py xray sample_trades.csv --trials 5` -> `DEPLOY_ACTIVE (min_s_price=7.6, vol_floor=5.8%)`.
+- CLI `init` + `eval --reduce-only` printed strict JSON with `"s_price": "Infinity"` and `order_id: null`.
+
+Live v3 (public, read-only Hyperliquid; no keys, no orders):
+
+- Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v3 2>&1 | tee live_run_v3/run.log`.
+- Duration 900.545 s, 451 ticks, 450 valid books, 470 audit events, 8 evaluations, 4 completed trades, no run error.
+- `sigma_eff` mean 0.034833 (min 0.03462, max 0.03501); `market_stress_mult` mean 1.161089 (min 1.154, max 1.167); spread median 0.162654 bps, max 2.445486 bps.
+- Entry decisions: `S_price` mean 19.1275; `S_struct` on decisions n=8, median 0.15, max 0.30. All four entries were `RESIZE` by `CAPPED_BY_S_STRUCT`; all four exits were `ALLOW` under `REDUCE_ONLY_ALWAYS_ALLOWED`.
+- Exit slippage values: -0.894825, -0.732702, -1.383497, +1.021480 bps. These vary with actual next-tick price movement and are no longer a flat half-spread.
+- Broker cash 9987.23791104 equals core sleeve equity; ledger gap 0.0; `recon_mismatch=false`; `recon_halts=0` is now a genuine independent-ledger cross-check.
+- HTTP: 533 requests, 0 retries, 0 reconnects, median book latency 431.99 ms, median context latency 648.53 ms, connection reuse enabled.
+- Forensics: chain verified, head `d06101128d9736ffa7b0c48693bb0b99bf264dc700c6f04e8bd18bc0bfe9e90a`; tamper test on a temporary copy detected line 217.
+- `sha256sum`: audit `8615796790027785935faf9c8f435e7a4504440226384f9bbd05a2fd942cbf29`; ticks `bd5471b73b3841939da130a6ac364f18ab20521ab06ba9d2efbf48801a8ce585`; summary `4270fd78e5cca01158248730b553168be630436db41283b6e5e9a67b1d77b010`.
+
+Non-claims:
+
+- The window was calm and flat most of the time. It did not contain a tail crash, a funding flip, a network outage, or a frozen book. Those paths are covered only by the deterministic drills.
+- Paper fills assume displayed L2 depth is executable, ignore queue position and hidden liquidity, and do not simulate funding payments or cross-margin liquidation.

@@ -637,7 +637,12 @@ class RiskCore:
         base = max(own, opposite) + alpha * min(own, opposite)
         if base >= max_dollar_vol:
             return 0.0
-        if own <= opposite and max_dollar_vol < opposite + alpha * own:
+        # Adding to the smaller side keeps the portfolio in the hedged
+        # regime until the two sides meet.  Past that point the added leg
+        # becomes the larger side and the marginal cost changes from
+        # alpha*sig to sig.  Solve both linear regimes and take the one the
+        # cushion actually reaches.
+        if own <= opposite and max_dollar_vol < (1.0 + alpha) * opposite:
             capacity = (max_dollar_vol - opposite - alpha * own) / (alpha * sig)
         else:
             capacity = (max_dollar_vol - own - alpha * opposite) / sig

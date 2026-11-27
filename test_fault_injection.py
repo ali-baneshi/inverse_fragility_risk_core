@@ -203,6 +203,43 @@ def drill_canary_probation(tmp: str) -> None:
     assert sleeve.in_canary is False, "time and return gates never unlocked the sleeve"
 
 
+def drill_normal_exit_gap_triggers_canary(tmp: str) -> None:
+    """A normal next-tick exit gap must use the decision mid and trip the brake."""
+    clock = _FakeClock(1000.0)
+    client = _ScriptedClient(clock, [110.0])
+    engine = _engine(tmp, RiskConfig(vol_floor=0.04, lease_ttl_sec=60.0))
+    session = PaperSession(
+        engine,
+        client,
+        _paper_config(tmp, duration=10.0, stale_action_sec=5.0),
+        Path(tmp) / "ticks.jsonl",
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    session.last_progress = clock.now
+    entry_book = _book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+    entry = engine.handle(
+        "/evaluate", {"intent": _intent(side="short", desired_notional=1000.0)}, now=1000.0
+    )[1]
+    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
+    position = _apply_entry(
+        engine, session.broker, entry_book, entry, "short", entry_book.mid, "BTC", "A", 0.0, 1.0
+    )
+    assert position is not None
+    session.pending_action = {
+        "kind": "exit",
+        "exit_reason": "DRILL",
+        "decision_mid": 100.0,
+        "decision_ts": 1000.0,
+    }
+    clock.now = 1001.0
+    with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+        session._tick(ticks_file)
+    assert engine.core.sleeves["A"].in_canary is True
+    assert session.trades[-1]["exit_slippage_bps"] > 900.0
+    assert session.ticks[-1]["action"]["stale_delay_sec"] == 0.0
+
+
 class _FakeClock:
     def __init__(self, start: float) -> None:
         self.now = start
@@ -388,6 +425,7 @@ def run_fault_injection_drills() -> None:
         drill_s_price_binding,
         drill_reconciliation_drift,
         drill_canary_probation,
+        drill_normal_exit_gap_triggers_canary,
         drill_stale_pending_after_outage,
         drill_frozen_book_lease,
         drill_forensics_chain,

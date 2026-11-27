@@ -393,6 +393,14 @@ def test_exact_price_capacity_and_huge_desired_notional() -> None:
     ]
     assert abs(core._available_price_notional(intent, positions, 2000.0) - 3500.0) < 1e-9
     assert abs(core._available_price_notional(intent, [], 2000.0) - 5000.0) < 1e-9
+    # Adding to the smaller side while the cushion sits between the two
+    # piecewise regimes: own=40, opposite=80, M=95.  The hedged regime caps
+    # the added dollar-vol at (95-80-0.25*40)/0.25 = 20, i.e. $500 notional.
+    assert abs(core._available_price_notional(intent, positions, 950.0) - 500.0) < 1e-9
+    # At the regime boundary (M=(1+alpha)*opposite=100) both formulas agree.
+    assert abs(core._available_price_notional(intent, positions, 1000.0) - 1000.0) < 1e-9
+    # Past the boundary the unhedged marginal cost applies.
+    assert abs(core._available_price_notional(intent, positions, 1100.0) - 1250.0) < 1e-9
 
     decision = core.evaluate(intent, 1001.0)
     assert decision.action == "RESIZE"
@@ -1448,6 +1456,7 @@ def test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap() -> Non
             clock=clock,
             sleep=clock.sleep,
         )
+        session.last_progress = clock.now
         entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, session.broker, entry_book)
         session.pending_action = {
@@ -1484,6 +1493,7 @@ def test_paper_stale_exit_refreshes_reference_and_records_delay() -> None:
             clock=clock,
             sleep=clock.sleep,
         )
+        session.last_progress = clock.now
         entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, session.broker, entry_book)
         session.pending_action = {
@@ -1550,6 +1560,67 @@ def test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick() -> 
             if isinstance(tick.get("action", {}).get("s_struct"), (int, float))
         )
         assert s_struct_decisions == report.total_evaluations == 1
+
+
+def test_paper_end_of_run_retries_thin_book_partial() -> None:
+    class ThinThenDeepClient:
+        def __init__(self, clock: _FakeClock) -> None:
+            self.clock = clock
+            self.calls = 0
+
+        def fetch_book(self, coin: str) -> BookSnapshot:
+            asks = ((100.05, 3.0),) if self.calls == 0 else ((100.05, 100.0),)
+            self.calls += 1
+            return _paper_book(
+                self.clock(), 100.0, 100.1, ((100.0, 100.0),), asks
+            )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = ThinThenDeepClient(clock)
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle(
+            "/snapshot",
+            {"total_equity": 10000.0, "positions": [], "asset_daily_returns": {"BTC": 0.04}},
+            now=1000.0,
+        )
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, duration=0.0, poll_sec=1.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker.apply_entry(
+            PaperPosition(
+                side="short",
+                qty=10.0,
+                initial_qty=10.0,
+                entry_price=100.0,
+                initial_notional=1000.0,
+                initial_fee=0.0,
+                entry_mid=100.0,
+                entry_ts=1000.0,
+                entry_slippage_bps=0.0,
+            ),
+            0.0,
+        )
+        session.run()
+        assert session.error is None
+        assert session.broker.position is None
+        assert len(session.trades) == 1
+        assert session.trades[0]["partial_exit_fills"] == 2
+        assert [tick.get("end_of_run") for tick in session.ticks] == [True, True]
+
+        report = analyze_audit_log(Path(tmp) / "audit.jsonl")
+        s_struct_decisions = sum(
+            1
+            for tick in session.ticks
+            if isinstance(tick.get("action", {}).get("s_struct"), (int, float))
+        )
+        assert s_struct_decisions == report.total_evaluations == 2
 
 
 class _FlakyInfoHandler(BaseHTTPRequestHandler):
@@ -1665,6 +1736,7 @@ def run_hardening_tests() -> None:
     test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap()
     test_paper_stale_exit_refreshes_reference_and_records_delay()
     test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick()
+    test_paper_end_of_run_retries_thin_book_partial()
     test_paper_http_client_retries_429_and_reuses_connection()
     print("CORE HARDENING REGRESSIONS PASSED.")
 

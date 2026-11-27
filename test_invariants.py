@@ -199,6 +199,9 @@ class _Fuzzer:
             "stress_gt1": 0,
             "hedged_snapshot": 0,
             "slippage_shock": 0,
+            "canary_slippage_reset": 0,
+            "multi_position_release": 0,
+            "restart_clock": 0,
             "invalid_intent": 0,
         }
 
@@ -238,6 +241,7 @@ class _Fuzzer:
         slip = rng.choice([0.0, 0.0005, 0.002, 0.05])
         expected = 100.0
         actual = expected * (1.0 + slip) if order["side"] == "long" else expected * (1.0 - slip)
+        was_canary = self.core.sleeves[order["sid"]].in_canary
         self.core.on_fill(
             oid,
             order["sid"],
@@ -266,6 +270,8 @@ class _Fuzzer:
         self.counts["fill_entry"] += 1
         if slip >= 0.05:
             self.counts["slippage_shock"] += 1
+            if was_canary:
+                self.counts["canary_slippage_reset"] += 1
 
     def _fill_close(self) -> None:
         rng = self.rng
@@ -274,6 +280,11 @@ class _Fuzzer:
         raw_r = rng.gauss(0.0, 0.08)
         mark = self.core.sleeves[pos.strategy_id].unrealized_pnl
         exit_side = "short" if pos.side == "long" else "long"
+        sleeve_positions = [
+            p for p in self.confirmed if p.strategy_id == pos.strategy_id
+        ]
+        if len(sleeve_positions) > 1:
+            self.counts["multi_position_release"] += 1
         if rng.random() < 0.35 and pos.notional > 50.0:
             frac = rng.uniform(0.2, 0.8)
             closed = pos.notional * frac
@@ -292,9 +303,7 @@ class _Fuzzer:
             )
             self.counts["fill_partial"] += 1
         else:
-            sleeve_notional = sum(
-                p.notional for p in self.confirmed if p.strategy_id == pos.strategy_id
-            )
+            sleeve_notional = sum(p.notional for p in sleeve_positions)
             released = mark * pos.notional / sleeve_notional if sleeve_notional > 0 else 0.0
             self.confirmed.pop(idx)
             self.core.on_fill(
@@ -374,6 +383,15 @@ class _Fuzzer:
         assert self.core.cfg == before_cfg
         assert {k: v.floor for k, v in self.core.sleeves.items()} == before_floors
         assert {k: v.in_canary for k, v in self.core.sleeves.items()} == before_canary
+        if before_clock is not None:
+            _expect_value_error(
+                self.core.on_snapshot,
+                before_clock - 1.0,
+                self.core.total_equity,
+                list(self.confirmed),
+                {"BTC": 0.04},
+            )
+            self.counts["restart_clock"] += 1
         dec = self.core.evaluate(
             TradeIntent("strat_A", "BTC", "binance", "USDT", "long", 100.0),
             now=max(self.now, before_clock or self.now),
@@ -555,6 +573,9 @@ class _Fuzzer:
             "stress_gt1",
             "hedged_snapshot",
             "slippage_shock",
+            "canary_slippage_reset",
+            "multi_position_release",
+            "restart_clock",
             "invalid_intent",
         )
         missing = [name for name in required if self.counts[name] == 0]
