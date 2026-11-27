@@ -80,7 +80,9 @@ def cmd_xray(args: argparse.Namespace) -> None:
             "start_in_canary": plan.start_in_canary,
             "config": asdict(plan.config),
         }
-        _atomic_write(Path(args.out), json.dumps(payload, indent=2, allow_nan=False))
+        # ``trades_for_95pct_proof`` is +inf for negative-edge strategies, so the
+        # payload must be normalized before strict (allow_nan=False) serialization.
+        _atomic_write(Path(args.out), json.dumps(_json_safe(payload), indent=2, allow_nan=False))
         print(f"Saved plan to {args.out}")
 
 

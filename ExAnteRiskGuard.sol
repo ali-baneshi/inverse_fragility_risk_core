@@ -97,6 +97,12 @@ contract ExAnteRiskGuard {
         uint256 newMaxStructBps,
         uint256 newVolFloorBps
     ) external onlyOwner {
+        if (
+            newMinSPrice == 0
+                || newMaxStructBps == 0
+                || newMaxStructBps > BPS
+                || newVolFloorBps == 0
+        ) revert InvalidConfig();
         bool isLoosening = (
             newMinSPrice < minSPrice
                 || newMaxStructBps > maxStructBps

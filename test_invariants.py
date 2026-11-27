@@ -225,8 +225,13 @@ class _Fuzzer:
             market_stress_mult=stress,
         )
         ledger_total = sum(s.equity + s.unrealized_pnl for s in self.core.sleeves.values())
-        expected = abs(conf_eq - ledger_total) / ledger_total if ledger_total > 0 else 0.0
-        assert self.core.recon_mismatch == (expected > self.core.cfg.max_recon_drift)
+        if ledger_total > 0:
+            expected = (abs(conf_eq - ledger_total) / ledger_total) > self.core.cfg.max_recon_drift
+        else:
+            # Mirrors RiskCore: a non-positive ledger must reconcile against
+            # max(0.0, ledger_total), not silently clear the mismatch flag.
+            expected = abs(conf_eq - max(0.0, ledger_total)) > 1e-6
+        assert self.core.recon_mismatch == expected
         self.counts["snap"] += 1
         if stress > 1.0:
             self.counts["stress_gt1"] += 1

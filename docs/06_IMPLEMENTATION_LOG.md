@@ -760,3 +760,38 @@ Checks:
 - `git log --oneline f962194..HEAD` -> `186a7d3`, `4f08fbd`, `7748ead`, `fd31a00`, `96629e9`, `3fa43d4`, `d33f32c`, `764c48a`, `332f651`, `28029bc`, `b183c67`, `8ae8145`, plus this documentation commit.
 - `rg -n "position_side"` -> only historical log/report entries and the renamed tick key `open_position_side`.
 - `git status --porcelain` -> clean after the documentation commit.
+
+## 26. Third-Round Audit Phase 1 — Final Pre-Freeze Defect Remediation (v0.2.0 Candidate)
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 26 |
+| Local time | 2026-11-27T18:01:27+0330 |
+| UTC time | 2026-11-27T14:31:27Z |
+| Checkpoint | `fix(core): close final pre-freeze audit defects before v0.2.0 freeze` |
+
+Findings fixed (root cause -> change):
+
+1. Canary wall-time gate could be backdated to a stale snapshot. `on_fill` now uses `enter_ts = max(heartbeat, timestamp)` for both `_enter_canary(..., restart=True)` and `_check_floor_breach`, so entering Canary is never backdated while the unlock gate still compares against the latest accepted snapshot.
+2. Unbounded `released_unrealized_pnl` could inflate capacity. `_sync_total_equity` now sums `s.equity + min(0.0, s.unrealized_pnl)`; `on_snapshot` reconciliation keeps the exact `sum(s.equity + s.unrealized_pnl)` ledger.
+3. `suggest_vault_sweep` accepted `NaN`, `sweep_ratio > 1`, and negative `trigger_pct`; it now raises `ValueError`.
+4. `reduce_only` dust (`0.001`) rounded to `0.0`; positive dust below one cent is now preserved and rounding never exceeds the requested notional.
+5. `load_state` now validates the root object, `cfg`/`sleeves`/`vols` dicts, per-entry dicts, and a finite `pending_cfg_activates_at`, converting structural `TypeError`/`KeyError`/`AttributeError` into `ValueError`.
+6. `_validate_intent` is now the public `validate_intent` (kept as an internal alias); `sidecar.py` calls the public method.
+7. `cli.py xray --out` crashed on negative-edge CSVs because `trades_for_95pct_proof` is `+inf`; the payload now passes through `_json_safe` before strict serialization.
+8. `SidecarEngine._audit` now creates the audit parent directory and `flush()` + `os.fsync()` each append.
+9. `ExAnteRiskGuard.requestConfigUpdate` now rejects `minSPrice == 0`, `maxStructBps == 0`, `maxStructBps > BPS`, and `volFloorBps == 0` with `InvalidConfig()`.
+10. `reference_bot.py` no longer double-steps the Canary counter/EMA: the zero-PnL carry close passes `counts_for_canary=False`. `run_reference_bot(audit_out=...)` now returns the engine so the audit trail is verifiable.
+11. `hyperliquid_paper.py`: added `LocalMonotonicClock` (wall anchor + `time.monotonic`) injected into the public client and session; `exit_slippage_bps` is now quantity-weighted with per-fill records; exit tick actions record `decision_mid`/`fill_price`/`filled_qty`; `_seed_volatility` rejects non-finite closes/returns; default `--out-dir` is `live_run_v4`.
+12. Tests: literal `NaN`/`Infinity` JSON tokens are now sent to the real HTTP server; `test_invariants.py` mirrors the non-positive-ledger reconciliation rule; twelve new regressions were added.
+
+New regressions in `test_hardening.py`: `test_canary_stale_snapshot_does_not_unlock_early`, `test_conservative_total_equity_blocks_unconfirmed_gain_inflation`, `test_suggest_vault_sweep_rejects_invalid_bounds`, `test_reduce_only_preserves_sub_cent_dust`, `test_load_state_rejects_malformed_shapes`, `test_public_validate_intent_api`, `test_cli_xray_negative_edge_writes_strict_json`, `test_sidecar_creates_nested_audit_parent`, `test_reference_bot_carry_exit_does_not_double_step_canary`, `test_paper_quantity_weighted_exit_slippage`, `test_paper_local_clock_survives_wall_clock_step_back`, `test_paper_seed_volatility_rejects_non_finite`.
+
+Checks:
+
+- `python3 run_all.py` -> all 9 suites passed.
+- `python3 pipeline_demo.py` -> baseline OOS numbers unchanged (raw med 134,729 / protected med 27,872; tail-bomb blocked; overfit scalper in cold-start canary).
+- `python3 test_invariants.py` -> 5,000 steps, zero invariant violations.
+- `python3 test_fault_injection.py` -> all 7 drills passed.
+- CLI smoke: `init`, `eval --reduce-only` (approved 0.001, strict JSON `"Infinity"`), `xray sample_trades.csv --out`, and negative-edge `xray --out` all succeed.
+- Solidity: no Foundry toolchain is installed in this environment (`forge` resolves to an unrelated shell tool), so the contract change was reviewed by hand against the constructor guard; it mirrors the existing `InvalidConfig()` checks.

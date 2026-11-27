@@ -193,12 +193,21 @@ class RiskCore:
         self._sync_total_equity()
 
     def _sync_total_equity(self) -> None:
+        # Conservative mark-to-market: only unrealized *losses* shrink capacity
+        # between snapshots.  An unconfirmed unrealized gain must never inflate
+        # risk capacity; the next authoritative snapshot carries exact equity.
         self.total_equity = max(
-            0.0, sum(s.equity + s.unrealized_pnl for s in self.sleeves.values())
+            0.0, sum(s.equity + min(0.0, s.unrealized_pnl) for s in self.sleeves.values())
         )
 
     def suggest_vault_sweep(self, strategy_id: str, sweep_ratio: float = 0.40, trigger_pct: float = 0.10) -> float:
         """Advisory One-Way Cold Vault Sweep: recommends withdrawing a slice of realized profit above HWM."""
+        sweep_ratio = _require_finite(sweep_ratio, "sweep_ratio")
+        trigger_pct = _require_finite(trigger_pct, "trigger_pct")
+        if not 0.0 < sweep_ratio <= 1.0:
+            raise ValueError("sweep_ratio must be in (0.0, 1.0]")
+        if trigger_pct < 0.0:
+            raise ValueError("trigger_pct must be non-negative")
         s = self.sleeves.get(strategy_id)
         if not s or s.in_canary or s.vault_hwm <= 0:
             return 0.0
@@ -278,7 +287,8 @@ class RiskCore:
             self.cfg = self.pending_cfg
             self.pending_cfg = None
 
-    def _validate_intent(self, intent: TradeIntent) -> None:
+    def validate_intent(self, intent: TradeIntent) -> None:
+        """Validate a trade intent without evaluating it (public boundary check)."""
         if not isinstance(intent, TradeIntent):
             raise ValueError("intent must be a TradeIntent")
         _require_text(intent.strategy_id, "strategy_id")
@@ -294,6 +304,9 @@ class RiskCore:
         if not isinstance(intent.reduce_only, bool):
             raise ValueError("reduce_only must be a boolean")
         _validate_risk_roots(intent.risk_roots)
+
+    # Retained as a thin internal alias; external callers use ``validate_intent``.
+    _validate_intent = validate_intent
 
     def _validate_position(self, position: Position) -> None:
         if not isinstance(position, Position):
@@ -535,12 +548,17 @@ class RiskCore:
         self._sync_total_equity()
 
         heartbeat = self.last_snapshot_ts if self.last_snapshot_ts is not None else timestamp
+        # Fail-safe asymmetry: entering/restarting Canary must never be backdated
+        # to a stale snapshot, or the wall-time unlock gate collapses to seconds.
+        # ``timestamp`` is already >= clock_high_water, so a spoofed future value
+        # can only make Canary harder to leave.
+        enter_ts = max(heartbeat, timestamp)
         if expected_price is not None and actual_price is not None and side is not None:
             adverse = actual_price > expected_price if side == "long" else actual_price < expected_price
             slip = abs(actual_price - expected_price) / expected_price if adverse else 0.0
             ref_vol = self.sigma_eff(asset, 1.0) if asset else self.cfg.vol_floor
             if slip > self.cfg.max_slippage_vol_mult * ref_vol:
-                self._enter_canary(s, heartbeat, restart=True)
+                self._enter_canary(s, enter_ts, restart=True)
                 return
 
         if counts_for_canary:
@@ -566,7 +584,7 @@ class RiskCore:
                 s.ema_equity = 0.97 * s.ema_equity + 0.03 * s.equity
                 s.floor = max(s.floor, self.cfg.initial_floor_ratio * s.ema_equity)
 
-        self._check_floor_breach(s, heartbeat)
+        self._check_floor_breach(s, enter_ts)
 
     def on_cancel(self, order_id: str) -> None:
         _require_text(order_id, "order_id")
@@ -651,13 +669,18 @@ class RiskCore:
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:
         """Ex-Ante survival gate: always allows reduce-only exits; gates all new risk."""
         try:
-            self._validate_intent(intent)
+            self.validate_intent(intent)
         except ValueError:
             return Decision("REJECT", 0.0, 0.0, 0.0, "INVALID_INTENT_INPUT")
 
         # Rule 0: Never block closing/reducing an existing position (anti-trap invariant)
         if intent.reduce_only:
-            return Decision("ALLOW", round(intent.desired_notional, 2), float("inf"), 0.0, "REDUCE_ONLY_ALWAYS_ALLOWED")
+            # Preserve sub-cent dust so adapters can still close tiny residuals;
+            # never round a positive exit up above the requested notional.
+            approved = round(intent.desired_notional, 2)
+            if approved <= 0.0 or approved > intent.desired_notional:
+                approved = intent.desired_notional
+            return Decision("ALLOW", approved, float("inf"), 0.0, "REDUCE_ONLY_ALWAYS_ALLOWED")
 
         try:
             now = _require_finite(now, "now")
@@ -759,52 +782,73 @@ class RiskCore:
     @classmethod
     def load_state(cls, raw_json: str) -> "RiskCore":
         """Restore state safely: last_snapshot_ts stays None (Fail-Closed until live snapshot arrives)."""
-        data = json.loads(raw_json)
-        core = cls(RiskConfig(**data["cfg"]))
-        sleeves: Dict[str, SleeveState] = {}
-        for strategy_id, raw_sleeve in data["sleeves"].items():
-            _require_text(strategy_id, "state sleeve key")
-            sleeve = SleeveState(**raw_sleeve)
-            for name in (
-                "equity",
-                "ema_equity",
-                "floor",
-                "unrealized_pnl",
-                "canary_cum_ret",
-                "canary_entered_at",
-                "vault_hwm",
-                "vault_swept_total",
-            ):
-                _require_finite(getattr(sleeve, name), f"sleeve.{name}")
-            if not isinstance(sleeve.canary_trades, int) or isinstance(sleeve.canary_trades, bool):
-                raise ValueError("sleeve.canary_trades must be an integer")
-            if sleeve.canary_trades < 0:
-                raise ValueError("sleeve.canary_trades must be non-negative")
-            if not isinstance(sleeve.in_canary, bool):
-                raise ValueError("sleeve.in_canary must be a boolean")
-            if sleeve.equity < 0.0 or sleeve.ema_equity < 0.0 or sleeve.floor < 0.0:
-                raise ValueError("sleeve equity, EMA, and floor must be non-negative")
-            if sleeve.vault_hwm < 0.0 or sleeve.vault_swept_total < 0.0:
-                raise ValueError("sleeve vault values must be non-negative")
-            sleeves[strategy_id] = sleeve
-        vols: Dict[str, VolState] = {}
-        for asset, raw_vol in data["vols"].items():
-            _require_text(asset, "state volatility key")
-            vol = VolState(**raw_vol)
-            _require_finite(vol.sigma_fast, "vol.sigma_fast")
-            _require_finite(vol.sigma_slow, "vol.sigma_slow")
-            if vol.sigma_fast < 0.0 or vol.sigma_slow < 0.0:
-                raise ValueError("volatility values must be non-negative")
-            vols[asset] = vol
-        core.sleeves = sleeves
-        core.vols = vols
-        clock_high_water = data.get("clock_high_water")
-        if clock_high_water is not None:
-            core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")
-        core._sync_total_equity()
-        if data.get("pending_cfg"):
-            core.pending_cfg = RiskConfig(**data["pending_cfg"])
-            core.pending_cfg_activates_at = _require_finite(
-                data["pending_cfg_activates_at"], "pending_cfg_activates_at"
-            )
+        try:
+            data = json.loads(raw_json)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"state is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("state root must be a JSON object")
+        for key in ("cfg", "sleeves", "vols"):
+            if not isinstance(data.get(key), dict):
+                raise ValueError(f"state.{key} must be a JSON object")
+        pending_cfg = data.get("pending_cfg")
+        if pending_cfg is not None:
+            if not isinstance(pending_cfg, dict):
+                raise ValueError("state.pending_cfg must be a JSON object or null")
+            _require_finite(data.get("pending_cfg_activates_at"), "pending_cfg_activates_at")
+
+        try:
+            core = cls(RiskConfig(**data["cfg"]))
+            sleeves: Dict[str, SleeveState] = {}
+            for strategy_id, raw_sleeve in data["sleeves"].items():
+                _require_text(strategy_id, "state sleeve key")
+                if not isinstance(raw_sleeve, dict):
+                    raise ValueError("state sleeve entries must be JSON objects")
+                sleeve = SleeveState(**raw_sleeve)
+                for name in (
+                    "equity",
+                    "ema_equity",
+                    "floor",
+                    "unrealized_pnl",
+                    "canary_cum_ret",
+                    "canary_entered_at",
+                    "vault_hwm",
+                    "vault_swept_total",
+                ):
+                    _require_finite(getattr(sleeve, name), f"sleeve.{name}")
+                if not isinstance(sleeve.canary_trades, int) or isinstance(sleeve.canary_trades, bool):
+                    raise ValueError("sleeve.canary_trades must be an integer")
+                if sleeve.canary_trades < 0:
+                    raise ValueError("sleeve.canary_trades must be non-negative")
+                if not isinstance(sleeve.in_canary, bool):
+                    raise ValueError("sleeve.in_canary must be a boolean")
+                if sleeve.equity < 0.0 or sleeve.ema_equity < 0.0 or sleeve.floor < 0.0:
+                    raise ValueError("sleeve equity, EMA, and floor must be non-negative")
+                if sleeve.vault_hwm < 0.0 or sleeve.vault_swept_total < 0.0:
+                    raise ValueError("sleeve vault values must be non-negative")
+                sleeves[strategy_id] = sleeve
+            vols: Dict[str, VolState] = {}
+            for asset, raw_vol in data["vols"].items():
+                _require_text(asset, "state volatility key")
+                if not isinstance(raw_vol, dict):
+                    raise ValueError("state volatility entries must be JSON objects")
+                vol = VolState(**raw_vol)
+                _require_finite(vol.sigma_fast, "vol.sigma_fast")
+                _require_finite(vol.sigma_slow, "vol.sigma_slow")
+                if vol.sigma_fast < 0.0 or vol.sigma_slow < 0.0:
+                    raise ValueError("volatility values must be non-negative")
+                vols[asset] = vol
+            core.sleeves = sleeves
+            core.vols = vols
+            clock_high_water = data.get("clock_high_water")
+            if clock_high_water is not None:
+                core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")
+            core._sync_total_equity()
+            if pending_cfg is not None:
+                core.pending_cfg = RiskConfig(**pending_cfg)
+                core.pending_cfg_activates_at = _require_finite(
+                    data["pending_cfg_activates_at"], "pending_cfg_activates_at"
+                )
+        except (TypeError, KeyError, AttributeError) as exc:
+            raise ValueError(f"state has an invalid structure: {exc}") from exc
         return core

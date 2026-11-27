@@ -47,13 +47,18 @@ def generate_multi_regime_feed(n_days: int = 365, seed: int = 2026) -> List[Tupl
     return feed
 
 
-def run_reference_bot() -> None:
+def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
+    """Run the 1-year dual-sleeve blueprint.
+
+    ``audit_out`` keeps the SHA-256 audit chain in a caller-chosen location so
+    tests can verify fill semantics; by default it lives in a temp directory.
+    """
     feed = generate_multi_regime_feed(365, seed=2026)
     taker_fee_rt = 0.0016  # Honest round-trip taker cost (avoids Limit Adverse Selection)
 
     with tempfile.TemporaryDirectory() as tmp:
         state_path = Path(tmp) / "state.json"
-        audit_path = Path(tmp) / "audit.jsonl"
+        audit_path = Path(audit_out) if audit_out is not None else Path(tmp) / "audit.jsonl"
         cfg = RiskConfig(
             min_s_price=8.0,
             max_s_struct=0.45,
@@ -235,7 +240,10 @@ def run_reference_bot() -> None:
                             "realized_pnl": 0.0,
                             "raw_return": 0.0,
                             "is_close": True,
-                            "counts_for_canary": True,
+                            # The day's carry PnL was already realized above; this
+                            # zero-PnL fill only closes the position, so it must not
+                            # step the Canary trade counter or the EMA a second time.
+                            "counts_for_canary": False,
                             "side": "short",
                         },
                         now=now + 7,
@@ -295,6 +303,7 @@ def run_reference_bot() -> None:
         print(f"Carry (Concave) : active=${s_c.equity:,.2f} | cold_vault=${s_c.vault_swept_total:,.2f} | canary={s_c.in_canary}")
         print(f"TOTAL WEALTH    : ${active_total + vault_total:,.2f} (active=${active_total:,.2f} + cold_vault=${vault_total:,.2f})\n")
         print_report(analyze_audit_log(audit_path))
+        return engine
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import subprocess
+import sys
 import threading
 import tempfile
 from dataclasses import replace
@@ -16,6 +18,7 @@ from forensics import analyze_audit_log
 from hyperliquid_paper import (
     BookSnapshot,
     HyperliquidPublicClient,
+    LocalMonotonicClock,
     MarketContext,
     PaperConfig,
     PaperBroker,
@@ -24,12 +27,14 @@ from hyperliquid_paper import (
     _apply_entry,
     _apply_exit,
     _last_mid,
+    _seed_volatility,
     _snapshot,
     momentum_bps,
     simulate_market_fill,
     simulate_market_fill_by_qty,
 )
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
+from reference_bot import run_reference_bot
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import MAX_BODY_BYTES, SidecarEngine, make_handler
 from xray import run_xray
@@ -333,7 +338,9 @@ def test_canary_slippage_shock_restarts_probation() -> None:
     assert sleeve.in_canary is True
     assert sleeve.canary_cum_ret == 0.0
     assert sleeve.canary_trades == 0
-    assert sleeve.canary_entered_at == 1000.0
+    # Entering Canary is never backdated to a stale snapshot heartbeat: the
+    # fill timestamp (1001.0) is the later of heartbeat and fill time.
+    assert sleeve.canary_entered_at == 1001.0
 
 
 def test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks() -> None:
@@ -1000,8 +1007,30 @@ def test_sidecar_http_boundaries_fail_closed_without_bricking_forensics() -> Non
                 }
             }
             assert request("POST", "/evaluate", bad_number)[0] == 400
-            nan_number = json.loads(json.dumps(bad_number).replace("not_a_number", "NaN"))
-            assert request("POST", "/evaluate", nan_number)[0] == 400
+            # Literal non-finite JSON tokens (not the string "NaN"): the server
+            # must reject them and still leave a forensics-clean audit log.
+            literal_nan = {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": float("nan"),
+                }
+            }
+            literal_inf = {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": float("inf"),
+                }
+            }
+            assert request("POST", "/evaluate", literal_nan)[0] == 400
+            assert request("POST", "/evaluate", literal_inf)[0] == 400
 
             assert request("POST", "/seed_returns", {"asset": "BTC", "returns": []})[0] == 400
             for bad_id in (None, 123, ""):
@@ -1691,6 +1720,252 @@ def test_paper_http_client_retries_429_and_reuses_connection() -> None:
         thread.join(timeout=2.0)
 
 
+def test_canary_stale_snapshot_does_not_unlock_early() -> None:
+    # Slippage shock: an old heartbeat must not backdate canary_entered_at.
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        100_000.0,
+        expected_price=100.0,
+        actual_price=103.0,
+        asset="BTC",
+        side="long",
+        is_close=False,
+        counts_for_canary=False,
+    )
+    assert sleeve.in_canary is True
+    assert sleeve.canary_entered_at == 100_000.0
+    sleeve.canary_cum_ret = 0.20
+    sleeve.canary_trades = 20
+    core.on_snapshot(100_001.0, 10_000.0, [])
+    core.on_fill(None, "A", 0.0, 0.01, 100_002.0)
+    assert sleeve.in_canary is True, "stale snapshot backdated the Canary wall-time gate"
+
+    # Floor breach: same rule via the heartbeat path.
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.equity = 8100.0
+    sleeve.floor = 8000.0
+    core.on_fill(
+        None,
+        "A",
+        realized_pnl=-50.0,
+        raw_return=-0.01,
+        timestamp=100_000.0,
+        is_close=True,
+        counts_for_canary=False,
+    )
+    assert sleeve.in_canary is True
+    assert sleeve.canary_entered_at == 100_000.0
+    sleeve.canary_cum_ret = 0.20
+    sleeve.canary_trades = 20
+    core.on_snapshot(100_001.0, 8050.0, [])
+    core.on_fill(None, "A", 0.0, 0.01, 100_002.0)
+    assert sleeve.in_canary is True, "floor-breach Canary was backdated by a stale snapshot"
+
+
+def test_conservative_total_equity_blocks_unconfirmed_gain_inflation() -> None:
+    core = _fresh_core()
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        is_close=True,
+        counts_for_canary=False,
+        released_unrealized_pnl=-50_000.0,
+    )
+    assert core.sleeves["A"].unrealized_pnl == 50_000.0
+    assert core.total_equity == 10_000.0, "unconfirmed unrealized gain inflated risk capacity"
+    decision = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 100_000.0, 1.0), now=1002.0
+    )
+    assert decision.action in ("RESIZE", "REJECT")
+    assert decision.approved_notional <= 0.30 * 10_000.0 + 1e-9
+
+
+def test_suggest_vault_sweep_rejects_invalid_bounds() -> None:
+    core = _fresh_core()
+    for sweep_ratio, trigger_pct in (
+        (float("nan"), 0.10),
+        (2.0, 0.10),
+        (0.0, 0.10),
+        (0.4, -0.5),
+        (0.4, float("inf")),
+    ):
+        try:
+            core.suggest_vault_sweep("A", sweep_ratio=sweep_ratio, trigger_pct=trigger_pct)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted invalid sweep bounds {sweep_ratio}, {trigger_pct}")
+
+
+def test_reduce_only_preserves_sub_cent_dust() -> None:
+    core = _fresh_core()
+    dust = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 0.001, 1.0, reduce_only=True),
+        now=1001.0,
+    )
+    assert dust.action == "ALLOW" and dust.approved_notional == 0.001
+    rounded = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 12.345, 1.0, reduce_only=True),
+        now=1001.0,
+    )
+    assert rounded.action == "ALLOW"
+    assert 0.0 < rounded.approved_notional <= 12.345
+    assert core.in_flight == {}
+
+
+def test_load_state_rejects_malformed_shapes() -> None:
+    good = json.loads(_fresh_core().dump_state())
+    cases = ["[]", "{}", json.dumps({**good, "cfg": []}), json.dumps({**good, "sleeves": []})]
+    cases.append(json.dumps({**good, "vols": "BTC"}))
+    cases.append(json.dumps({**good, "sleeves": {"A": []}}))
+    cases.append(json.dumps({**good, "pending_cfg": "loose"}))
+    missing_activation = {**good, "pending_cfg": good["cfg"]}
+    missing_activation.pop("pending_cfg_activates_at", None)
+    cases.append(json.dumps(missing_activation))
+    cases.append("{not json")
+    for raw in cases:
+        try:
+            RiskCore.load_state(raw)
+        except ValueError:
+            continue
+        raise AssertionError(f"load_state accepted malformed state: {raw[:60]}")
+    restored = RiskCore.load_state(json.dumps(good))
+    assert restored.total_equity == 10_000.0
+
+
+def test_public_validate_intent_api() -> None:
+    core = _fresh_core()
+    assert callable(core.validate_intent)
+    core.validate_intent(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0, 1.0))
+    try:
+        core.validate_intent(TradeIntent("A", "BTC", "venue", "USDC", "long", float("nan"), 1.0))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("public validate_intent accepted NaN notional")
+
+
+def test_cli_xray_negative_edge_writes_strict_json() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        csv_path = Path(tmp) / "negative_edge.csv"
+        out_path = Path(tmp) / "plan.json"
+        csv_path.write_text(
+            "return\n-0.01\n-0.02\n0.005\n-0.03\n0.001\n-0.02\n", encoding="utf-8"
+        )
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve().parent / "cli.py"),
+                "xray",
+                str(csv_path),
+                "--trials",
+                "5",
+                "--out",
+                str(out_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert completed.returncode == 0, completed.stderr
+
+        def reject_constant(token: str) -> None:
+            raise AssertionError(f"non-strict JSON constant: {token}")
+
+        payload = json.loads(out_path.read_text(encoding="utf-8"), parse_constant=reject_constant)
+        assert payload["report"]["trades_for_95pct_proof"] == "Infinity"
+        assert payload["deploy"] is False
+
+
+def test_sidecar_creates_nested_audit_parent() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state" / "nested" / "state.json"
+        audit_path = Path(tmp) / "audit" / "nested" / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        code, _ = engine.handle(
+            "/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0
+        )
+        assert code == 200
+        assert audit_path.exists()
+        assert analyze_audit_log(audit_path).chain_valid is True
+
+
+def test_reference_bot_carry_exit_does_not_double_step_canary() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        run_reference_bot(audit_out=audit_path)
+        records = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
+        carry = [
+            rec for rec in records
+            if rec["event"] == "fill" and rec.get("strategy_id") == "carry_concave"
+        ]
+        daily = [rec for rec in carry if rec.get("is_close") and rec.get("realized_pnl") != 0.0]
+        zero_close = [rec for rec in carry if rec.get("is_close") and rec.get("realized_pnl") == 0.0]
+        assert daily, "scenario never realized daily carry"
+        assert zero_close, "scenario never exercised the carry exit path"
+        assert all(rec["counts_for_canary"] is True for rec in daily)
+        assert all(rec["counts_for_canary"] is False for rec in zero_close)
+
+
+def test_paper_quantity_weighted_exit_slippage() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        decision_mid = 101.05
+        thin_book = _paper_book(1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 3.0),))
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, thin_book, decision_mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is not None and trade is None
+        deep_book = _paper_book(1003.0, 103.0, 103.1, ((103.0, 10.0),), ((103.0, 10.0),))
+        remaining, trade, _ = _apply_exit(
+            engine, broker, deep_book, decision_mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is None and trade is not None
+        slips = [fill["exit_slippage_bps"] for fill in trade["exit_fills"]]
+        qtys = [fill["filled_qty"] for fill in trade["exit_fills"]]
+        assert len(slips) == 2 and abs(sum(qtys) - 10.0) < 1e-9
+        weighted = sum(s * q for s, q in zip(slips, qtys)) / 10.0
+        unweighted = sum(slips) / 2.0
+        assert abs(trade["exit_slippage_bps"] - weighted) < 1e-3
+        assert abs(trade["exit_slippage_bps"] - unweighted) > 10.0
+
+
+def test_paper_local_clock_survives_wall_clock_step_back() -> None:
+    wall = [1_000_000.0]
+    mono = [500.0]
+    clock = LocalMonotonicClock(wall=lambda: wall[0], monotonic=lambda: mono[0])
+    first = clock()
+    wall[0] -= 5.0  # NTP steps the wall clock backwards
+    mono[0] += 2.0
+    second = clock()
+    assert second > first
+    assert abs(second - (first + 2.0)) < 1e-9
+
+
+def test_paper_seed_volatility_rejects_non_finite() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        for candles in (
+            [{"c": "100"}, {"c": "nan"}],
+            [{"c": "inf"}, {"c": "100"}],
+            [{"c": "100"}, {"c": "-1"}],
+        ):
+            try:
+                _seed_volatility(engine, candles, "BTC", 1000.0)
+            except ValueError:
+                continue
+            raise AssertionError(f"seeded volatility from non-finite candles: {candles}")
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -1738,6 +2013,18 @@ def run_hardening_tests() -> None:
     test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick()
     test_paper_end_of_run_retries_thin_book_partial()
     test_paper_http_client_retries_429_and_reuses_connection()
+    test_canary_stale_snapshot_does_not_unlock_early()
+    test_conservative_total_equity_blocks_unconfirmed_gain_inflation()
+    test_suggest_vault_sweep_rejects_invalid_bounds()
+    test_reduce_only_preserves_sub_cent_dust()
+    test_load_state_rejects_malformed_shapes()
+    test_public_validate_intent_api()
+    test_cli_xray_negative_edge_writes_strict_json()
+    test_sidecar_creates_nested_audit_parent()
+    test_reference_bot_carry_exit_does_not_double_step_canary()
+    test_paper_quantity_weighted_exit_slippage()
+    test_paper_local_clock_survives_wall_clock_step_back()
+    test_paper_seed_volatility_rejects_non_finite()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

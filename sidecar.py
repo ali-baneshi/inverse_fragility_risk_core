@@ -89,8 +89,11 @@ class SidecarEngine:
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         body["hash"] = digest
         self.last_audit_hash = digest
+        self.audit_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.audit_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
 
     def _reject(
         self,
@@ -275,7 +278,7 @@ class SidecarEngine:
                             raise ValueError("intent.risk_roots must be a list")
                         raw_i["risk_roots"] = tuple(roots)
                     intent = TradeIntent(**raw_i)
-                    self.core._validate_intent(intent)
+                    self.core.validate_intent(intent)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject("evaluate_rejected", {"error": str(exc)})
                 dec = self.core.evaluate(intent, now=now)

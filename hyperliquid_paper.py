@@ -16,7 +16,7 @@ import os
 import statistics
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -31,6 +31,23 @@ from sidecar import SidecarEngine
 
 INFO_URL = "https://api.hyperliquid.xyz/info"
 _INFO_PARTS = urlsplit(INFO_URL)
+
+
+class LocalMonotonicClock:
+    """Local receive-time source immune to NTP wall-clock step-backs.
+
+    Anchored once at startup to wall time and advanced only by
+    ``time.monotonic()``.  Exchange timestamps stay separate; ``RiskCore``
+    still rejects genuine out-of-order exchange data.
+    """
+
+    def __init__(self, wall: Any = time.time, monotonic: Any = time.monotonic) -> None:
+        self._wall_t0 = wall()
+        self._mono_t0 = monotonic()
+        self._monotonic = monotonic
+
+    def __call__(self) -> float:
+        return self._wall_t0 + (self._monotonic() - self._mono_t0)
 
 
 def _local_iso(ts: float) -> str:
@@ -138,9 +155,11 @@ class PaperPosition:
     exit_fee: float = 0.0
     gross_pnl: float = 0.0
     exit_slippage_bps_sum: float = 0.0
+    exit_slippage_qty_weighted_sum: float = 0.0
     exit_fills: int = 0
     entry_levels_consumed: int = 0
     exit_levels_consumed: int = 0
+    exit_fills_detail: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class HyperliquidPublicClient:
@@ -163,6 +182,7 @@ class HyperliquidPublicClient:
         port: Optional[int] = None,
         path: str = _INFO_PARTS.path or "/info",
         use_tls: bool = True,
+        clock: Any = time.time,
     ) -> None:
         self.timeout_sec = timeout_sec
         self.max_retries = max_retries
@@ -172,6 +192,7 @@ class HyperliquidPublicClient:
         self.port = port
         self.path = path
         self.use_tls = use_tls
+        self.clock = clock
         self._conn: Optional[http.client.HTTPConnection] = None
         self.request_count = 0
         self.retry_count = 0
@@ -267,7 +288,7 @@ class HyperliquidPublicClient:
 
     def fetch_book(self, coin: str) -> BookSnapshot:
         data, latency_ms = self._post({"type": "l2Book", "coin": coin})
-        received_at = time.time()
+        received_at = self.clock()
         if not isinstance(data, dict) or data.get("coin") != coin:
             raise ValueError("l2Book returned an unexpected payload")
         levels = data.get("levels")
@@ -320,7 +341,7 @@ class HyperliquidPublicClient:
 
     def fetch_context(self, coin: str) -> MarketContext:
         data, latency_ms = self._post({"type": "metaAndAssetCtxs"})
-        received_at = time.time()
+        received_at = self.clock()
         if not isinstance(data, list) or len(data) != 2:
             raise ValueError("metaAndAssetCtxs returned an unexpected payload")
         meta, contexts = data
@@ -498,9 +519,17 @@ def _seed_volatility(
     for previous, current in zip(candles, candles[1:]):
         previous_close = float(previous["c"])
         current_close = float(current["c"])
-        if previous_close <= 0.0 or current_close <= 0.0:
-            raise ValueError("daily candle close must be positive")
-        returns.append(current_close / previous_close - 1.0)
+        if (
+            not math.isfinite(previous_close)
+            or not math.isfinite(current_close)
+            or previous_close <= 0.0
+            or current_close <= 0.0
+        ):
+            raise ValueError("daily candle close must be positive and finite")
+        daily_return = current_close / previous_close - 1.0
+        if not math.isfinite(daily_return):
+            raise ValueError("daily candle return must be finite")
+        returns.append(daily_return)
     code, payload = engine.handle(
         "/seed_returns", {"asset": coin, "returns": returns}, now=now
     )
@@ -731,8 +760,18 @@ def _apply_exit(
     position.exit_fee += exit_fee
     position.gross_pnl += gross_pnl
     position.exit_slippage_bps_sum += exit_slippage_bps
+    position.exit_slippage_qty_weighted_sum += exit_slippage_bps * filled_qty
     position.exit_fills += 1
     position.exit_levels_consumed += fill.levels_consumed
+    position.exit_fills_detail.append(
+        {
+            "filled_qty": filled_qty,
+            "fill_price": fill.price,
+            "decision_mid": decision_mid,
+            "exit_slippage_bps": round(exit_slippage_bps, 6),
+            "levels_consumed": fill.levels_consumed,
+        }
+    )
 
     remaining = position if position.qty > 1e-12 else None
     broker.apply_exit(remaining, gross_pnl, exit_fee)
@@ -758,8 +797,12 @@ def _apply_exit(
         "exit_notional": round(position.exit_notional, 6),
         "entry_slippage_bps": round(position.entry_slippage_bps, 6),
         "exit_slippage_bps": round(
+            position.exit_slippage_qty_weighted_sum / max(position.exit_qty, 1e-12), 6
+        ),
+        "exit_slippage_bps_unweighted": round(
             position.exit_slippage_bps_sum / max(position.exit_fills, 1), 6
         ),
+        "exit_fills": list(position.exit_fills_detail),
         "gross_pnl": round(position.gross_pnl, 8),
         "fees": round(position.initial_fee + position.exit_fee, 8),
         "net_pnl": round(total_net, 8),
@@ -1091,6 +1134,7 @@ class PaperSession:
                         "exit_reason": self.pending_action["exit_reason"],
                         "age_sec": round(age, 3),
                         "stale_delay_sec": round(stale_delay, 3),
+                        "decision_mid": decision_mid,
                     }
                     remaining, trade, fill_info = _apply_exit(
                         self.engine,
@@ -1106,6 +1150,7 @@ class PaperSession:
                     if fill_info is not None:
                         action_record["levels_consumed"] = fill_info["levels_consumed"]
                         action_record["filled_qty"] = fill_info["filled_qty"]
+                        action_record["fill_price"] = fill_info["fill_price"]
                         action_record["partial"] = fill_info["partial"]
                         action_record["remaining_qty"] = fill_info["remaining_qty"]
                     if trade is not None:
@@ -1262,6 +1307,7 @@ class PaperSession:
                     "approved_notional": decision["approved_notional"],
                     "exit_reason": "END_OF_RUN",
                     "attempt": attempt,
+                    "decision_mid": final_book.mid,
                 }
                 remaining, trade, fill_info = _apply_exit(
                     self.engine,
@@ -1277,6 +1323,7 @@ class PaperSession:
                 if fill_info is not None:
                     action_record["levels_consumed"] = fill_info["levels_consumed"]
                     action_record["filled_qty"] = fill_info["filled_qty"]
+                    action_record["fill_price"] = fill_info["fill_price"]
                     action_record["partial"] = fill_info["partial"]
                     action_record["remaining_qty"] = fill_info["remaining_qty"]
                 if trade is not None:
@@ -1376,11 +1423,14 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
             f"{out_dir} already contains a paper run; choose a fresh --out-dir"
         )
 
+    # Local receive-time source immune to NTP step-backs during long live runs.
+    clock = LocalMonotonicClock()
     client = HyperliquidPublicClient(
         timeout_sec=args.timeout_sec,
         max_retries=args.max_retries,
         base_backoff_sec=args.backoff_base_sec,
         max_backoff_sec=args.backoff_max_sec,
+        clock=clock,
     )
     status = client.fetch_status()
     if status.get("specialStatuses"):
@@ -1388,7 +1438,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
     candles, candle_latency_ms = client.fetch_daily_candles(args.coin, days=args.seed_days)
 
     engine = SidecarEngine(state_path, audit_path)
-    seed_now = time.time()
+    seed_now = clock()
     daily_returns = _seed_volatility(engine, candles, args.coin, seed_now)
     code, payload = engine.handle(
         "/register_sleeve",
@@ -1414,7 +1464,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         context_stale_sec=args.context_stale_sec,
         out_dir=out_dir,
     )
-    session = PaperSession(engine, client, cfg, ticks_path)
+    session = PaperSession(engine, client, cfg, ticks_path, clock=clock)
     session.run()
 
     report = analyze_audit_log(audit_path)
@@ -1616,7 +1666,7 @@ def main() -> None:
     parser.add_argument("--max-retries", type=int, default=3)
     parser.add_argument("--backoff-base-sec", type=float, default=0.5)
     parser.add_argument("--backoff-max-sec", type=float, default=8.0)
-    parser.add_argument("--out-dir", default="live_run_v2")
+    parser.add_argument("--out-dir", default="live_run_v4")
     args = parser.parse_args()
     run_paper_session(args)
 
