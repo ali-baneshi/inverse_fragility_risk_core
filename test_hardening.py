@@ -572,6 +572,8 @@ def test_sidecar_rejects_boolean_numeric_payloads() -> None:
         assert code == 200
         code, _ = engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
         assert code == 200
+        code, _ = engine.handle("/snapshot", {"total_equity": True, "positions": []}, now=1000.5)
+        assert code == 400
         code, _ = engine.handle("/capital_flow", {"strategy_id": "A", "delta_amount": True}, now=1001.0)
         assert code == 400
         code, _ = engine.handle(
@@ -580,6 +582,7 @@ def test_sidecar_rejects_boolean_numeric_payloads() -> None:
         assert code == 400
         events = [json.loads(line)["event"] for line in audit_path.read_text().splitlines()]
         assert "register_sleeve_rejected" in events
+        assert "snapshot_rejected" in events
         assert "capital_flow_rejected" in events
         assert "fill_rejected" in events
         assert analyze_audit_log(audit_path).chain_valid is True

@@ -553,3 +553,15 @@ Checks:
 - v2 live run: 901.955 s, 429 ticks, 457 audit events, 12 evaluations, 6 trades. Entry `S_price` 18.99–19.14 (median 19.055), entry `S_struct` 0.30, `sigma_eff` 3.480%–3.495%, spread median 0.1625 bps, book latency median 456.2 ms, stress 1.160–1.165. Requested/approved `$59,944.95 -> $17,983.48` (70.0%). Gross `-$3.10`, fees `$17.98`, net `-$21.09`, max DD 0.211%, final equity `$9,978.91`, floor `$8,000.00`. Broker cash equals core sleeve equity (`ledger_gap=0.0`, `recon_mismatch=false`). HTTP 517 requests, 0 retries, 0 reconnects. Entry `levels_consumed` 1,1,1,1,1,2; exit `levels_consumed` 1,1,1,7,1,1.
 
 Remaining limits: the paper broker is not exchange truth; displayed depth is not executable depth; funding, cross-margin, liquidation, queue position, and market impact are unmodeled; the 15-minute window contains no tail crash; `sigma_eff` is dominated by the 3% volatility floor; and the hash chain detects modification and insertion but not tail truncation. These are recorded in `LIVE_AUDIT_REPORT.md` §6.4.
+
+## 19. Postscript — Boolean Snapshot Coverage and Grep Clarification
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 19 |
+| Local time | 2026-11-27T15:41:52+0330 |
+| UTC time | 2026-11-27T12:11:52Z |
+| Checkpoint | `test(sidecar): cover boolean snapshot payload` |
+
+- Added the missing `/snapshot` case to the boolean-payload regression, so the test now covers `/register_sleeve`, `/snapshot`, `/capital_flow`, and `/fill`, each with its `*_rejected` audit event.
+- Clarified the grep result from sequence 18: `rg -n position_side` also matches the renamed tick telemetry key `open_position_side` in `hyperliquid_paper.py`. That key is a tick field, not the removed `on_fill` parameter. The only other matches are historical entries in this log and `LIVE_AUDIT_REPORT.md`.
