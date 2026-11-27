@@ -1,0 +1,60 @@
+"""Single-command CI verification runner for the entire Inverse Fragility Risk Core repository."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from forensics import analyze_audit_log
+from sidecar import SidecarEngine
+
+
+def _run_script(cmd: list[str], label: str) -> None:
+    t0 = time.perf_counter()
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    dt = (time.perf_counter() - t0) * 1000.0
+    if res.returncode != 0:
+        print(f"[FAIL] {label} ({dt:.0f} ms)\n{res.stdout}\n{res.stderr}")
+        sys.exit(1)
+    print(f"[PASS] {label:38s} ({dt:6.0f} ms)")
+
+
+def _check_sidecar_hash_chain() -> None:
+    t0 = time.perf_counter()
+    with tempfile.TemporaryDirectory() as d:
+        audit_p = Path(d) / "audit.jsonl"
+        eng = SidecarEngine(Path(d) / "state.json", audit_p)
+        eng.handle("/register_sleeve", {"strategy_id": "A", "equity": 5000})
+        eng.handle("/fill", {"strategy_id": "A", "realized_pnl": 1200.0, "raw_return": 0.24})
+        _, h = eng.handle("/health", {})
+        sweep = h["suggested_vault_sweeps"]["A"]
+        assert sweep > 0
+        eng.handle("/capital_flow", {"strategy_id": "A", "delta_amount": -sweep, "is_vault_sweep": True})
+        rep_ok = analyze_audit_log(audit_p)
+        assert rep_ok.chain_valid is True
+
+        # Tamper detection test
+        audit_p.write_text(audit_p.read_text(encoding="utf-8").replace("1200.0", "9200.0"), encoding="utf-8")
+        rep_bad = analyze_audit_log(audit_p)
+        assert rep_bad.chain_valid is False and rep_bad.tamper_line == 2
+    dt = (time.perf_counter() - t0) * 1000.0
+    print(f"[PASS] {'Sidecar + VaultSweep + SHA256 Tamper':38s} ({dt:6.0f} ms)")
+
+
+def main() -> None:
+    py = sys.executable
+    _run_script([py, "demo_scenarios.py"], "12 Hardened Production Scenarios")
+    _run_script([py, "adapter_example.py"], "GuardedExchange Adapter Checks")
+    _run_script([py, "test_invariants.py"], "5,000-Step Adversarial Fuzzer")
+    _run_script([py, "xray.py"], "Pre-Flight X-Ray Diagnostics")
+    _run_script([py, "cli.py", "xray", "sample_trades.csv", "--trials", "5"], "CLI X-Ray on sample_trades.csv")
+    _run_script([py, "reference_bot.py"], "1-Year Dual-Sleeve Reference Bot")
+    _check_sidecar_hash_chain()
+    print("\nALL 7 VERIFICATION SUITES PASSED CLEANLY.")
+
+
+if __name__ == "__main__":
+    main()
