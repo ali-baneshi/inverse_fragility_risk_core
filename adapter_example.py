@@ -1,0 +1,185 @@
+"""Drop-in Exchange Adapter: wraps any CCXT-like exchange client with RiskCore in 1 line."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from risk_core import Decision, Position, RiskConfig, RiskCore, TradeIntent
+
+
+class RiskRejectedError(RuntimeError):
+    def __init__(self, decision: Decision) -> None:
+        super().__init__(f"RiskCore blocked order: {decision.reason}")
+        self.decision = decision
+
+
+class GuardedExchange:
+    """
+    Drop-in wrapper around any CCXT-style exchange client (`fetch_balance`, `fetch_positions`, `create_order`).
+    Zero strategy rewrites: intercepts orders Ex-Ante, resizes/blocks safely, cleans up In-Flight on errors,
+    and feeds realized slippage directly into RiskCore's Reality-Gap brake.
+    """
+
+    def __init__(
+        self,
+        exchange: Any,
+        risk_core: RiskCore,
+        strategy_id: str,
+        venue: str,
+        collateral: str = "USDT",
+    ) -> None:
+        self.exchange = exchange
+        self.core = risk_core
+        self.strategy_id = strategy_id
+        self.venue = venue
+        self.collateral = collateral
+
+    def sync_snapshot(self, asset_daily_returns: Optional[Dict[str, float]] = None, now: Optional[float] = None) -> None:
+        ts = now if now is not None else time.time()
+        equity = float(self.exchange.fetch_total_equity())
+        raw_positions = self.exchange.fetch_positions()
+        positions = [
+            Position(
+                strategy_id=p.get("strategy_id", self.strategy_id),
+                asset=p["asset"],
+                venue=self.venue,
+                collateral=self.collateral,
+                side=p["side"],
+                notional=float(p["notional"]),
+            )
+            for p in raw_positions
+        ]
+        upnl = sum(float(p.get("unrealized_pnl", 0.0)) for p in raw_positions)
+        self.core.on_snapshot(
+            timestamp=ts,
+            confirmed_total_equity=equity,
+            positions=positions,
+            asset_daily_returns=asset_daily_returns,
+            sleeve_unrealized_pnl={self.strategy_id: upnl},
+        )
+
+    def create_order(
+        self,
+        asset: str,
+        side: str,
+        desired_notional: float,
+        expected_price: float,
+        horizon_days: float = 1.0,
+        reduce_only: bool = False,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        ts = now if now is not None else time.time()
+        intent = TradeIntent(
+            strategy_id=self.strategy_id,
+            asset=asset,
+            venue=self.venue,
+            collateral=self.collateral,
+            side=side,
+            desired_notional=desired_notional,
+            horizon_days=horizon_days,
+            reduce_only=reduce_only,
+        )
+        decision = self.core.evaluate(intent, now=ts)
+        if decision.action == "REJECT":
+            raise RiskRejectedError(decision)
+
+        qty = decision.approved_notional / expected_price
+        try:
+            fill = self.exchange.create_order(
+                asset=asset, side=side, qty=qty, expected_price=expected_price, reduce_only=reduce_only
+            )
+        except Exception:
+            # Critical: never leak In-Flight reservations when the exchange API fails!
+            if decision.order_id:
+                self.core.on_cancel(decision.order_id)
+            raise
+
+        self.core.on_fill(
+            order_id=decision.order_id,
+            strategy_id=self.strategy_id,
+            realized_pnl=float(fill.get("realized_pnl", 0.0)),
+            raw_return=float(fill.get("raw_return", 0.0)),
+            timestamp=ts + 0.1,
+            expected_price=expected_price,
+            actual_price=float(fill["fill_price"]),
+            asset=asset,
+        )
+        return {"decision": decision, "fill": fill}
+
+
+# --- Self-contained Mock CCXT-style Exchange for Verification ---
+
+@dataclass
+class _MockExchange:
+    equity: float = 10000.0
+    fail_next: bool = False
+    slippage_pct: float = 0.001
+    open_positions: List[Dict[str, Any]] = None
+
+    def __post_init__(self) -> None:
+        if self.open_positions is None:
+            self.open_positions = []
+
+    def fetch_total_equity(self) -> float:
+        return self.equity
+
+    def fetch_positions(self) -> List[Dict[str, Any]]:
+        return list(self.open_positions)
+
+    def create_order(self, asset: str, side: str, qty: float, expected_price: float, reduce_only: bool) -> Dict[str, Any]:
+        if self.fail_next:
+            self.fail_next = False
+            raise ConnectionError("Exchange 503 Service Unavailable")
+        fill_price = expected_price * (1.0 + self.slippage_pct)
+        return {"asset": asset, "side": side, "qty": qty, "fill_price": fill_price, "realized_pnl": 0.0, "raw_return": 0.0}
+
+
+def _demo() -> None:
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
+    core.register_sleeve("trend_A", 10000.0)
+    raw_ex = _MockExchange(equity=10000.0)
+    safe_ex = GuardedExchange(raw_ex, core, strategy_id="trend_A", venue="binance", collateral="USDT")
+
+    t = 5000.0
+    safe_ex.sync_snapshot({"BTC": 0.04}, now=t)
+
+    # 1. Oversized order gets auto-resized before reaching the exchange!
+    res1 = safe_ex.create_order("BTC", "long", desired_notional=8000.0, expected_price=100000.0, now=t + 1)
+    assert res1["decision"].action == "RESIZE" and res1["decision"].approved_notional == 3000.0
+    print(f"[1] Oversized BTC order  -> auto-resized to ${res1['decision'].approved_notional:.2f} before exchange call")
+
+    # 2. Exchange API error cleanly rolls back In-Flight reservation (zero leak!)
+    raw_ex.fail_next = True
+    try:
+        safe_ex.create_order("BTC", "long", desired_notional=1000.0, expected_price=100000.0, now=t + 2)
+    except ConnectionError:
+        pass
+    assert len(core.in_flight) == 0
+    print(f"[2] Exchange 503 error   -> In-Flight cleanly rolled back (in_flight={len(core.in_flight)})")
+
+    # 3. Sudden 4% slippage on exchange triggers Reality-Gap Canary automatically!
+    raw_ex.slippage_pct = 0.04
+    safe_ex.create_order("BTC", "long", desired_notional=1000.0, expected_price=100000.0, now=t + 3)
+    assert core.sleeves["trend_A"].in_canary is True
+    res3 = safe_ex.create_order("BTC", "long", desired_notional=2000.0, expected_price=100000.0, now=t + 4)
+    assert res3["decision"].action == "CANARY" and res3["decision"].approved_notional == 500.0
+    print(f"[3] 4% slippage shock    -> auto-shifted to CANARY (size=${res3['decision'].approved_notional:.2f})")
+
+    # 4. Stale snapshot blocks new entry, yet reduce_only exit passes immediately!
+    try:
+        safe_ex.create_order("BTC", "long", desired_notional=500.0, expected_price=100000.0, now=t + 100)
+        raise AssertionError("Should have been rejected!")
+    except RiskRejectedError as e:
+        print(f"[4a] Stale NEW order     -> blocked cleanly ({e.decision.reason})")
+
+    res_exit = safe_ex.create_order("BTC", "short", desired_notional=3000.0, expected_price=100000.0, reduce_only=True, now=t + 100)
+    assert res_exit["decision"].action == "ALLOW"
+    print(f"[4b] Stale EXIT order    -> {res_exit['decision'].action} ({res_exit['decision'].reason})")
+
+    print("\nALL ADAPTER INTEGRATION CHECKS PASSED.")
+
+
+if __name__ == "__main__":
+    _demo()

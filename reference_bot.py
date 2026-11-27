@@ -1,0 +1,192 @@
+"""Reference Blueprint: Dual-Sleeve Bot (Convex Trend + Concave Carry) wired to RiskCore, MarketStress, VaultSweep & Forensics."""
+
+from __future__ import annotations
+
+import math
+import random
+import tempfile
+from pathlib import Path
+from typing import List, Tuple
+
+from forensics import analyze_audit_log, print_report
+from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
+from risk_core import Position, RiskConfig, TradeIntent
+from sidecar import SidecarEngine
+
+
+def generate_multi_regime_feed(n_days: int = 365, seed: int = 2026) -> List[Tuple[float, float, CryptoMarketTelemetry]]:
+    """Generates (price, daily_funding_rate, market_telemetry) across Bull, Chop, Crash & Recovery."""
+    rng = random.Random(seed)
+    price = 50000.0
+    feed: List[Tuple[float, float, CryptoMarketTelemetry]] = []
+
+    for d in range(n_days):
+        if d < 100:  # Calm Bull
+            ret = rng.gauss(0.004, 0.025)
+            fund_ann = rng.uniform(0.18, 0.35)
+            tel = CryptoMarketTelemetry(0.9, fund_ann, 1.1, 0.20)
+        elif d < 140:  # Overheated Powder-Keg before Crash
+            ret = rng.gauss(0.002, 0.020)
+            fund_ann = rng.uniform(0.55, 0.85)
+            tel = CryptoMarketTelemetry(1.85, fund_ann, 2.8, 0.04)
+        elif d == 140:  # Sudden Liquidation Cascade Crash!
+            ret = -0.28
+            fund_ann = -0.40
+            tel = CryptoMarketTelemetry(2.2, 0.70, 5.0, 0.02)
+        elif d < 210:  # High-Vol Downtrend / Crisis
+            ret = rng.gauss(-0.005, 0.050)
+            fund_ann = rng.uniform(-0.25, 0.05)
+            tel = CryptoMarketTelemetry(1.2, abs(fund_ann), 2.5, 0.09)
+        else:  # Choppy Recovery & New Bull
+            ret = rng.gauss(0.003, 0.030)
+            fund_ann = rng.uniform(0.12, 0.30)
+            tel = CryptoMarketTelemetry(0.8, fund_ann, 1.2, 0.18)
+
+        price = max(1000.0, price * math.exp(ret))
+        feed.append((price, fund_ann / 365.0, tel))
+    return feed
+
+
+def run_reference_bot() -> None:
+    feed = generate_multi_regime_feed(365, seed=2026)
+    taker_fee_rt = 0.0016  # Honest round-trip taker cost (avoids Limit Adverse Selection)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.core.cfg = RiskConfig(
+            min_s_price=8.0,
+            max_s_struct=0.45,
+            initial_floor_ratio=0.80,
+            vol_floor=0.035,
+            lease_ttl_sec=90000.0,
+            canary_unlock_sec=86400.0 * 7,
+        )
+
+        # Isolated watertight sleeves: 50% Convex Trend + 50% Concave Carry
+        engine.handle("/register_sleeve", {"strategy_id": "trend_convex", "equity": 5000.0, "now": 0.0})
+        engine.handle("/register_sleeve", {"strategy_id": "carry_concave", "equity": 5000.0, "now": 0.0})
+
+        prices: List[float] = []
+        trend_pos = None  # (side, notional, entry_price)
+        carry_notional = 0.0
+        now = 0.0
+
+        for day, (price, daily_fund, tel) in enumerate(feed):
+            now += 86400.0
+            prev_price = prices[-1] if prices else price
+            daily_ret = (price / prev_price) - 1.0
+            prices.append(price)
+
+            stress_mult = compute_crypto_stress_mult(tel)
+            active_positions = []
+            trend_upnl = 0.0
+            if trend_pos:
+                t_side, t_not, t_entry = trend_pos
+                t_ret = (price / t_entry - 1.0) if t_side == "long" else (t_entry / price - 1.0)
+                trend_upnl = t_not * t_ret
+                active_positions.append({
+                    "strategy_id": "trend_convex", "asset": "BTC", "venue": "binance",
+                    "collateral": "USDC", "side": t_side, "notional": t_not
+                })
+            if carry_notional > 0:
+                active_positions.append({
+                    "strategy_id": "carry_concave", "asset": "BTC_CARRY", "venue": "okx",
+                    "collateral": "USDT", "side": "long", "notional": carry_notional
+                })
+
+            total_eq = (
+                engine.core.sleeves["trend_convex"].equity + trend_upnl
+                + engine.core.sleeves["carry_concave"].equity
+            )
+            # Renew Dead-Man's Lease + inject market volatility & Powder-Keg stress
+            engine.core.on_snapshot(
+                timestamp=now,
+                confirmed_total_equity=total_eq,
+                positions=[Position(**p) for p in active_positions],
+                asset_daily_returns={"BTC": daily_ret, "BTC_CARRY": abs(daily_fund) * 10.0},
+                sleeve_unrealized_pnl={"trend_convex": trend_upnl, "carry_concave": 0.0},
+                market_stress_mult=stress_mult,
+            )
+
+            # --- SLEEVE 1: CONVEX TREND (Simple 20-day Donchian Breakout, 10-day Exit) ---
+            if day >= 20:
+                hi20 = max(prices[-21:-1])
+                lo20 = min(prices[-21:-1])
+                hi10 = max(prices[-11:-1])
+                lo10 = min(prices[-11:-1])
+
+                if trend_pos:
+                    t_side, t_not, t_entry = trend_pos
+                    should_exit = (t_side == "long" and price <= lo10) or (t_side == "short" and price >= hi10)
+                    if should_exit:
+                        # Always-allowed reduce-only exit
+                        engine.handle("/evaluate", {"now": now + 1, "intent": {
+                            "strategy_id": "trend_convex", "asset": "BTC", "venue": "binance",
+                            "collateral": "USDC", "side": "short" if t_side == "long" else "long",
+                            "desired_notional": t_not, "reduce_only": True
+                        }})
+                        raw_r = ((price / t_entry - 1.0) if t_side == "long" else (t_entry / price - 1.0)) - taker_fee_rt
+                        engine.handle("/fill", {
+                            "strategy_id": "trend_convex", "realized_pnl": t_not * raw_r,
+                            "raw_return": raw_r, "timestamp": now + 2, "now": now + 2
+                        })
+                        trend_pos = None
+
+                if trend_pos is None and (price >= hi20 or price <= lo20):
+                    side = "long" if price >= hi20 else "short"
+                    desired = engine.core.sleeves["trend_convex"].equity * 1.2
+                    _, dec = engine.handle("/evaluate", {"now": now + 3, "intent": {
+                        "strategy_id": "trend_convex", "asset": "BTC", "venue": "binance",
+                        "collateral": "USDC", "side": side, "desired_notional": desired, "horizon_days": 5.0
+                    }})
+                    if dec["action"] in ("ALLOW", "RESIZE", "CANARY") and dec["approved_notional"] > 0:
+                        trend_pos = (side, dec["approved_notional"], price)
+                        engine.handle("/cancel", {"order_id": dec["order_id"], "now": now + 4})  # moved to confirmed
+
+            # --- SLEEVE 2: CONCAVE CARRY (Harvest positive funding; step back when powder-keg overheats!) ---
+            if carry_notional > 0:
+                # Realize daily carry (plus basis shock if crash day!)
+                basis_shock = -0.08 if day == 140 else 0.0
+                c_ret = daily_fund + basis_shock
+                engine.handle("/fill", {
+                    "strategy_id": "carry_concave", "realized_pnl": carry_notional * c_ret,
+                    "raw_return": c_ret, "timestamp": now + 5, "now": now + 5
+                })
+                if daily_fund <= 0 or stress_mult > 2.2:
+                    carry_notional = 0.0  # cleanly exit carry before extreme stress
+            elif daily_fund * 365.0 > 0.15 and stress_mult < 1.8:
+                desired_c = engine.core.sleeves["carry_concave"].equity
+                _, dec = engine.handle("/evaluate", {"now": now + 6, "intent": {
+                    "strategy_id": "carry_concave", "asset": "BTC_CARRY", "venue": "okx",
+                    "collateral": "USDT", "side": "long", "desired_notional": desired_c, "horizon_days": 1.0
+                }})
+                if dec["action"] in ("ALLOW", "RESIZE", "CANARY") and dec["approved_notional"] > 0:
+                    carry_notional = dec["approved_notional"]
+                    engine.handle("/cancel", {"order_id": dec["order_id"], "now": now + 7})
+
+            # --- ONE-WAY COLD VAULT SWEEP (Check every 30 days) ---
+            if day > 0 and day % 30 == 0:
+                _, health = engine.handle("/health", {"now": now + 8})
+                for sid, sweep_amt in health["suggested_vault_sweeps"].items():
+                    if sweep_amt >= 100.0:
+                        engine.handle("/capital_flow", {
+                            "strategy_id": sid, "delta_amount": -sweep_amt,
+                            "is_vault_sweep": True, "now": now + 9
+                        })
+
+        # Final summary + Post-Flight Forensics from audit.jsonl!
+        s_t = engine.core.sleeves["trend_convex"]
+        s_c = engine.core.sleeves["carry_concave"]
+        active_total = s_t.equity + s_c.equity
+        vault_total = s_t.vault_swept_total + s_c.vault_swept_total
+        print("=== 1-YEAR REFERENCE BOT SUMMARY (Start: $10,000) ===")
+        print(f"Trend (Convex)  : active=${s_t.equity:,.2f} | cold_vault=${s_t.vault_swept_total:,.2f} | canary={s_t.in_canary}")
+        print(f"Carry (Concave) : active=${s_c.equity:,.2f} | cold_vault=${s_c.vault_swept_total:,.2f} | canary={s_c.in_canary}")
+        print(f"TOTAL WEALTH    : ${active_total + vault_total:,.2f} (active=${active_total:,.2f} + cold_vault=${vault_total:,.2f})\n")
+        print_report(analyze_audit_log(audit_path))
+
+
+if __name__ == "__main__":
+    run_reference_bot()
