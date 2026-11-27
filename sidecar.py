@@ -147,7 +147,7 @@ class SidecarEngine:
             if route == "/capital_flow":
                 try:
                     sid = body["strategy_id"]
-                    delta = float(body["delta_amount"])
+                    delta = body["delta_amount"]
                     is_sweep = body.get("is_vault_sweep", False)
                     if not isinstance(is_sweep, bool):
                         raise ValueError("is_vault_sweep must be a boolean")
@@ -167,7 +167,7 @@ class SidecarEngine:
             if route == "/register_sleeve":
                 try:
                     sid = body["strategy_id"]
-                    eq = float(body["equity"])
+                    eq = body["equity"]
                     self.core.register_sleeve(sid, eq)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
@@ -221,11 +221,11 @@ class SidecarEngine:
                         )
                     self.core.on_snapshot(
                         timestamp=now,
-                        confirmed_total_equity=float(body["total_equity"]),
+                        confirmed_total_equity=body["total_equity"],
                         positions=positions,
                         asset_daily_returns=body.get("asset_daily_returns"),
                         sleeve_unrealized_pnl=body.get("sleeve_unrealized_pnl"),
-                        market_stress_mult=float(body.get("market_stress_mult", 1.0)),
+                        market_stress_mult=body.get("market_stress_mult", 1.0),
                     )
                 except (AttributeError, KeyError, TypeError, ValueError) as exc:
                     return self._reject(
@@ -266,18 +266,15 @@ class SidecarEngine:
                 try:
                     order_id = body.get("order_id")
                     strategy_id = body["strategy_id"]
-                    realized_pnl = float(body["realized_pnl"])
-                    raw_return = float(body["raw_return"])
+                    realized_pnl = body["realized_pnl"]
+                    raw_return = body["raw_return"]
                     expected_price = body.get("expected_price")
                     actual_price = body.get("actual_price")
-                    expected_price = float(expected_price) if expected_price is not None else None
-                    actual_price = float(actual_price) if actual_price is not None else None
                     asset = body.get("asset")
                     side = body.get("side")
                     is_close = body.get("is_close", True)
                     counts_for_canary = body.get("counts_for_canary", True)
                     released = body.get("released_unrealized_pnl")
-                    released = float(released) if released is not None else None
                     self.core.on_fill(
                         order_id=order_id,
                         strategy_id=strategy_id,

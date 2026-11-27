@@ -562,6 +562,29 @@ def test_sidecar_malformed_routes_fail_closed_and_audit() -> None:
         assert analyze_audit_log(audit_path).chain_valid is True
 
 
+def test_sidecar_rejects_boolean_numeric_payloads() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        code, _ = engine.handle("/register_sleeve", {"strategy_id": "A", "equity": True}, now=999.0)
+        assert code == 400
+        code, _ = engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+        assert code == 200
+        code, _ = engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
+        assert code == 200
+        code, _ = engine.handle("/capital_flow", {"strategy_id": "A", "delta_amount": True}, now=1001.0)
+        assert code == 400
+        code, _ = engine.handle(
+            "/fill", {"strategy_id": "A", "realized_pnl": True, "raw_return": 0.0}, now=1001.0
+        )
+        assert code == 400
+        events = [json.loads(line)["event"] for line in audit_path.read_text().splitlines()]
+        assert "register_sleeve_rejected" in events
+        assert "capital_flow_rejected" in events
+        assert "fill_rejected" in events
+        assert analyze_audit_log(audit_path).chain_valid is True
+
+
 def test_sidecar_config_requires_snapshot_and_seed_returns_is_audited() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         audit_path = Path(tmp) / "audit.jsonl"
@@ -1082,6 +1105,7 @@ def run_hardening_tests() -> None:
     test_sidecar_clock_authority_ignores_body_time()
     test_sidecar_malformed_routes_fail_closed_and_audit()
     test_sidecar_config_requires_snapshot_and_seed_returns_is_audited()
+    test_sidecar_rejects_boolean_numeric_payloads()
     test_synthetic_book_fills_and_momentum()
     test_paper_entry_exit_accounting()
     test_paper_short_exit_uses_target_quantity_without_dust()
