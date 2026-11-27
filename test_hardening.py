@@ -242,6 +242,221 @@ def test_closing_fill_releases_mark_without_double_count() -> None:
     assert core.total_equity == 8500.0
 
 
+def test_multi_position_release_uses_explicit_leg_mark() -> None:
+    positions = [
+        Position("A", "BTC", "venue", "USDC", "long", 1000.0),
+        Position("A", "ETH", "venue", "USDC", "long", 1000.0),
+    ]
+    for net_mark in (100.0, 0.0):
+        core = _fresh_core()
+        core.on_snapshot(
+            1001.0,
+            10000.0,
+            positions,
+            {"BTC": 0.04, "ETH": 0.04},
+            sleeve_unrealized_pnl={"A": net_mark},
+        )
+        core.on_fill(
+            None,
+            "A",
+            realized_pnl=-50.0,
+            raw_return=-0.01,
+            timestamp=1002.0,
+            is_close=True,
+            counts_for_canary=True,
+            released_unrealized_pnl=-50.0,
+        )
+        assert core.recon_mismatch is False
+        assert abs(core.sleeves["A"].unrealized_pnl - (net_mark + 50.0)) < 1e-9
+
+    core = _fresh_core()
+    core.on_snapshot(
+        1001.0,
+        10000.0,
+        positions,
+        {"BTC": 0.04, "ETH": 0.04},
+        sleeve_unrealized_pnl={"A": 100.0},
+    )
+    try:
+        core.on_fill(None, "A", -50.0, -0.01, 1002.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Multi-position close omitted an explicit unrealized release")
+    assert core.recon_mismatch is True
+
+    core = _fresh_core()
+    try:
+        core.on_fill(
+            None,
+            "A",
+            0.0,
+            0.0,
+            1001.0,
+            is_close=False,
+            counts_for_canary=False,
+            released_unrealized_pnl=-10.0,
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Opening fill released unrealized PnL")
+    assert core.recon_mismatch is True
+
+
+def test_canary_slippage_shock_restarts_probation() -> None:
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.in_canary = True
+    sleeve.canary_cum_ret = 0.20
+    sleeve.canary_trades = 7
+    sleeve.canary_entered_at = 900.0
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        expected_price=100.0,
+        actual_price=103.0,
+        asset="BTC",
+        side="long",
+        is_close=False,
+        counts_for_canary=False,
+    )
+    assert sleeve.in_canary is True
+    assert sleeve.canary_cum_ret == 0.0
+    assert sleeve.canary_trades == 0
+    assert sleeve.canary_entered_at == 1000.0
+
+
+def test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks() -> None:
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.equity = 8100.0
+    sleeve.floor = 8000.0
+    core.on_fill(
+        None,
+        "A",
+        realized_pnl=-50.0,
+        raw_return=-0.01,
+        timestamp=1001.0,
+        is_close=True,
+        counts_for_canary=False,
+    )
+    assert sleeve.in_canary is True
+
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.equity = 8100.0
+    sleeve.floor = 8000.0
+    core.on_snapshot(1001.0, 8100.0, [], None, None, 1.0)
+    assert sleeve.in_canary is True
+
+
+def test_canary_unlock_respects_stricter_initial_floor() -> None:
+    core = RiskCore(
+        RiskConfig(
+            min_s_price=10.0,
+            max_s_struct=0.30,
+            vol_floor=0.04,
+            initial_floor_ratio=0.92,
+            canary_unlock_ret=0.0,
+            canary_unlock_trades=0,
+            canary_unlock_sec=0.0,
+        )
+    )
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    sleeve = core.sleeves["A"]
+    sleeve.in_canary = True
+    sleeve.canary_entered_at = 1000.0
+    core.on_fill(None, "A", 0.0, 0.0, 1001.0)
+    assert sleeve.in_canary is False
+    assert abs(sleeve.floor - 9200.0) < 1e-9
+
+
+def test_exact_price_capacity_and_huge_desired_notional() -> None:
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04, "ETH": 0.04})
+    intent = TradeIntent("A", "BTC", "venue", "USDC", "long", 1e14)
+    positions = [
+        Position("A", "BTC", "venue", "USDC", "long", 1000.0),
+        Position("A", "ETH", "venue", "USDC", "short", 2000.0),
+    ]
+    assert abs(core._available_price_notional(intent, positions, 2000.0) - 3500.0) < 1e-9
+    assert abs(core._available_price_notional(intent, [], 2000.0) - 5000.0) < 1e-9
+
+    decision = core.evaluate(intent, 1001.0)
+    assert decision.action == "RESIZE"
+    assert abs(decision.approved_notional - 5000.0) < 1e-9
+    assert decision.order_id is not None
+
+
+def test_sub_cent_approval_is_rejected_without_reservation() -> None:
+    core = RiskCore(
+        RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04, canary_ratio=0.00001)
+    )
+    core.register_sleeve("A", 100.0)
+    core.on_snapshot(1000.0, 100.0, [], {"BTC": 0.04})
+    core.sleeves["A"].in_canary = True
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1001.0)
+    assert decision.action == "REJECT"
+    assert decision.reason == "BELOW_MINIMUM_NOTIONAL"
+    assert decision.order_id is None
+    assert core.in_flight == {}
+
+
+def test_non_positive_ledger_reconciles_against_confirmed_equity() -> None:
+    core = _fresh_core()
+    core.sleeves["A"].equity = 1000.0
+    core.on_snapshot(
+        1001.0,
+        5000.0,
+        [],
+        {"BTC": 0.04},
+        sleeve_unrealized_pnl={"A": -1200.0},
+    )
+    assert core.recon_mismatch is True
+
+
+def test_clock_high_water_survives_restart() -> None:
+    core = _fresh_core()
+    status = core.request_config_update(replace(core.cfg, min_s_price=9.0), now=1001.0)
+    assert status.startswith("TIMELOCKED_")
+    reborn = RiskCore.load_state(core.dump_state())
+    assert reborn.clock_high_water == 1001.0
+    assert reborn.last_snapshot_ts is None
+    decision = reborn.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1000.0)
+    assert decision.reason == "CLOCK_SKEW_DETECTED"
+    try:
+        reborn.request_config_update(replace(reborn.cfg, min_s_price=8.0), now=1000.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Restart allowed a backdated config update")
+
+
+def test_capital_flow_rebases_zero_equity_and_scales_vault_hwm() -> None:
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    core.record_capital_flow("A", 1000.0)
+    assert sleeve.vault_hwm == 11000.0
+    core.record_capital_flow("A", -1000.0)
+    assert abs(sleeve.vault_hwm - 10000.0) < 1e-9
+
+    sleeve.equity = 0.0
+    sleeve.ema_equity = 0.0
+    sleeve.floor = 8000.0
+    sleeve.vault_hwm = 0.0
+    core.record_capital_flow("A", 1000.0)
+    assert sleeve.equity == 1000.0
+    assert sleeve.floor == 800.0
+    assert sleeve.ema_equity == 1000.0
+    assert sleeve.vault_hwm == 1000.0
+
+
 def test_canary_reject_leaves_no_in_flight() -> None:
     core = _fresh_core()
     core.sleeves["A"].in_canary = True
@@ -322,6 +537,21 @@ def test_observe_returns_does_not_renew_lease() -> None:
         pass
     else:
         raise AssertionError("Config update was accepted without a snapshot clock")
+
+    try:
+        core.observe_returns("BTC", [])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Empty returns were accepted")
+
+    for bad_id in (None, 123, ""):
+        try:
+            core.on_cancel(bad_id)  # type: ignore[arg-type]
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Invalid order id was accepted: {bad_id!r}")
 
 
 def test_duplicate_sleeve_and_invalid_intent() -> None:
@@ -1095,6 +1325,15 @@ def run_hardening_tests() -> None:
     test_hedge_alpha_timelock_direction()
     test_clock_spoof_cannot_backdate_or_fast_forward_gates()
     test_closing_fill_releases_mark_without_double_count()
+    test_multi_position_release_uses_explicit_leg_mark()
+    test_canary_slippage_shock_restarts_probation()
+    test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks()
+    test_canary_unlock_respects_stricter_initial_floor()
+    test_exact_price_capacity_and_huge_desired_notional()
+    test_sub_cent_approval_is_rejected_without_reservation()
+    test_non_positive_ledger_reconciles_against_confirmed_equity()
+    test_clock_high_water_survives_restart()
+    test_capital_flow_rebases_zero_equity_and_scales_vault_hwm()
     test_canary_reject_leaves_no_in_flight()
     test_opening_fill_does_not_count_for_canary()
     test_capital_flow_fail_closed()

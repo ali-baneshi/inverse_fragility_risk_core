@@ -292,6 +292,10 @@ class _Fuzzer:
             )
             self.counts["fill_partial"] += 1
         else:
+            sleeve_notional = sum(
+                p.notional for p in self.confirmed if p.strategy_id == pos.strategy_id
+            )
+            released = mark * pos.notional / sleeve_notional if sleeve_notional > 0 else 0.0
             self.confirmed.pop(idx)
             self.core.on_fill(
                 None,
@@ -303,6 +307,7 @@ class _Fuzzer:
                 side=exit_side,
                 is_close=True,
                 counts_for_canary=True,
+                released_unrealized_pnl=released,
             )
             self.counts["fill_close"] += 1
 
@@ -360,16 +365,18 @@ class _Fuzzer:
         before_floors = {k: v.floor for k, v in self.core.sleeves.items()}
         before_canary = {k: v.in_canary for k, v in self.core.sleeves.items()}
         before_cfg = self.core.cfg
+        before_clock = self.core.clock_high_water
         saved = self.core.dump_state()
         self.core = RiskCore.load_state(saved)
         self.pending.clear()  # in-flight reservations are lost on a crash
         assert self.core.last_snapshot_ts is None, "Must start Fail-Closed after reboot!"
-        assert self.core.clock_high_water is None
+        assert self.core.clock_high_water == before_clock
         assert self.core.cfg == before_cfg
         assert {k: v.floor for k, v in self.core.sleeves.items()} == before_floors
         assert {k: v.in_canary for k, v in self.core.sleeves.items()} == before_canary
         dec = self.core.evaluate(
-            TradeIntent("strat_A", "BTC", "binance", "USDT", "long", 100.0), now=self.now
+            TradeIntent("strat_A", "BTC", "binance", "USDT", "long", 100.0),
+            now=max(self.now, before_clock or self.now),
         )
         assert dec.action == "REJECT" and dec.reason == "STALE_TELEMETRY_LEASE_EXPIRED"
         self.counts["restart"] += 1

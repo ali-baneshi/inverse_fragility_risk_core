@@ -565,3 +565,35 @@ Remaining limits: the paper broker is not exchange truth; displayed depth is not
 
 - Added the missing `/snapshot` case to the boolean-payload regression, so the test now covers `/register_sleeve`, `/snapshot`, `/capital_flow`, and `/fill`, each with its `*_rejected` audit event.
 - Clarified the grep result from sequence 18: `rg -n position_side` also matches the renamed tick telemetry key `open_position_side` in `hyperliquid_paper.py`. That key is a tick field, not the removed `on_fill` parameter. The only other matches are historical entries in this log and `LIVE_AUDIT_REPORT.md`.
+
+## 20. Second-Round Audit Phase 1 — Core Fill, Canary, Clock, and Capacity Invariants
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 20 |
+| Local time | 2026-11-27T16:17:28+0330 |
+| UTC time | 2026-11-27T12:47:28Z |
+| Checkpoint | `fix(core): repair multi-position fills and canary transitions` |
+
+Discovery:
+
+- `released_unrealized_pnl` was compared with the sleeve's net mark. A multi-position sleeve closing a losing leg while the net mark was positive, or closing against a zero net mark, was rejected and forced into reconciliation halt.
+- Opening fills could supply `released_unrealized_pnl` and erase an unrelated marked loss.
+- A slippage shock while already in Canary returned without resetting probation. Fills that did not count for Canary skipped the floor-breach check, and snapshots checked only sleeves explicitly present in `sleeve_unrealized_pnl`.
+- Canary unlock used a hardcoded 85% floor, which could loosen a stricter configured initial floor.
+- The 32-step price-cap bisection lost capacity for very large desired notionals. Cent rounding could also create a reservation whose approved notional was zero or whose rounded value exceeded the structural cap.
+- Reconciliation silently cleared when the ledger total was non-positive. `clock_high_water` was not persisted, and capital-flow withdrawals left the vault high-water mark inflated.
+
+Actions:
+
+- Made explicit close releases authoritative and independent of the sleeve net mark. Opening releases and omitted releases on multi-position sleeves fail closed. The single-position completed-close convenience remains.
+- Added separate Canary restart and ordinary floor-breach helpers. Slippage shocks always restart probation; ordinary floor breaches do not reset an active probation. Floor checks now run after every fill and across every sleeve after snapshots.
+- Replaced the hardcoded unlock floor with `max(0.85, initial_floor_ratio) * equity`.
+- Replaced bisection with the exact piecewise-linear capacity formula. Approved notional is floored to cents so display rounding cannot increase risk; a zero-cent result rejects with `BELOW_MINIMUM_NOTIONAL` and leaves `in_flight` empty.
+- Reconciled non-positive ledger totals against zero. Persisted and restored `clock_high_water` while retaining the fail-closed restart behavior. Unified total equity as a non-negative sleeve sum, scaled vault HWM on withdrawals, rebased refunded zero-equity sleeves, rejected empty return seeds, and validated cancellation IDs.
+
+Checks:
+
+- `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including multi-position releases at positive and zero net marks, opening-release rejection, Canary slippage reset, partial-exit floor breach, snapshot floor breach without explicit marks, stricter unlock floor, exact hedged capacity, huge desired notional, sub-cent rejection, non-positive ledger reconciliation, restart clock preservation, and capital-flow rebasing.
+- `python3 test_invariants.py` -> 5,000 steps, zero invariant violations.
+- `python3 run_all.py` -> all nine suites passed.

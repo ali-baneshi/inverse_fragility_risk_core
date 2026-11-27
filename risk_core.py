@@ -190,7 +190,12 @@ class RiskCore:
             floor=allocated_equity * self.cfg.initial_floor_ratio,
             vault_hwm=allocated_equity,
         )
-        self.total_equity = sum(s.equity for s in self.sleeves.values())
+        self._sync_total_equity()
+
+    def _sync_total_equity(self) -> None:
+        self.total_equity = max(
+            0.0, sum(s.equity + s.unrealized_pnl for s in self.sleeves.values())
+        )
 
     def suggest_vault_sweep(self, strategy_id: str, sweep_ratio: float = 0.40, trigger_pct: float = 0.10) -> float:
         """Advisory One-Way Cold Vault Sweep: recommends withdrawing a slice of realized profit above HWM."""
@@ -216,16 +221,24 @@ class RiskCore:
         new_eq = s.equity + delta_amount
         if new_eq < 0.0:
             raise ValueError("capital flow would overdraw sleeve equity")
-        ratio = (new_eq / s.equity) if s.equity > 0 else 1.0
-        s.equity = new_eq
-        s.ema_equity *= ratio
-        s.floor *= ratio
-        if is_vault_sweep and delta_amount < 0:
-            s.vault_swept_total += abs(delta_amount)
-            s.vault_hwm = s.equity
-        elif delta_amount > 0:
-            s.vault_hwm += delta_amount
-        self.total_equity = sum(sl.equity + sl.unrealized_pnl for sl in self.sleeves.values())
+        if s.equity == 0.0 and delta_amount > 0.0:
+            s.equity = new_eq
+            s.floor = new_eq * self.cfg.initial_floor_ratio
+            s.ema_equity = new_eq
+            s.vault_hwm = new_eq
+        else:
+            ratio = (new_eq / s.equity) if s.equity > 0.0 else 1.0
+            s.equity = new_eq
+            s.ema_equity *= ratio
+            s.floor *= ratio
+            if is_vault_sweep and delta_amount < 0.0:
+                s.vault_swept_total += abs(delta_amount)
+                s.vault_hwm = s.equity
+            elif delta_amount > 0.0:
+                s.vault_hwm += delta_amount
+            elif delta_amount < 0.0:
+                s.vault_hwm *= ratio
+        self._sync_total_equity()
 
     def request_config_update(self, new_cfg: RiskConfig, now: float) -> str:
         """Ulysses Timelock: tightening applies immediately; loosening waits config_timelock_sec."""
@@ -328,6 +341,8 @@ class RiskCore:
         _require_text(asset, "asset")
         if not isinstance(returns, (list, tuple)):
             raise ValueError("returns must be a list or tuple")
+        if not returns:
+            raise ValueError("returns must be non-empty")
         for daily_return in returns:
             self._observe_return(asset, daily_return)
 
@@ -390,9 +405,8 @@ class RiskCore:
                 if sid in self.sleeves:
                     s = self.sleeves[sid]
                     s.unrealized_pnl = upnl
-                    eff_eq = s.equity + min(0.0, upnl)
-                    if (eff_eq - s.floor) <= 0.02 * max(s.equity, 1.0):
-                        self._enter_canary(s, timestamp)
+        for s in self.sleeves.values():
+            self._check_floor_breach(s, timestamp)
 
         # Reconciliation guard: compare confirmed exchange equity vs virtual sleeve ledger
         ledger_total = sum(s.equity + s.unrealized_pnl for s in self.sleeves.values())
@@ -400,7 +414,7 @@ class RiskCore:
             drift = abs(confirmed_total_equity - ledger_total) / ledger_total
             self.recon_mismatch = drift > self.cfg.max_recon_drift
         else:
-            self.recon_mismatch = False
+            self.recon_mismatch = abs(confirmed_total_equity - max(0.0, ledger_total)) > 1e-6
 
     def on_fill(
         self,
@@ -431,8 +445,9 @@ class RiskCore:
         ``released_unrealized_pnl`` is the portion of the sleeve's marked
         unrealized PnL that this fill realizes.  Supplying it prevents the
         same loss from being counted once in realized equity and again in the
-        stale unrealized mark.  For a final close of a single-position sleeve,
-        omitting it releases the full current mark.
+        stale unrealized mark.  Multi-position sleeves must supply it when
+        closing a leg.  For a completed close on a sleeve with at most one
+        confirmed position, omitting it releases the full current mark.
         """
         try:
             _require_text(strategy_id, "strategy_id")
@@ -447,6 +462,8 @@ class RiskCore:
                 raise ValueError("counts_for_canary must be a boolean")
             if counts_for_canary and not is_close:
                 raise ValueError("only closing fills can count for Canary")
+            if not is_close and released_unrealized_pnl is not None:
+                raise ValueError("opening fills cannot release unrealized PnL")
             if asset is not None:
                 _require_text(asset, "asset")
             if self.clock_high_water is not None and timestamp < self.clock_high_water:
@@ -489,19 +506,19 @@ class RiskCore:
                 released_unrealized_pnl = _require_finite(
                     released_unrealized_pnl, "released_unrealized_pnl"
                 )
-                mark = s.unrealized_pnl
-                if mark < 0.0:
-                    if released_unrealized_pnl > 0.0 or released_unrealized_pnl < mark - 1e-9:
-                        raise ValueError(
-                            "released_unrealized_pnl must be a non-positive part of the marked loss"
-                        )
-                elif mark > 0.0:
-                    if released_unrealized_pnl < 0.0 or released_unrealized_pnl > mark + 1e-9:
-                        raise ValueError(
-                            "released_unrealized_pnl must be a non-negative part of the marked gain"
-                        )
-                elif abs(released_unrealized_pnl) > 1e-9:
-                    raise ValueError("released_unrealized_pnl requires a non-zero marked unrealized PnL")
+            if is_close and released_unrealized_pnl is None and counts_for_canary:
+                open_positions = sum(
+                    1 for position in self.positions if position.strategy_id == strategy_id
+                )
+                if open_positions > 1:
+                    raise ValueError(
+                        "released_unrealized_pnl is required when closing one of multiple positions"
+                    )
+                release = s.unrealized_pnl
+            elif is_close and released_unrealized_pnl is not None:
+                release = released_unrealized_pnl
+            else:
+                release = 0.0
         except ValueError as exc:
             self._fail_closed(f"Invalid fill: {exc}")
 
@@ -510,16 +527,12 @@ class RiskCore:
             del self.in_flight[order_id]
 
         s = self.sleeves[strategy_id]
-        if released_unrealized_pnl is None:
-            release = s.unrealized_pnl if (is_close and counts_for_canary) else 0.0
-        else:
-            release = released_unrealized_pnl
         s.unrealized_pnl -= release
         if abs(s.unrealized_pnl) < 1e-9:
             s.unrealized_pnl = 0.0
 
         s.equity = max(0.0, s.equity + realized_pnl)
-        self.total_equity = sum(sl.equity + sl.unrealized_pnl for sl in self.sleeves.values())
+        self._sync_total_equity()
 
         heartbeat = self.last_snapshot_ts if self.last_snapshot_ts is not None else timestamp
         if expected_price is not None and actual_price is not None and side is not None:
@@ -527,45 +540,51 @@ class RiskCore:
             slip = abs(actual_price - expected_price) / expected_price if adverse else 0.0
             ref_vol = self.sigma_eff(asset, 1.0) if asset else self.cfg.vol_floor
             if slip > self.cfg.max_slippage_vol_mult * ref_vol:
-                self._enter_canary(s, heartbeat)
+                self._enter_canary(s, heartbeat, restart=True)
                 return
 
-        if not counts_for_canary:
-            return
+        if counts_for_canary:
+            if s.in_canary:
+                s.canary_cum_ret += raw_return
+                s.canary_trades += 1
+                if s.canary_cum_ret < 0:
+                    s.canary_cum_ret = 0.0
+                    s.canary_trades = 0
+                elif (
+                    s.canary_cum_ret >= self.cfg.canary_unlock_ret
+                    and s.canary_trades >= self.cfg.canary_unlock_trades
+                    and self.last_snapshot_ts is not None
+                    and (self.last_snapshot_ts - s.canary_entered_at)
+                    >= self.cfg.canary_unlock_sec
+                ):
+                    s.floor = max(0.85, self.cfg.initial_floor_ratio) * s.equity
+                    s.ema_equity = s.equity
+                    s.in_canary = False
+                    s.canary_cum_ret = 0.0
+                    s.canary_trades = 0
+            else:
+                s.ema_equity = 0.97 * s.ema_equity + 0.03 * s.equity
+                s.floor = max(s.floor, self.cfg.initial_floor_ratio * s.ema_equity)
 
-        if s.in_canary:
-            s.canary_cum_ret += raw_return
-            s.canary_trades += 1
-            if s.canary_cum_ret < 0:
-                s.canary_cum_ret = 0.0
-                s.canary_trades = 0
-            elif (
-                s.canary_cum_ret >= self.cfg.canary_unlock_ret
-                and s.canary_trades >= self.cfg.canary_unlock_trades
-                and self.last_snapshot_ts is not None
-                and (self.last_snapshot_ts - s.canary_entered_at) >= self.cfg.canary_unlock_sec
-            ):
-                s.floor = 0.85 * s.equity
-                s.ema_equity = s.equity
-                s.in_canary = False
-                s.canary_cum_ret = 0.0
-                s.canary_trades = 0
-        else:
-            s.ema_equity = 0.97 * s.ema_equity + 0.03 * s.equity
-            s.floor = max(s.floor, self.cfg.initial_floor_ratio * s.ema_equity)
-            eff_eq = s.equity + min(0.0, s.unrealized_pnl)
-            if (eff_eq - s.floor) <= 0.02 * max(s.equity, 1.0):
-                self._enter_canary(s, heartbeat)
+        self._check_floor_breach(s, heartbeat)
 
     def on_cancel(self, order_id: str) -> None:
+        _require_text(order_id, "order_id")
         self.in_flight.pop(order_id, None)
 
-    def _enter_canary(self, sleeve: SleeveState, timestamp: float) -> None:
-        if not sleeve.in_canary:
+    def _enter_canary(
+        self, sleeve: SleeveState, timestamp: float, *, restart: bool = False
+    ) -> None:
+        if restart or not sleeve.in_canary:
             sleeve.in_canary = True
             sleeve.canary_cum_ret = 0.0
             sleeve.canary_trades = 0
             sleeve.canary_entered_at = timestamp
+
+    def _check_floor_breach(self, sleeve: SleeveState, timestamp: float) -> None:
+        eff_eq = sleeve.equity + min(0.0, sleeve.unrealized_pnl)
+        if (eff_eq - sleeve.floor) <= 0.02 * max(sleeve.equity, 1.0):
+            self._enter_canary(sleeve, timestamp)
 
     def _portfolio_dollar_vol(self, positions: List[Position]) -> float:
         v_long = sum(p.notional * self.sigma_eff(p.asset, p.horizon_days) for p in positions if p.side == "long")
@@ -604,18 +623,25 @@ class RiskCore:
             return 0.0
         max_dollar_vol = cushion / self.cfg.min_s_price
         sig = self.sigma_eff(intent.asset, intent.horizon_days)
-        lo, hi = 0.0, max_dollar_vol / sig + intent.desired_notional
-        for _ in range(32):
-            mid = 0.5 * (lo + hi)
-            cand = Position(
-                intent.strategy_id, intent.asset, intent.venue,
-                intent.collateral, intent.side, mid, intent.horizon_days
-            )
-            if self._portfolio_dollar_vol(sleeve_positions + [cand]) <= max_dollar_vol:
-                lo = mid
-            else:
-                hi = mid
-        return lo
+        own = sum(
+            p.notional * self.sigma_eff(p.asset, p.horizon_days)
+            for p in sleeve_positions
+            if p.side == intent.side
+        )
+        opposite = sum(
+            p.notional * self.sigma_eff(p.asset, p.horizon_days)
+            for p in sleeve_positions
+            if p.side != intent.side
+        )
+        alpha = self.cfg.hedge_alpha
+        base = max(own, opposite) + alpha * min(own, opposite)
+        if base >= max_dollar_vol:
+            return 0.0
+        if own <= opposite and max_dollar_vol < opposite + alpha * own:
+            capacity = (max_dollar_vol - opposite - alpha * own) / (alpha * sig)
+        else:
+            capacity = (max_dollar_vol - own - alpha * opposite) / sig
+        return max(0.0, min(intent.desired_notional, capacity))
 
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:
         """Ex-Ante survival gate: always allows reduce-only exits; gates all new risk."""
@@ -660,7 +686,7 @@ class RiskCore:
         eff_eq = s.equity + min(0.0, s.unrealized_pnl)
         cushion = max(0.0, eff_eq - s.floor)
         if cushion <= 0.02 * max(s.equity, 1.0):
-            self._enter_canary(s, self.last_snapshot_ts)
+            self._check_floor_breach(s, self.last_snapshot_ts)
 
         if s.in_canary:
             approved = min(intent.desired_notional, max(0.0, eff_eq) * self.cfg.canary_ratio, cap_struct)
@@ -684,10 +710,22 @@ class RiskCore:
                 action = "ALLOW"
                 reason = "WITHIN_SURVIVAL_ENVELOPE"
 
+        # Floor to cents so display rounding can never increase approved risk.
+        approved_rounded = math.floor(approved * 100.0 + 1e-9) / 100.0
+        if approved_rounded <= 0.0:
+            return Decision(
+                "REJECT",
+                0.0,
+                0.0,
+                self._max_struct_ratio(active, self.total_equity),
+                "BELOW_MINIMUM_NOTIONAL",
+            )
+
         oid = str(uuid.uuid4())[:8]
         new_pos = Position(
             intent.strategy_id, intent.asset, intent.venue,
-            intent.collateral, intent.side, approved, intent.horizon_days, intent.risk_roots
+            intent.collateral, intent.side, approved_rounded, intent.horizon_days,
+            intent.risk_roots
         )
         self.in_flight[oid] = new_pos
 
@@ -697,7 +735,9 @@ class RiskCore:
         s_price = (cushion / dv) if dv > 0 else float("inf")
         s_struct = self._max_struct_ratio(post_all, self.total_equity)
 
-        return Decision(action, round(approved, 2), round(s_price, 2), round(s_struct, 4), reason, oid)
+        return Decision(
+            action, approved_rounded, round(s_price, 2), round(s_struct, 4), reason, oid
+        )
 
     def dump_state(self) -> str:
         """Serialize core state to JSON (anti-amnesia across restarts; forces fresh snapshot on load)."""
@@ -707,6 +747,7 @@ class RiskCore:
             "vols": {k: asdict(v) for k, v in self.vols.items()},
             "pending_cfg": asdict(self.pending_cfg) if self.pending_cfg else None,
             "pending_cfg_activates_at": self.pending_cfg_activates_at,
+            "clock_high_water": self.clock_high_water,
         }
         return json.dumps(payload, allow_nan=False)
 
@@ -752,7 +793,10 @@ class RiskCore:
             vols[asset] = vol
         core.sleeves = sleeves
         core.vols = vols
-        core.total_equity = sum(s.equity for s in core.sleeves.values())
+        clock_high_water = data.get("clock_high_water")
+        if clock_high_water is not None:
+            core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")
+        core._sync_total_equity()
         if data.get("pending_cfg"):
             core.pending_cfg = RiskConfig(**data["pending_cfg"])
             core.pending_cfg_activates_at = _require_finite(
