@@ -343,13 +343,7 @@ def _seed_volatility(engine: SidecarEngine, candles: Sequence[Dict[str, Any]], c
         if previous_close <= 0.0 or current_close <= 0.0:
             raise ValueError("daily candle close must be positive")
         returns.append(current_close / previous_close - 1.0)
-    for index, daily_return in enumerate(returns, start=1):
-        engine.core.on_snapshot(
-            timestamp=float(index),
-            confirmed_total_equity=0.0,
-            positions=[],
-            asset_daily_returns={coin: daily_return},
-        )
+    engine.core.observe_returns(coin, returns)
     return returns
 
 
@@ -429,7 +423,8 @@ def _apply_entry(
             "actual_price": fill.price,
             "asset": coin,
             "side": side,
-            "position_side": side,
+            "is_close": False,
+            "counts_for_canary": False,
         },
     )
     slippage_bps = (
@@ -481,6 +476,10 @@ def _apply_exit(
     # the return reported to the Canary ledger is net of the full round trip.
     entry_fee_alloc = position.initial_fee * filled_qty / max(position.initial_qty, 1e-12)
     raw_return = (net_pnl - entry_fee_alloc) / max(filled_qty * position.entry_price, 1e-12)
+    qty_before = position.qty
+    is_final = (qty_before - filled_qty) <= 1e-12
+    marked_unrealized = engine.core.sleeves[strategy_id].unrealized_pnl
+    released = marked_unrealized if is_final else marked_unrealized * (filled_qty / max(qty_before, 1e-12))
     engine.handle(
         "/fill",
         {
@@ -493,7 +492,9 @@ def _apply_exit(
             "actual_price": fill.price,
             "asset": coin,
             "side": exit_side,
-            "position_side": position.side,
+            "is_close": True,
+            "counts_for_canary": is_final,
+            "released_unrealized_pnl": released,
         },
     )
     exit_slippage_bps = (

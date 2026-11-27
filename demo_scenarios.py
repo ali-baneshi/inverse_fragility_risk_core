@@ -66,8 +66,7 @@ def run_demos() -> None:
 
     # 8. Reality-Gap slippage brake + Time-gated Canary unlock
     core.on_fill(None, "trend_A", realized_pnl=-10.0, raw_return=-0.01, timestamp=t + 85,
-                 expected_price=100.0, actual_price=103.0, asset="BTC", side="long",
-                 position_side="long")
+                 expected_price=100.0, actual_price=103.0, asset="BTC", side="long")
     assert core.sleeves["trend_A"].in_canary is True
     for i in range(15):
         core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90 + i * 30)
@@ -87,6 +86,7 @@ def run_demos() -> None:
 
     # 10. Ulysses Timelock: tightening is instant; loosening is timelocked 24h!
     now2 = t + 90010
+    reborn.on_snapshot(now2, reborn.total_equity, [], {"BTC": 0.04})
     r_tight = reborn.request_config_update(replace(reborn.cfg, min_s_price=15.0), now=now2)
     assert r_tight == "APPLIED_IMMEDIATELY" and reborn.cfg.min_s_price == 15.0
     r_loose = reborn.request_config_update(replace(reborn.cfg, min_s_price=5.0), now=now2 + 1)

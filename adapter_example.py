@@ -109,7 +109,8 @@ class GuardedExchange:
             actual_price=float(fill["fill_price"]),
             asset=asset,
             side=side,
-            position_side=side,
+            is_close=reduce_only,
+            counts_for_canary=reduce_only,
         )
         return {"decision": decision, "fill": fill}
 

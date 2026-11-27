@@ -63,6 +63,8 @@ def run_invariant_fuzzer(steps: int = 5000, seed: int = 12345) -> None:
         elif op < 0.55:
             # Random config update (test Ulysses Timelock invariant: loosening NEVER activates immediately!)
             counts["cfg"] += 1
+            if core.last_snapshot_ts is None:
+                continue
             old_cfg = core.cfg
             new_min_s = rng.choice([6.0, 10.0, 14.0])
             new_cfg = replace(old_cfg, min_s_price=new_min_s)

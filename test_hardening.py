@@ -89,110 +89,34 @@ def test_invalid_and_duplicate_fills_fail_closed() -> None:
 
 
 def test_slippage_is_side_aware() -> None:
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=90.0,
-        asset="BTC",
-        side="long",
-        position_side="long",
-    )
-    assert core.sleeves["A"].in_canary is False
-
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=97.0,
-        asset="BTC",
-        side="short",
-        position_side="short",
-    )
-    assert core.sleeves["A"].in_canary is True
-
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=103.0,
-        asset="BTC",
-        side="long",
-        position_side="long",
-    )
-    assert core.sleeves["A"].in_canary is True
-
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=103.0,
-        asset="BTC",
-        side="short",
-        position_side="long",
-    )
-    assert core.sleeves["A"].in_canary is False
-
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=103.0,
-        asset="BTC",
-        side="long",
-        position_side="short",
-    )
-    assert core.sleeves["A"].in_canary is True
-
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=103.0,
-        asset="BTC",
-        side="short",
-        position_side="short",
-    )
-    assert core.sleeves["A"].in_canary is False
-
-    core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
-        1001.0,
-        expected_price=100.0,
-        actual_price=97.0,
-        asset="BTC",
-        side="short",
-        position_side="long",
-    )
-    assert core.sleeves["A"].in_canary is True
+    # Execution side alone determines adverse direction:
+    # buy ("long") is adverse above expected; sell ("short") is adverse below.
+    cases = [
+        ("long entry (buy)", "long", False, 103.0, True),
+        ("long entry (buy)", "long", False, 97.0, False),
+        ("long exit (sell)", "short", True, 97.0, True),
+        ("long exit (sell)", "short", True, 103.0, False),
+        ("short entry (sell)", "short", False, 97.0, True),
+        ("short entry (sell)", "short", False, 103.0, False),
+        ("short exit (buy)", "long", True, 103.0, True),
+        ("short exit (buy)", "long", True, 97.0, False),
+    ]
+    for label, side, is_close, actual, expect_canary in cases:
+        core = _fresh_core()
+        core.on_fill(
+            None,
+            "A",
+            0.0,
+            0.0,
+            1001.0,
+            expected_price=100.0,
+            actual_price=actual,
+            asset="BTC",
+            side=side,
+            is_close=is_close,
+            counts_for_canary=False,
+        )
+        assert core.sleeves["A"].in_canary is expect_canary, (label, actual)
 
 
 def test_clock_skew_blocks_new_risk_but_not_exits() -> None:
@@ -213,7 +137,7 @@ def test_all_loosening_fields_are_timelocked() -> None:
         "max_s_struct": base.max_s_struct + 0.1,
         "initial_floor_ratio": base.initial_floor_ratio - 0.1,
         "vol_floor": base.vol_floor - 0.01,
-        "hedge_alpha": base.hedge_alpha + 0.1,
+        "hedge_alpha": base.hedge_alpha - 0.1,
         "lease_ttl_sec": base.lease_ttl_sec + 10.0,
         "max_recon_drift": base.max_recon_drift + 0.01,
         "canary_ratio": base.canary_ratio + 0.01,
@@ -231,6 +155,164 @@ def test_all_loosening_fields_are_timelocked() -> None:
 
     tightened = replace(base, min_s_price=base.min_s_price + 1.0)
     assert core.request_config_update(tightened, now=1002.0) == "APPLIED_IMMEDIATELY"
+
+
+def test_hedge_alpha_timelock_direction() -> None:
+    # Lowering hedge_alpha grants more hedge credit and loosens risk limits.
+    core = _fresh_core()
+    base = core.cfg
+    loosened = replace(base, hedge_alpha=0.0)
+    status = core.request_config_update(loosened, now=1001.0)
+    assert status.startswith("TIMELOCKED_")
+    assert core.cfg.hedge_alpha == base.hedge_alpha
+
+    # Raising hedge_alpha assumes a worse hedge and tightens immediately.
+    core = _fresh_core()
+    tightened = replace(core.cfg, hedge_alpha=1.0)
+    assert core.request_config_update(tightened, now=1001.0) == "APPLIED_IMMEDIATELY"
+    assert core.cfg.hedge_alpha == 1.0
+
+
+def test_clock_spoof_cannot_backdate_or_fast_forward_gates() -> None:
+    core = _fresh_core()
+    base = core.cfg
+    loose = replace(base, min_s_price=base.min_s_price - 1.0)
+    try:
+        core.request_config_update(loose, now=0.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Backdated config update was accepted")
+    assert core.pending_cfg is None
+    assert core.cfg.min_s_price == base.min_s_price
+
+    try:
+        core.on_fill(None, "A", 0.0, 0.0, 500.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Backdated fill was accepted")
+    assert core.recon_mismatch is True
+
+    core = _fresh_core()
+    try:
+        core.on_snapshot(500.0, 10000.0, [], {"BTC": 0.04})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Backdated snapshot was accepted")
+    assert core.recon_mismatch is True
+    assert core.last_snapshot_ts == 1000.0
+
+    core = _fresh_core()
+    blocked = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 500.0)
+    assert blocked.action == "REJECT" and blocked.reason == "CLOCK_SKEW_DETECTED"
+
+    # A far-future fill may advance ordering evidence, but it cannot unlock
+    # the Canary time gate; only confirmed snapshots can.
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.in_canary = True
+    sleeve.canary_entered_at = 1000.0
+    sleeve.canary_trades = 15
+    sleeve.canary_cum_ret = 0.0
+    core.on_fill(None, "A", 0.0, 1.0, 10**9)
+    assert sleeve.in_canary is True
+
+
+def test_closing_fill_releases_mark_without_double_count() -> None:
+    core = _fresh_core()
+    core.on_snapshot(1001.0, 8500.0, [], {"BTC": 0.04}, sleeve_unrealized_pnl={"A": -1500.0})
+    assert core.sleeves["A"].unrealized_pnl == -1500.0
+    assert core.sleeves["A"].in_canary is False
+
+    core.on_fill(None, "A", realized_pnl=-1500.0, raw_return=-0.15, timestamp=1002.0)
+    assert core.sleeves["A"].equity == 8500.0
+    assert core.sleeves["A"].unrealized_pnl == 0.0
+    assert core.sleeves["A"].in_canary is False
+    assert core.total_equity == 8500.0
+
+
+def test_canary_reject_leaves_no_in_flight() -> None:
+    core = _fresh_core()
+    core.sleeves["A"].in_canary = True
+    core.sleeves["A"].equity = 0.0
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1001.0)
+    assert decision.action == "REJECT"
+    assert decision.order_id is None
+    assert core.in_flight == {}
+
+
+def test_opening_fill_does_not_count_for_canary() -> None:
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.in_canary = True
+    sleeve.canary_entered_at = 1000.0
+    sleeve.ema_equity = 10000.0
+
+    core.on_fill(
+        None, "A", realized_pnl=-5.0, raw_return=0.0, timestamp=1001.0,
+        is_close=False, counts_for_canary=False,
+    )
+    assert sleeve.canary_trades == 0
+    assert sleeve.canary_cum_ret == 0.0
+    assert sleeve.ema_equity == 10000.0
+    assert sleeve.equity == 9995.0
+
+    core.on_fill(
+        None, "A", realized_pnl=0.0, raw_return=0.01, timestamp=1002.0,
+        is_close=True, counts_for_canary=True,
+    )
+    assert sleeve.canary_trades == 1
+    assert abs(sleeve.canary_cum_ret - 0.01) < 1e-12
+
+    try:
+        core.on_fill(
+            None, "A", 0.0, 0.0, 1003.0, is_close=False, counts_for_canary=True
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("An opening fill was allowed to count as a Canary trade")
+
+
+def test_capital_flow_fail_closed() -> None:
+    core = _fresh_core()
+    for strategy_id, delta in (
+        ("missing", 100.0),
+        ("A", float("nan")),
+        ("A", float("inf")),
+        ("A", -10001.0),
+    ):
+        try:
+            core.record_capital_flow(strategy_id, delta)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Invalid capital flow accepted: {strategy_id}, {delta}")
+    assert core.sleeves["A"].equity == 10000.0
+
+    core.record_capital_flow("A", 1000.0)
+    assert core.sleeves["A"].equity == 11000.0
+    core.record_capital_flow("A", -1000.0, is_vault_sweep=True)
+    assert core.sleeves["A"].equity == 10000.0
+
+
+def test_observe_returns_does_not_renew_lease() -> None:
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.observe_returns("BTC", [0.01, 0.02, 0.05])
+    assert core.last_snapshot_ts is None
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1000.0)
+    assert decision.action == "REJECT" and decision.reason == "STALE_TELEMETRY_LEASE_EXPIRED"
+    assert core.vols["BTC"].sigma_fast > 0.0
+
+    try:
+        core.request_config_update(core.cfg, now=1000.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Config update was accepted without a snapshot clock")
 
 
 def test_duplicate_sleeve_and_invalid_intent() -> None:
@@ -346,7 +428,8 @@ def test_sidecar_stress_passthrough_and_fill_audit() -> None:
                 "actual_price": 100.1,
                 "asset": "BTC",
                 "side": "long",
-                "position_side": "long",
+                "is_close": False,
+                "counts_for_canary": False,
             },
         )
         assert code == 200
@@ -356,7 +439,8 @@ def test_sidecar_stress_passthrough_and_fill_audit() -> None:
         assert snapshot["market_stress_mult"] == 2.0
         assert fill["order_id"] == decision["order_id"]
         assert fill["side"] == "long"
-        assert fill["position_side"] == "long"
+        assert fill["is_close"] is False
+        assert fill["counts_for_canary"] is False
         assert fill["expected_price"] == 100.0
         assert fill["actual_price"] == 100.1
         assert analyze_audit_log(audit_path).chain_valid is True
@@ -499,6 +583,13 @@ def run_hardening_tests() -> None:
     test_slippage_is_side_aware()
     test_clock_skew_blocks_new_risk_but_not_exits()
     test_all_loosening_fields_are_timelocked()
+    test_hedge_alpha_timelock_direction()
+    test_clock_spoof_cannot_backdate_or_fast_forward_gates()
+    test_closing_fill_releases_mark_without_double_count()
+    test_canary_reject_leaves_no_in_flight()
+    test_opening_fill_does_not_count_for_canary()
+    test_capital_flow_fail_closed()
+    test_observe_returns_does_not_renew_lease()
     test_duplicate_sleeve_and_invalid_intent()
     test_invalid_config_and_restart_are_fail_closed()
     test_xray_rejects_non_finite_and_invalid_parameters()

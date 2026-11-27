@@ -379,3 +379,45 @@ Checks:
 
 - The tick file contains zero error records and no `levels_consumed` field.
 - The trade records show one exit fill per trade, which is a fill count, not a level count.
+
+## 14. Post-Audit Remediation Phase 1 — Core Invariants and Fill Accounting
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 14 |
+| Local time | 2026-11-27T14:00:46+03:30 |
+| UTC time | 2026-11-27T10:30:46Z |
+| Checkpoint | `fix(core): restore timelock, clock, and fill-accounting invariants` |
+
+Discovery:
+
+An independent adversarial review of the hardening commits found six core defects that the earlier tests missed:
+
+- The Ulysses Timelock predicate for `hedge_alpha` was inverted. Lowering `hedge_alpha` grants more hedge credit and loosens `S_price`, so it must be timelocked; raising it tightens and should apply immediately.
+- `request_config_update(now=0)` could backdate the 24-hour lock, and fill timestamps could fast-forward the Canary time gate.
+- Closing a position at its marked unrealized loss reduced realized equity and then counted the same stale unrealized loss again, pushing a healthy sleeve into Canary.
+- A Canary `REJECT` at zero effective equity still inserted a zero-notional in-flight reservation.
+- `position_side` was mathematically redundant: execution `side` alone determines adverse slippage in all four entry/exit and long/short cases.
+- Entry fills incremented `canary_trades` and stepped `ema_equity` as if they were completed trades.
+- `record_capital_flow` silently ignored unknown sleeves and non-finite amounts and clamped overdrafts.
+
+Actions:
+
+- Flipped the `hedge_alpha` loosening predicate and corrected the regression test to cover both directions.
+- Added `clock_high_water` as a monotonic ordering clock and rejected backdated snapshots, fills, and config requests. `request_config_update` now requires an accepted snapshot clock. Canary elapsed time and pending-config activation use `last_snapshot_ts`, the confirmed heartbeat, so a far-future fill cannot unlock a time gate.
+- Replaced `position_side` with execution-side-only slippage logic.
+- Added `is_close`, `counts_for_canary`, and `released_unrealized_pnl` to `on_fill`. A closing fill releases the marked unrealized portion before effective equity and total equity are recomputed. Entries and partial exits can release in-flight reservations and pay fees without consuming Canary trade credits or stepping the EMA.
+- Returned early from the Canary branch when approved notional is zero, leaving `in_flight` untouched and returning `order_id=None`.
+- Made `record_capital_flow` fail closed on unknown sleeves, non-finite amounts, non-boolean sweep flags, and overdrafts.
+- Added `RiskCore.observe_returns(asset, returns)` so adapters can seed volatility without fabricating snapshots or renewing the Dead-Man's Lease. The paper runner now uses it.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including new regressions for hedge-alpha direction, clock spoofing, close-fill release, Canary zero-size rejection, opening-fill Canary accounting, capital-flow fail-closed behavior, and lease-free volatility seeding.
+- `/usr/bin/python3.12 demo_scenarios.py` -> all 12 scenarios passed.
+- `/usr/bin/python3.12 adapter_example.py` -> all adapter checks passed.
+- `/usr/bin/python3.12 test_invariants.py` -> 5,000 steps, zero invariant violations.
+- `/usr/bin/python3.12 reference_bot.py` -> completed; audit chain verified.
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+
+Next step: harden the HTTP sidecar clock authority and fail-closed route validation.
