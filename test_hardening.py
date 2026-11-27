@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
 import threading
 import tempfile
@@ -25,7 +27,7 @@ from hyperliquid_paper import (
     simulate_market_fill_by_qty,
 )
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
-from sidecar import SidecarEngine
+from sidecar import MAX_BODY_BYTES, SidecarEngine, make_handler
 from xray import run_xray
 
 
@@ -621,6 +623,46 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
         assert report.chain_valid is False
         assert report.tamper_line == 2
 
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        records = [
+            {
+                "ts": 1.0,
+                "event": "evaluate",
+                "intent": {"desired_notional": "not-a-number", "reduce_only": False},
+                "decision": {"action": "ALLOW", "reason": "TEST", "approved_notional": "bad"},
+            },
+            {
+                "ts": 2.0,
+                "event": "fill",
+                "realized_pnl": "bad",
+            },
+        ]
+        previous = "0" * 64
+        with open(audit_path, "w", encoding="utf-8") as handle:
+            for record in records:
+                body = {**record, "prev_hash": previous}
+                digest = hashlib.sha256(
+                    json.dumps(
+                        body, sort_keys=True, ensure_ascii=False, allow_nan=False
+                    ).encode("utf-8")
+                ).hexdigest()
+                body["hash"] = digest
+                handle.write(
+                    json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
+                )
+                previous = digest
+        report = analyze_audit_log(audit_path)
+        assert report.chain_valid is True
+        assert report.total_evaluations == 1
+        assert report.total_desired_notional == 0.0
+        assert report.realized_pnl_total == 0.0
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        code, _ = engine.handle(
+            "/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0
+        )
+        assert code == 200
+
 
 def test_sidecar_stress_passthrough_and_fill_audit() -> None:
     with tempfile.TemporaryDirectory() as tmp:
@@ -838,6 +880,101 @@ def test_sidecar_config_requires_snapshot_and_seed_returns_is_audited() -> None:
         assert any(record["event"] == "seed_returns" for record in records)
         assert any(record["event"] == "config_rejected" for record in records)
         assert analyze_audit_log(audit_path).chain_valid is True
+
+
+def test_sidecar_http_boundaries_fail_closed_without_bricking_forensics() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+
+        def request(
+            method: str,
+            path: str,
+            body: object = None,
+            headers: dict[str, str] | None = None,
+        ) -> tuple[int, dict]:
+            connection = http.client.HTTPConnection(host, port, timeout=3.0)
+            connection.putrequest(method, path, skip_accept_encoding=True)
+            raw: bytes | None = None
+            if body is not None:
+                raw = json.dumps(body, allow_nan=True).encode("utf-8")
+                connection.putheader("Content-Type", "application/json")
+                connection.putheader("Content-Length", str(len(raw)))
+            for key, value in (headers or {}).items():
+                connection.putheader(key, value)
+            connection.endheaders()
+            if raw is not None:
+                connection.send(raw)
+            response = connection.getresponse()
+            payload = response.read()
+            status = response.status
+            connection.close()
+            return status, json.loads(payload or b"{}")
+
+        try:
+            assert request("GET", "/health")[0] == 200
+            assert request("GET", "/snapshot")[0] == 405
+            assert request("GET", "/fill")[0] == 405
+            assert engine.core.recon_mismatch is False
+            assert request("POST", "/health", {})[0] == 405
+
+            bad_roots = {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "ETH",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 100.0,
+                    "risk_roots": "ETH",
+                }
+            }
+            assert request("POST", "/evaluate", bad_roots)[0] == 400
+            bad_number = {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": "not_a_number",
+                }
+            }
+            assert request("POST", "/evaluate", bad_number)[0] == 400
+            nan_number = json.loads(json.dumps(bad_number).replace("not_a_number", "NaN"))
+            assert request("POST", "/evaluate", nan_number)[0] == 400
+
+            assert request("POST", "/seed_returns", {"asset": "BTC", "returns": []})[0] == 400
+            for bad_id in (None, 123, ""):
+                assert request("POST", "/cancel", {"order_id": bad_id})[0] == 400
+
+            assert request("POST", "/snapshot", headers={"Content-Length": "abc"})[0] == 400
+            assert request("POST", "/snapshot", headers={"Content-Length": "-1"})[0] == 400
+            assert (
+                request(
+                    "POST",
+                    "/snapshot",
+                    headers={"Content-Length": str(MAX_BODY_BYTES + 1)},
+                )[0]
+                == 413
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+        report = analyze_audit_log(audit_path)
+        assert report.chain_valid is True
+        assert report.rejected_events >= 7
+        assert engine.core.recon_mismatch is False
+        SidecarEngine(state_path, audit_path)
 
 
 def test_synthetic_book_fills_and_momentum() -> None:
@@ -1348,6 +1485,7 @@ def run_hardening_tests() -> None:
     test_sidecar_malformed_routes_fail_closed_and_audit()
     test_sidecar_config_requires_snapshot_and_seed_returns_is_audited()
     test_sidecar_rejects_boolean_numeric_payloads()
+    test_sidecar_http_boundaries_fail_closed_without_bricking_forensics()
     test_synthetic_book_fills_and_momentum()
     test_paper_entry_exit_accounting()
     test_paper_short_exit_uses_target_quantity_without_dust()

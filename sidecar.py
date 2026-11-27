@@ -7,29 +7,31 @@ import hashlib
 import json
 import math
 import os
+import tempfile
 import threading
 import time
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log
+from json_utils import json_safe as _json_safe
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 
 
-def _json_safe(value: Any) -> Any:
-    if isinstance(value, float):
-        if math.isnan(value):
-            return "NaN"
-        if math.isinf(value):
-            return "Infinity" if value > 0 else "-Infinity"
-        return value
-    if isinstance(value, dict):
-        return {key: _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    return value
+MAX_BODY_BYTES = 1_048_576
+POST_ROUTES = {
+    "/snapshot",
+    "/fill",
+    "/evaluate",
+    "/cancel",
+    "/register_sleeve",
+    "/capital_flow",
+    "/config",
+    "/seed_returns",
+}
 
 
 class SidecarEngine:
@@ -63,9 +65,19 @@ class SidecarEngine:
         return report.head_hash
 
     def _persist_atomic(self) -> None:
-        tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
-        tmp.write_text(self.core.dump_state(), encoding="utf-8")
-        os.replace(tmp, self.state_path)
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=self.state_path.name + ".", suffix=".tmp", dir=self.state_path.parent
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(self.core.dump_state())
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self.state_path)
+        finally:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
 
     def _audit(self, event: str, payload: Dict[str, Any]) -> None:
         if not self.audit_path:
@@ -118,6 +130,8 @@ class SidecarEngine:
         """
         if now is None:
             now = time.time()
+        if isinstance(now, bool):
+            return 400, {"error": "invalid server clock"}
         try:
             now = float(now)
             if not math.isfinite(now):
@@ -251,10 +265,17 @@ class SidecarEngine:
 
             if route == "/evaluate":
                 try:
-                    raw_i = dict(body["intent"])
+                    raw_intent = body["intent"]
+                    if not isinstance(raw_intent, dict):
+                        raise ValueError("intent must be a JSON object")
+                    raw_i = dict(raw_intent)
                     if "risk_roots" in raw_i:
-                        raw_i["risk_roots"] = tuple(raw_i["risk_roots"])
+                        roots = raw_i["risk_roots"]
+                        if not isinstance(roots, (list, tuple)):
+                            raise ValueError("intent.risk_roots must be a list")
+                        raw_i["risk_roots"] = tuple(roots)
                     intent = TradeIntent(**raw_i)
+                    self.core._validate_intent(intent)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject("evaluate_rejected", {"error": str(exc)})
                 dec = self.core.evaluate(intent, now=now)
@@ -361,22 +382,48 @@ def make_handler(engine: SidecarEngine):
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path in POST_ROUTES:
+                self._send(405, {"error": f"Method Not Allowed: {path}"})
+                return
+            if path != "/health":
+                self._send(404, {"error": f"Unknown route: {path}"})
+                return
             try:
-                code, res = engine.handle(self.path, {}, now=time.time())
+                code, res = engine.handle(path, {}, now=time.time())
             except Exception as exc:
                 code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)
 
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
+            path = urlsplit(self.path).path
+            if path == "/health":
+                self._send(405, {"error": "Method Not Allowed: /health"})
+                return
+            if path not in POST_ROUTES:
+                self._send(404, {"error": f"Unknown route: {path}"})
+                return
+            raw_length = self.headers.get("Content-Length")
+            try:
+                if raw_length is None:
+                    raise ValueError("missing Content-Length")
+                length = int(raw_length)
+                if length < 0:
+                    raise ValueError("negative Content-Length")
+            except (TypeError, ValueError) as exc:
+                self._send(400, {"error": f"invalid Content-Length: {exc}"})
+                return
+            if length > MAX_BODY_BYTES:
+                self._send(413, {"error": f"request body exceeds {MAX_BODY_BYTES} bytes"})
+                return
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 body = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                code, res = engine.reject_malformed(self.path, f"invalid JSON body: {exc}")
+                code, res = engine.reject_malformed(path, f"invalid JSON body: {exc}")
             else:
                 try:
-                    code, res = engine.handle(self.path, body, now=time.time())
+                    code, res = engine.handle(path, body, now=time.time())
                 except Exception as exc:
                     code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)

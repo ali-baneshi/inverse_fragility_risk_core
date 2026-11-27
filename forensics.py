@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,13 @@ def _is_sha256(value: object) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _finite_number(value: object) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,7 @@ class ForensicsReport:
     chain_valid: bool
     head_hash: str
     tamper_line: Optional[int] = None
+    rejected_events: int = 0
 
 
 def analyze_audit_log(audit_path: Path) -> ForensicsReport:
@@ -54,6 +63,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     stale_rejects = 0
     loosen_attempts = 0
     tighten_count = 0
+    rejected_events = 0
     expected_prev = "0" * 64
     chain_valid = True
     tamper_line: Optional[int] = None
@@ -86,28 +96,46 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     tamper_line = idx
             elif chain_valid:
                 body_copy = {k: v for k, v in rec.items() if k != "hash"}
-                recomputed = hashlib.sha256(
-                    json.dumps(body_copy, sort_keys=True, ensure_ascii=False).encode("utf-8")
-                ).hexdigest()
-                if rec_prev != expected_prev or recomputed != rec_hash:
+                try:
+                    canonical = json.dumps(
+                        body_copy,
+                        sort_keys=True,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    ).encode("utf-8")
+                except (TypeError, ValueError):
                     chain_valid = False
                     tamper_line = idx
+                else:
+                    recomputed = hashlib.sha256(canonical).hexdigest()
+                    if rec_prev != expected_prev or recomputed != rec_hash:
+                        chain_valid = False
+                        tamper_line = idx
             if _is_sha256(rec_hash):
                 expected_prev = rec_hash
 
             ev = rec.get("event")
+            if isinstance(ev, str) and ev.endswith("_rejected"):
+                rejected_events += 1
 
             if ev == "evaluate":
                 total_evals += 1
-                intent = rec["intent"]
-                dec = rec["decision"]
-                act = dec["action"]
-                rsn = dec["reason"]
-                actions[act] += 1
-                reasons[rsn] += 1
-                if not intent.get("reduce_only", False):
-                    desired_sum += float(intent.get("desired_notional", 0.0))
-                    approved_sum += float(dec.get("approved_notional", 0.0))
+                intent = rec.get("intent")
+                dec = rec.get("decision")
+                act = dec.get("action") if isinstance(dec, dict) else None
+                rsn = dec.get("reason") if isinstance(dec, dict) else None
+                if isinstance(act, str):
+                    actions[act] += 1
+                if isinstance(rsn, str):
+                    reasons[rsn] += 1
+                if isinstance(intent, dict) and isinstance(dec, dict):
+                    reduce_only = intent.get("reduce_only", False)
+                    if isinstance(reduce_only, bool) and not reduce_only:
+                        desired = _finite_number(intent.get("desired_notional"))
+                        approved = _finite_number(dec.get("approved_notional"))
+                        if desired is not None and approved is not None:
+                            desired_sum += desired
+                            approved_sum += approved
                 if rsn == "RECONCILIATION_MISMATCH_HALT":
                     recon_halts += 1
                 elif rsn == "STALE_TELEMETRY_LEASE_EXPIRED":
@@ -116,10 +144,13 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     canary_triggers += 1
 
             elif ev == "fill":
-                pnl_sum += float(rec.get("realized_pnl", 0.0))
+                pnl = _finite_number(rec.get("realized_pnl"))
+                if pnl is not None:
+                    pnl_sum += pnl
 
             elif ev == "config":
-                status = str(rec.get("status", ""))
+                raw_status = rec.get("status")
+                status = raw_status if isinstance(raw_status, str) else ""
                 if status.startswith("TIMELOCKED_"):
                     loosen_attempts += 1
                 elif status == "APPLIED_IMMEDIATELY":
@@ -143,6 +174,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         chain_valid=chain_valid,
         head_hash=expected_prev,
         tamper_line=tamper_line,
+        rejected_events=rejected_events,
     )
 
 
@@ -156,6 +188,7 @@ def print_report(rep: ForensicsReport) -> None:
     print(f"Notional Requested/Appr : ${rep.total_desired_notional:,.2f} -> ${rep.total_approved_notional:,.2f} ({rep.risk_shaved_pct:.1f}% risk shaved)")
     print(f"Net Realized PnL        : ${rep.realized_pnl_total:+,.2f}")
     print(f"Infra / Health Alerts   : stale_rejects={rep.stale_rejects}, recon_halts={rep.recon_halts}, canary_evals={rep.canary_triggers}")
+    print(f"Rejected Requests       : {rep.rejected_events}")
     print(f"Operator Discipline     : loosen_attempts(timelocked)={rep.config_loosen_attempts}, tighten_applied={rep.config_tighten_count}")
 
 

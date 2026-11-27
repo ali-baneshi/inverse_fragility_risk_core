@@ -597,3 +597,34 @@ Checks:
 - `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including multi-position releases at positive and zero net marks, opening-release rejection, Canary slippage reset, partial-exit floor breach, snapshot floor breach without explicit marks, stricter unlock floor, exact hedged capacity, huge desired notional, sub-cent rejection, non-positive ledger reconciliation, restart clock preservation, and capital-flow rebasing.
 - `python3 test_invariants.py` -> 5,000 steps, zero invariant violations.
 - `python3 run_all.py` -> all nine suites passed.
+
+## 21. Second-Round Audit Phase 2 — HTTP Boundary, Forensics Resilience, and CLI Hygiene
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 21 |
+| Local time | 2026-11-27T16:23:27+0330 |
+| UTC time | 2026-11-27T12:53:27Z |
+| Checkpoint | `fix(sidecar): validate boundaries and harden forensics` |
+
+Discovery:
+
+- `/evaluate` converted `risk_roots` with `tuple(...)` without checking its shape, so `"ETH"` became `("E", "T", "H")` and bypassed the intended look-through domain. Invalid numeric intent fields could reach the audit log and later crash forensics.
+- An empty `/seed_returns` reached `self.core.vols[asset]` and returned HTTP 500. Invalid `/cancel` IDs silently succeeded.
+- GET requests could invoke state-mutating sidecar routes, including `/snapshot`, which could fail closed and halt trading. `Content-Length` was parsed outside error handling and had no size cap.
+- Forensics indexed unvalidated evaluate and fill fields and recomputed hashes with non-strict JSON. A malformed but hash-valid record could crash analysis and prevent sidecar restart.
+- CLI X-Ray output was not atomic, CLI JSON arrays were not converted to risk-root tuples, and reduce-only decisions printed non-standard `Infinity`.
+
+Actions:
+
+- Required intent objects, validated `risk_roots` before conversion, and invoked the core intent validator before evaluation or audit. Invalid evaluate payloads now return 400 with `evaluate_rejected`.
+- Made empty return seeds and invalid cancellation IDs fail through audited 400 responses.
+- Enforced GET only for `/health`, 405 for wrong methods, 404 for unknown routes, 400 for missing or malformed `Content-Length`, and 413 above the 1 MiB body cap. Wrong-method GET requests no longer touch accounting.
+- Rejected boolean server clocks and upgraded sidecar state persistence to same-directory `mkstemp`, `flush`, `fsync`, and `os.replace`.
+- Made forensics hash recomputation strict and defensive. Malformed numeric fields are skipped, rejected events are counted, and a hash-valid malformed record no longer crashes analysis or sidecar startup.
+- Added `ForensicsReport.rejected_events`, atomic X-Ray writes, CLI risk-root shape conversion, and strict JSON decision output through a shared non-finite normalizer.
+
+Checks:
+
+- `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including real HTTP-server tests for 405 method handling, malformed and oversized bodies, string `risk_roots`, invalid numbers, empty seeds, invalid cancels, hash-valid malformed forensics input, and clean restart.
+- `python3 run_all.py` -> all nine suites passed.

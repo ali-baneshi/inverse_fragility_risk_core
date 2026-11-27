@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import List
 
 from forensics import analyze_audit_log, print_report
+from json_utils import json_safe as _json_safe
 from pipeline_demo import derive_deployment_plan
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from xray import run_xray
@@ -47,6 +48,13 @@ def _load_returns_from_csv(path: str, column: str) -> List[float]:
     return returns
 
 
+def _risk_roots_tuple(payload: dict, label: str) -> tuple[str, ...]:
+    roots = payload.get("risk_roots", ())
+    if not isinstance(roots, (list, tuple)):
+        raise ValueError(f"{label}.risk_roots must be a list")
+    return tuple(roots)
+
+
 def cmd_xray(args: argparse.Namespace) -> None:
     rets = _load_returns_from_csv(args.csv, args.column)
     rep = run_xray(Path(args.csv).stem, rets, ruin_dd=args.ruin_dd, num_trials=args.trials)
@@ -72,7 +80,7 @@ def cmd_xray(args: argparse.Namespace) -> None:
             "start_in_canary": plan.start_in_canary,
             "config": asdict(plan.config),
         }
-        Path(args.out).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        _atomic_write(Path(args.out), json.dumps(payload, indent=2, allow_nan=False))
         print(f"Saved plan to {args.out}")
 
 
@@ -113,7 +121,18 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
     if args.snapshot:
         snap = json.loads(args.snapshot)
-        positions = [Position(**p) for p in snap.get("positions", [])]
+        if not isinstance(snap, dict):
+            raise ValueError("snapshot must be a JSON object")
+        raw_positions = snap.get("positions", [])
+        if not isinstance(raw_positions, list):
+            raise ValueError("snapshot.positions must be a list")
+        positions = []
+        for raw_position in raw_positions:
+            if not isinstance(raw_position, dict):
+                raise ValueError("each snapshot position must be an object")
+            positions.append(
+                Position(**{**raw_position, "risk_roots": _risk_roots_tuple(raw_position, "position")})
+            )
         core.on_snapshot(
             timestamp=snap.get("timestamp", now),
             confirmed_total_equity=snap["total_equity"],
@@ -124,9 +143,14 @@ def cmd_eval(args: argparse.Namespace) -> None:
         )
 
     intent_data = json.loads(args.intent)
-    dec = core.evaluate(TradeIntent(**intent_data), now=now)
+    if not isinstance(intent_data, dict):
+        raise ValueError("intent must be a JSON object")
+    intent = TradeIntent(
+        **{**intent_data, "risk_roots": _risk_roots_tuple(intent_data, "intent")}
+    )
+    dec = core.evaluate(intent, now=now)
     _atomic_write(state_path, core.dump_state())
-    print(json.dumps(asdict(dec), indent=2))
+    print(json.dumps(_json_safe(asdict(dec)), indent=2, allow_nan=False))
 
 
 def main() -> None:
