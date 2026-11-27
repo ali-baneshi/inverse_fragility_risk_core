@@ -188,3 +188,36 @@ Checks:
 - `/usr/bin/python3.12 pipeline_demo.py` -> reproduced the documented headline results.
 
 Next step: add the Hyperliquid public-data paper runner and its synthetic-book tests.
+
+## 8. Corrective Slippage Direction Fix
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 8 |
+| Local time | 2026-11-27T12:12:29+03:30 |
+| UTC time | 2026-11-27T08:42:30Z |
+| Checkpoint | `fix(core): distinguish opening and closing slippage` |
+
+Discovery:
+
+While constructing synthetic paper-fill tests, a long exit was found to be treated as favorable when the fill price was below the reference. The earlier side-aware fix used only the order side. An exit order is opposite to the position being closed, so the order side alone cannot identify adverse slippage.
+
+Actions:
+
+- Added `position_side` to `on_fill` alongside the existing order `side`.
+- Required both sides for priced fills without an in-flight order.
+- Changed the adverse-slippage test to distinguish opening from closing exposure:
+  - Long entry: adverse when actual price is above expected.
+  - Long exit: adverse when actual price is below expected.
+  - Short entry: adverse when actual price is below expected.
+  - Short exit: adverse when actual price is above expected.
+- Passed `position_side` from `adapter_example.py`, the sidecar `/fill` route, and the live paper adapter.
+- Extended tests to cover all four entry/exit and long/short combinations.
+- Updated `docs/02` and `docs/05` for the two-sided fill contract.
+
+Checks:
+
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- `python3 test_hardening.py` (Python 3.14.7) -> passed.
+
+Next step: complete the Hyperliquid paper runner and synthetic-book tests.

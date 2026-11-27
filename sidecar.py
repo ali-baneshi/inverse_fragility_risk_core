@@ -167,6 +167,7 @@ class SidecarEngine:
                 actual_price = float(actual_price) if actual_price is not None else None
                 asset = body.get("asset")
                 side = body.get("side")
+                position_side = body.get("position_side")
                 try:
                     self.core.on_fill(
                         order_id=order_id,
@@ -178,6 +179,7 @@ class SidecarEngine:
                         actual_price=actual_price,
                         asset=asset,
                         side=side,
+                        position_side=position_side,
                     )
                 except ValueError as exc:
                     self._audit("fill_rejected", {
@@ -197,6 +199,7 @@ class SidecarEngine:
                     "actual_price": actual_price,
                     "asset": asset,
                     "side": side,
+                    "position_side": position_side,
                     "in_canary": self.core.sleeves[strategy_id].in_canary
                     if strategy_id in self.core.sleeves else None,
                 })

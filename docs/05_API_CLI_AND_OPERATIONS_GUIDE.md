@@ -92,6 +92,7 @@ core.on_fill(
     actual_price=95050.0,
     asset="BTC",
     side="long",  # order side; inferred from the in-flight order when omitted
+    position_side="long",  # exposure side; both sides are required for priced exits without an order ID
 )
 
 # 4. One-Way Cold Vault Sweep (withdraw profits without triggering false drawdown/Canary)
@@ -116,7 +117,7 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
 | `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. |
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
-| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long"}` | `{"ok": true}`. |
+| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "position_side": "long"}` | `{"ok": true}`. |
 | `POST /cancel` | `{"order_id": "..."}` | Releases `In-Flight` reservation. |
 | `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. |
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |

@@ -93,8 +93,24 @@ def test_slippage_is_side_aware() -> None:
         actual_price=90.0,
         asset="BTC",
         side="long",
+        position_side="long",
     )
     assert core.sleeves["A"].in_canary is False
+
+    core = _fresh_core()
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        expected_price=100.0,
+        actual_price=97.0,
+        asset="BTC",
+        side="short",
+        position_side="short",
+    )
+    assert core.sleeves["A"].in_canary is True
 
     core = _fresh_core()
     core.on_fill(
@@ -107,6 +123,7 @@ def test_slippage_is_side_aware() -> None:
         actual_price=103.0,
         asset="BTC",
         side="long",
+        position_side="long",
     )
     assert core.sleeves["A"].in_canary is True
 
@@ -121,8 +138,54 @@ def test_slippage_is_side_aware() -> None:
         actual_price=103.0,
         asset="BTC",
         side="short",
+        position_side="long",
     )
     assert core.sleeves["A"].in_canary is False
+
+    core = _fresh_core()
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        expected_price=100.0,
+        actual_price=103.0,
+        asset="BTC",
+        side="long",
+        position_side="short",
+    )
+    assert core.sleeves["A"].in_canary is True
+
+    core = _fresh_core()
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        expected_price=100.0,
+        actual_price=103.0,
+        asset="BTC",
+        side="short",
+        position_side="short",
+    )
+    assert core.sleeves["A"].in_canary is False
+
+    core = _fresh_core()
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        expected_price=100.0,
+        actual_price=97.0,
+        asset="BTC",
+        side="short",
+        position_side="long",
+    )
+    assert core.sleeves["A"].in_canary is True
 
 
 def test_clock_skew_blocks_new_risk_but_not_exits() -> None:
@@ -276,6 +339,7 @@ def test_sidecar_stress_passthrough_and_fill_audit() -> None:
                 "actual_price": 100.1,
                 "asset": "BTC",
                 "side": "long",
+                "position_side": "long",
             },
         )
         assert code == 200
@@ -285,6 +349,7 @@ def test_sidecar_stress_passthrough_and_fill_audit() -> None:
         assert snapshot["market_stress_mult"] == 2.0
         assert fill["order_id"] == decision["order_id"]
         assert fill["side"] == "long"
+        assert fill["position_side"] == "long"
         assert fill["expected_price"] == 100.0
         assert fill["actual_price"] == 100.1
         assert analyze_audit_log(audit_path).chain_valid is True

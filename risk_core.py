@@ -381,6 +381,7 @@ class RiskCore:
         actual_price: Optional[float] = None,
         asset: Optional[str] = None,
         side: Optional[str] = None,
+        position_side: Optional[str] = None,
     ) -> None:
         """Release in-flight reservation, update realized sleeve ledger, check Canary/Reality Gap."""
         try:
@@ -412,6 +413,13 @@ class RiskCore:
                     raise ValueError("Fill side does not match the in-flight order")
             else:
                 side = inferred_side
+            if position_side is not None:
+                if position_side not in ("long", "short"):
+                    raise ValueError("position_side must be 'long' or 'short'")
+                if inferred_side is not None and position_side != inferred_side:
+                    raise ValueError("position_side does not match the in-flight order")
+            else:
+                position_side = inferred_side
             if asset is None and in_flight_position is not None:
                 asset = in_flight_position.asset
 
@@ -422,8 +430,10 @@ class RiskCore:
                 actual_price = _require_finite(actual_price, "actual_price")
                 if expected_price <= 0.0 or actual_price <= 0.0:
                     raise ValueError("expected_price and actual_price must be positive")
-                if side is None:
-                    raise ValueError("side is required for priced fills without an in-flight order")
+                if position_side is None or side is None:
+                    raise ValueError(
+                        "side and position_side are required for priced fills without an in-flight order"
+                    )
         except ValueError as exc:
             self._fail_closed(f"Invalid fill: {exc}")
 
@@ -435,11 +445,17 @@ class RiskCore:
         s.equity = max(0.0, s.equity + realized_pnl)
         self.total_equity = sum(sl.equity + sl.unrealized_pnl for sl in self.sleeves.values())
 
-        if expected_price is not None and actual_price is not None and side is not None:
-            if side == "long":
-                slip = max(0.0, actual_price - expected_price) / expected_price
+        if (
+            expected_price is not None
+            and actual_price is not None
+            and side is not None
+            and position_side is not None
+        ):
+            if position_side == "long":
+                adverse = actual_price > expected_price if side == "long" else actual_price < expected_price
             else:
-                slip = max(0.0, expected_price - actual_price) / expected_price
+                adverse = actual_price < expected_price if side == "short" else actual_price > expected_price
+            slip = abs(actual_price - expected_price) / expected_price if adverse else 0.0
             ref_vol = self.sigma_eff(asset, 1.0) if asset else self.cfg.vol_floor
             if slip > self.cfg.max_slippage_vol_mult * ref_vol:
                 self._enter_canary(s, timestamp)
