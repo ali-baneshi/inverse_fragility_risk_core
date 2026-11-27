@@ -520,3 +520,36 @@ Checks:
 - `/usr/bin/python3.12 run_all.py` and `python3 run_all.py` -> all nine suites passed on both runtimes.
 
 Next step: run the full verification matrix, a fresh 15-minute public-API paper session into `live_run_v2/`, and update the audit report.
+
+## 18. Post-Audit Remediation Phase 5 — Full Re-Verification, Fresh Live Run, and Documentation
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 18 |
+| Local time | 2026-11-27T15:38:27+0330 |
+| UTC time | 2026-11-27T12:08:27Z |
+| Checkpoint | `docs(audit): re-verify remediation and add live v2 evidence` |
+
+Discovery:
+
+- The sidecar still coerced JSON numbers with `float()` before calling the core. A boolean `true` became `1.0` and passed on `/register_sleeve`, `/capital_flow`, `/snapshot`, and `/fill`, bypassing the core's boolean rejection.
+- The README and `pipeline_demo.py` still claimed "zero magic numbers"; several defaults are conservative heuristics, not derived invariants.
+- `docs/03` presented all experiments as if their harnesses were in this repository, and the v1 live report's reconciliation evidence was circular.
+
+Actions:
+
+- Removed the redundant `float()` coercions from the sidecar so `RiskCore` owns numeric validation. Added a regression covering boolean payloads on all four routes and their `*_rejected` audit events.
+- Replaced the "zero magic numbers" phrasing with an explicit sizing-formula description. Added an executable-versus-historical note to `docs/03`.
+- Updated `README.md`, `docs/02`, `docs/03`, `docs/05`, and `LIVE_AUDIT_REPORT.md` for the simplified `on_fill` contract, stricter `/capital_flow`, server-clock sidecar policy, independent paper-broker ledger, `levels_consumed`, the upgraded fuzzer, and the new fault-injection suite.
+- Ran a fresh 15-minute public-data Hyperliquid BTC paper session into `live_run_v2/`, leaving `live_run/` untouched as the v1 baseline.
+
+Checks:
+
+- `/usr/bin/python3.12 run_all.py` and `python3 run_all.py` -> all nine suites passed on both runtimes.
+- `/usr/bin/python3.12 pipeline_demo.py` -> baseline retained: Honest Trend `$27,872` median / 26.7% max DD; Tail-Bomb blocked at `$10,000` / 0.0%; Overfit Scalper `$9,744` / 2.9%.
+- `forensics.py live_run/audit.jsonl` -> 461 events, chain verified, head `a419a72e08b1...`; a modified copy was detected at line 200.
+- `forensics.py live_run_v2/audit.jsonl` -> 457 events, chain verified, head `209034627b25...`; a modified copy was detected at line 147.
+- `grep -rn position_side` -> only historical mentions in `docs/06` and `LIVE_AUDIT_REPORT.md`.
+- v2 live run: 901.955 s, 429 ticks, 457 audit events, 12 evaluations, 6 trades. Entry `S_price` 18.99–19.14 (median 19.055), entry `S_struct` 0.30, `sigma_eff` 3.480%–3.495%, spread median 0.1625 bps, book latency median 456.2 ms, stress 1.160–1.165. Requested/approved `$59,944.95 -> $17,983.48` (70.0%). Gross `-$3.10`, fees `$17.98`, net `-$21.09`, max DD 0.211%, final equity `$9,978.91`, floor `$8,000.00`. Broker cash equals core sleeve equity (`ledger_gap=0.0`, `recon_mismatch=false`). HTTP 517 requests, 0 retries, 0 reconnects. Entry `levels_consumed` 1,1,1,1,1,2; exit `levels_consumed` 1,1,1,7,1,1.
+
+Remaining limits: the paper broker is not exchange truth; displayed depth is not executable depth; funding, cross-margin, liquidation, queue position, and market impact are unmodeled; the 15-minute window contains no tail crash; `sigma_eff` is dominated by the 3% volatility floor; and the hash chain detects modification and insertion but not tail truncation. These are recorded in `LIVE_AUDIT_REPORT.md` §6.4.

@@ -20,9 +20,10 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `pipeline_demo.py` | Automated bridge (`derive_deployment_plan`: `X-Ray -> RiskConfig`) + OOS Monte Carlo replay | End-to-End Demo |
 | `hyperliquid_paper.py` | Public-data paper runner: live Hyperliquid L2 book, candles, funding/OI stress, and paper fills through the real Sidecar loop | Integration Edge |
 | `demo_scenarios.py` | 12 hardened production edge-case tests | Verification |
-| `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer | Verification |
+| `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer with populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks | Verification |
 | `test_hardening.py` | Focused fail-closed, audit-chain, slippage, and paper-fill regressions | Verification |
-| `run_all.py` | Single-command CI runner executing all 8 verification suites | Verification |
+| `test_fault_injection.py` | Deterministic offline drills for cap binding, reconciliation drift, Canary probation, stale actions, frozen books, and tamper detection | Verification |
+| `run_all.py` | Single-command CI runner executing all 9 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
 | `docs/01..05_*.md` | Full English documentation suite | Documentation |
@@ -123,7 +124,7 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
 | `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}`. |
 | `POST /cancel` | `{"order_id": "..."}` | Releases `In-Flight` reservation. |
-| `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. |
+| `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. Unknown sleeves, non-finite amounts, non-boolean sweep flags, and overdraft withdrawals return HTTP `400` and write `capital_flow_rejected`. |
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
 | `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
 
@@ -174,7 +175,7 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 
 Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check.
 
-Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge.
+Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge. The independent broker ledger makes `recon_mismatch` a genuine cross-check, but a zero gap only proves the paper fills and fees were recorded consistently; it does not prove exchange truth.
 
 ---
 
@@ -187,6 +188,7 @@ Limitations of this runner: it does not simulate funding payments, queue positio
 - **Sleeve Registration:** `register_sleeve` rejects an existing strategy ID. It never resets an existing floor, Canary state, or vault high-water mark.
 - **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the core's monotonic high-water mark. The sidecar uses server time for HTTP requests; in-process adapters should pass monotonic local receive time and record exchange timestamps separately. Canary elapsed time and pending-config activation advance only with confirmed snapshots.
 - **CLI Audit Boundary:** `cli.py eval` is intentionally non-audited. It is useful for deterministic checks and state transitions, but it is not a substitute for the sidecar's append-only audit trail.
+- **Verification Scope:** `test_invariants.py` fails the run if any required path is never exercised, including price-cap and structural-cap binding, Canary probation, reconciliation halts, lease rejects, partial exits, and every config field in both directions. `test_fault_injection.py` drives the sidecar and paper broker through failures a calm live session rarely hits. These are deterministic drills, not Monte Carlo proof of tail behavior.
 - **Known Boundaries:**
   - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.
   - Under `Cross-Margin` accounts hosting multiple virtual sleeves, monitor exchange-level liquidation distance in addition to per-sleeve `S_price`.

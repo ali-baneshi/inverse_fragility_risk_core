@@ -1,0 +1,38 @@
+[paper] 2026-11-27T15:16:47.477964+03:30 mid=61580.50 spread=0.162bps stress=1.164 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:17:19.087867+03:30 mid=61470.50 spread=0.163bps stress=1.163 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:17:49.954193+03:30 mid=61519.50 spread=0.163bps stress=1.161 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:18:20.529429+03:30 mid=61479.50 spread=0.163bps stress=1.161 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:18:51.400314+03:30 mid=61496.50 spread=0.163bps stress=1.160 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:19:24.496977+03:30 mid=61514.50 spread=0.163bps stress=1.160 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:19:54.753783+03:30 mid=61531.50 spread=0.163bps stress=1.160 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:20:26.484921+03:30 mid=61513.50 spread=0.163bps stress=1.161 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:20:57.614383+03:30 mid=61487.50 spread=0.163bps stress=1.161 equity=10000.00 position=flat trades=0
+[paper] 2026-11-27T15:21:29.563820+03:30 mid=61532.50 spread=0.163bps stress=1.161 equity=9998.23 position=short trades=0
+[paper] 2026-11-27T15:22:00.633122+03:30 mid=61531.50 spread=0.163bps stress=1.161 equity=9998.28 position=short trades=0
+[paper] 2026-11-27T15:22:31.947476+03:30 mid=61537.50 spread=0.163bps stress=1.162 equity=9992.99 position=long trades=1
+[paper] 2026-11-27T15:23:02.442702+03:30 mid=61571.50 spread=0.162bps stress=1.162 equity=9994.65 position=long trades=1
+[paper] 2026-11-27T15:23:32.697775+03:30 mid=61560.50 spread=0.162bps stress=1.162 equity=9994.11 position=long trades=1
+[paper] 2026-11-27T15:24:03.268753+03:30 mid=61544.50 spread=0.162bps stress=1.161 equity=9993.33 position=long trades=1
+[paper] 2026-11-27T15:24:33.478360+03:30 mid=61532.50 spread=0.163bps stress=1.161 equity=9990.14 position=long trades=2
+[paper] 2026-11-27T15:25:05.792304+03:30 mid=61551.50 spread=0.162bps stress=1.162 equity=9988.27 position=flat trades=3
+[paper] 2026-11-27T15:25:36.767651+03:30 mid=61571.50 spread=0.162bps stress=1.162 equity=9986.41 position=long trades=3
+[paper] 2026-11-27T15:26:08.151884+03:30 mid=61547.50 spread=0.162bps stress=1.161 equity=9985.24 position=long trades=3
+[paper] 2026-11-27T15:26:38.380660+03:30 mid=61564.00 spread=0.325bps stress=1.162 equity=9986.05 position=long trades=3
+[paper] 2026-11-27T15:27:08.923242+03:30 mid=61591.50 spread=0.162bps stress=1.162 equity=9987.38 position=long trades=3
+[paper] 2026-11-27T15:27:39.649868+03:30 mid=61604.50 spread=0.162bps stress=1.162 equity=9983.38 position=long trades=4
+[paper] 2026-11-27T15:28:10.261715+03:30 mid=61617.50 spread=0.162bps stress=1.162 equity=9984.01 position=long trades=4
+[paper] 2026-11-27T15:28:41.494817+03:30 mid=61642.50 spread=0.162bps stress=1.163 equity=9985.23 position=long trades=4
+[paper] 2026-11-27T15:29:13.258081+03:30 mid=61622.50 spread=0.162bps stress=1.162 equity=9984.25 position=long trades=4
+[paper] 2026-11-27T15:29:44.368683+03:30 mid=61661.50 spread=0.162bps stress=1.163 equity=9983.01 position=long trades=5
+[paper] 2026-11-27T15:30:15.499224+03:30 mid=61651.50 spread=0.162bps stress=1.163 equity=9982.52 position=long trades=5
+[paper] 2026-11-27T15:30:47.038174+03:30 mid=61672.50 spread=0.162bps stress=1.163 equity=9983.54 position=long trades=5
+=== POST-FLIGHT RISK FORENSICS ===
+Audit Hash Chain        : VERIFIED (head=209034627b25...)
+Total Audit Events      : 457 (12 trade evaluations)
+Action Breakdown        : {'RESIZE': 6, 'ALLOW': 6}
+Top Gate Reasons        : {'CAPPED_BY_S_STRUCT': 6, 'REDUCE_ONLY_ALWAYS_ALLOWED': 6}
+Notional Requested/Appr : $59,944.95 -> $17,983.48 (70.0% risk shaved)
+Net Realized PnL        : $-21.09
+Infra / Health Alerts   : stale_rejects=0, recon_halts=0, canary_evals=0
+Operator Discipline     : loosen_attempts(timelocked)=0, tighten_applied=0
+Saved paper-run summary to live_run_v2/live_run_summary.json

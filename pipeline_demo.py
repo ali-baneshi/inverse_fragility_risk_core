@@ -20,7 +20,7 @@ class DeploymentPlan:
 
 def derive_deployment_plan(report: XRayReport, ruin_dd: float = 0.25) -> DeploymentPlan:
     """
-    Bridge X-Ray -> RiskCore with zero magic numbers:
+    Bridge X-Ray -> RiskCore with an explicit sizing formula:
       At start, cushion = ruin_dd * E, and RiskCore sizes notional/E = (ruin_dd / min_s_price) / vol_floor.
       Solving for min_s_price so initial sizing matches X-Ray's Inverse-Bootstrap safe_left_f:
           min_s_price = ruin_dd / (safe_left_f * vol_floor)
