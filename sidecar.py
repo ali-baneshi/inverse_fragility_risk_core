@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import threading
 import time
@@ -13,7 +14,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from forensics import analyze_audit_log
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 class SidecarEngine:
@@ -32,13 +48,13 @@ class SidecarEngine:
     def _recover_last_hash(self) -> str:
         if not self.audit_path or not self.audit_path.exists():
             return "0" * 64
-        last = "0" * 64
-        with open(self.audit_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    last = json.loads(line).get("hash", last)
-        return last
+        report = analyze_audit_log(self.audit_path)
+        if not report.chain_valid:
+            raise RuntimeError(
+                f"Refusing to append to tampered audit log: {self.audit_path} "
+                f"(line {report.tamper_line})"
+            )
+        return report.head_hash
 
     def _persist_atomic(self) -> None:
         tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
@@ -48,13 +64,15 @@ class SidecarEngine:
     def _audit(self, event: str, payload: Dict[str, Any]) -> None:
         if not self.audit_path:
             return
-        body = {"ts": round(time.time(), 3), "event": event, **payload, "prev_hash": self.last_audit_hash}
-        canonical = json.dumps(body, sort_keys=True, ensure_ascii=False)
+        body = _json_safe(
+            {"ts": round(time.time(), 3), "event": event, **payload, "prev_hash": self.last_audit_hash}
+        )
+        canonical = json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         body["hash"] = digest
         self.last_audit_hash = digest
         with open(self.audit_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(body, sort_keys=True, ensure_ascii=False) + "\n")
+            f.write(json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
 
     def handle(self, route: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         now = float(body.get("now", time.time()))
@@ -70,6 +88,7 @@ class SidecarEngine:
                     "in_flight_count": len(self.core.in_flight),
                     "recon_mismatch": self.core.recon_mismatch,
                     "last_snapshot_ts": self.core.last_snapshot_ts,
+                    "market_stress_mult": self.core.market_stress_mult,
                     "cfg": asdict(self.core.cfg),
                 }
 
@@ -85,7 +104,11 @@ class SidecarEngine:
             if route == "/register_sleeve":
                 sid = body["strategy_id"]
                 eq = float(body["equity"])
-                self.core.register_sleeve(sid, eq)
+                try:
+                    self.core.register_sleeve(sid, eq)
+                except ValueError as exc:
+                    self._audit("register_sleeve_rejected", {"strategy_id": sid, "error": str(exc)})
+                    raise
                 self._persist_atomic()
                 self._audit("register_sleeve", {"strategy_id": sid, "equity": eq})
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
@@ -95,18 +118,30 @@ class SidecarEngine:
                     Position(**{**p, "risk_roots": tuple(p.get("risk_roots", ()))})
                     for p in body.get("positions", [])
                 ]
-                self.core.on_snapshot(
-                    timestamp=float(body.get("timestamp", now)),
-                    confirmed_total_equity=float(body["total_equity"]),
-                    positions=positions,
-                    asset_daily_returns=body.get("asset_daily_returns"),
-                    sleeve_unrealized_pnl=body.get("sleeve_unrealized_pnl"),
-                )
+                timestamp = float(body.get("timestamp", now))
+                stress_mult = float(body.get("market_stress_mult", 1.0))
+                try:
+                    self.core.on_snapshot(
+                        timestamp=timestamp,
+                        confirmed_total_equity=float(body["total_equity"]),
+                        positions=positions,
+                        asset_daily_returns=body.get("asset_daily_returns"),
+                        sleeve_unrealized_pnl=body.get("sleeve_unrealized_pnl"),
+                        market_stress_mult=stress_mult,
+                    )
+                except ValueError as exc:
+                    self._audit("snapshot_rejected", {
+                        "error": str(exc),
+                        "n_positions": len(positions),
+                    })
+                    raise
                 self._persist_atomic()
                 self._audit("snapshot", {
+                    "timestamp": timestamp,
                     "total_equity": self.core.total_equity,
                     "n_positions": len(positions),
                     "recon_mismatch": self.core.recon_mismatch,
+                    "market_stress_mult": self.core.market_stress_mult,
                 })
                 return 200, {"ok": True, "recon_mismatch": self.core.recon_mismatch}
 
@@ -121,22 +156,49 @@ class SidecarEngine:
                 return 200, asdict(dec)
 
             if route == "/fill":
-                self.core.on_fill(
-                    order_id=body.get("order_id"),
-                    strategy_id=body["strategy_id"],
-                    realized_pnl=float(body["realized_pnl"]),
-                    raw_return=float(body["raw_return"]),
-                    timestamp=float(body.get("timestamp", now)),
-                    expected_price=body.get("expected_price"),
-                    actual_price=body.get("actual_price"),
-                    asset=body.get("asset"),
-                )
+                order_id = body.get("order_id")
+                strategy_id = body["strategy_id"]
+                realized_pnl = float(body["realized_pnl"])
+                raw_return = float(body["raw_return"])
+                fill_ts = float(body.get("timestamp", now))
+                expected_price = body.get("expected_price")
+                actual_price = body.get("actual_price")
+                expected_price = float(expected_price) if expected_price is not None else None
+                actual_price = float(actual_price) if actual_price is not None else None
+                asset = body.get("asset")
+                side = body.get("side")
+                try:
+                    self.core.on_fill(
+                        order_id=order_id,
+                        strategy_id=strategy_id,
+                        realized_pnl=realized_pnl,
+                        raw_return=raw_return,
+                        timestamp=fill_ts,
+                        expected_price=expected_price,
+                        actual_price=actual_price,
+                        asset=asset,
+                        side=side,
+                    )
+                except ValueError as exc:
+                    self._audit("fill_rejected", {
+                        "order_id": order_id,
+                        "strategy_id": strategy_id,
+                        "error": str(exc),
+                    })
+                    raise
                 self._persist_atomic()
                 self._audit("fill", {
-                    "strategy_id": body["strategy_id"],
-                    "realized_pnl": body["realized_pnl"],
-                    "in_canary": self.core.sleeves[body["strategy_id"]].in_canary
-                    if body["strategy_id"] in self.core.sleeves else None,
+                    "order_id": order_id,
+                    "strategy_id": strategy_id,
+                    "realized_pnl": realized_pnl,
+                    "raw_return": raw_return,
+                    "timestamp": fill_ts,
+                    "expected_price": expected_price,
+                    "actual_price": actual_price,
+                    "asset": asset,
+                    "side": side,
+                    "in_canary": self.core.sleeves[strategy_id].in_canary
+                    if strategy_id in self.core.sleeves else None,
                 })
                 return 200, {"ok": True}
 
@@ -161,7 +223,7 @@ class SidecarEngine:
 def make_handler(engine: SidecarEngine):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, payload: Dict[str, Any]) -> None:
-            raw = json.dumps(payload).encode("utf-8")
+            raw = json.dumps(_json_safe(payload), allow_nan=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))

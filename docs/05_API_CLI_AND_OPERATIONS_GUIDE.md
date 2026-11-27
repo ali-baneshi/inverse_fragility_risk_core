@@ -147,6 +147,7 @@ python3 cli.py forensics audit.jsonl
 
 - **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` atomically with `last_snapshot_ts = None` (**Fail-Closed**). New entries remain rejected until your exchange poller posts a fresh `/snapshot`, while `reduce_only` exits remain allowed immediately.
 - **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, inspect the exchange for unrecorded withdrawals, funding payments, or manual trades; resolve via `/capital_flow` or sleeve adjustment before posting the next `/snapshot`.
+- **Audit Integrity:** `SidecarEngine` verifies the existing `audit.jsonl` chain before appending. A tampered or structurally invalid log causes startup to fail closed. `forensics.py` requires `hash` and `prev_hash` on every non-empty record and reports missing hashes or malformed JSON as tampering.
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.
 - **Sleeve Registration:** `register_sleeve` rejects an existing strategy ID. It never resets an existing floor, Canary state, or vault high-water mark.
 - **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the last accepted snapshot. The adapter should use local receive time for the lease and record exchange timestamps separately.

@@ -11,6 +11,16 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 
+def _is_sha256(value: object) -> bool:
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    try:
+        int(value, 16)
+    except ValueError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class ForensicsReport:
     total_events: int
@@ -53,13 +63,28 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
             line = line.strip()
             if not line:
                 continue
-            rec = json.loads(line)
             total_events += 1
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                if chain_valid:
+                    chain_valid = False
+                    tamper_line = idx
+                continue
+            if not isinstance(rec, dict):
+                if chain_valid:
+                    chain_valid = False
+                    tamper_line = idx
+                continue
 
             # Verify SHA-256 tamper-evident hash chain
             rec_hash = rec.get("hash")
             rec_prev = rec.get("prev_hash")
-            if rec_hash is not None and chain_valid:
+            if not _is_sha256(rec_hash) or not _is_sha256(rec_prev):
+                if chain_valid:
+                    chain_valid = False
+                    tamper_line = idx
+            elif chain_valid:
                 body_copy = {k: v for k, v in rec.items() if k != "hash"}
                 recomputed = hashlib.sha256(
                     json.dumps(body_copy, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -67,6 +92,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 if rec_prev != expected_prev or recomputed != rec_hash:
                     chain_valid = False
                     tamper_line = idx
+            if _is_sha256(rec_hash):
                 expected_prev = rec_hash
 
             ev = rec.get("event")

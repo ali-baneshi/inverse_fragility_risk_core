@@ -91,6 +91,8 @@ The input boundary is deliberately fail-closed. Configurations, intents, snapsho
 ### Off-Chain Tamper-Evident Audit Chain (`sidecar.py` + `forensics.py`)
 Every event persisted by `SidecarEngine` to `audit.jsonl` embeds `prev_hash` and its own canonical `SHA-256` digest (`hash`). Periodically anchoring the daily `head_hash` to a public timestamp (e.g., an L2 transaction or OpenTimestamps) prevents backdating and silent deletion of losses while keeping strategy code completely private.
 
+The sidecar verifies the existing chain before it appends a new event and refuses to start against a tampered log. Forensics requires every non-empty record to contain a valid `hash` and `prev_hash`; missing hashes, malformed JSON, broken links, and modified bodies all mark the chain invalid. Audit serialization is strict JSON, with non-finite decision values such as the intentional `S_price = Infinity` on reduce-only exits represented as explicit strings rather than non-standard JSON literals.
+
 ### On-Chain Unbypassable Guard (`ExAnteRiskGuard.sol`)
 To close the final root-bypass vulnerability (an operator with server access editing local code during panic) and the exchange-truth gap, `ExAnteRiskGuard.sol` demonstrates the **Off-Chain Secret Alpha + On-Chain Survival Gate** pattern:
 - The strategy stays 100% private off-chain (`operator` role, zero withdrawal rights).

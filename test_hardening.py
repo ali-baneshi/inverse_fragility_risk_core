@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 from dataclasses import replace
+from pathlib import Path
 
+from forensics import analyze_audit_log
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
+from sidecar import SidecarEngine
 
 
 def _fresh_core() -> RiskCore:
@@ -189,6 +194,129 @@ def test_invalid_config_and_restart_are_fail_closed() -> None:
     assert decision.action == "REJECT" and decision.reason == "STALE_TELEMETRY_LEASE_EXPIRED"
 
 
+def test_forensics_rejects_unhashed_and_malformed_records() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        with open(audit_path, "a", encoding="utf-8") as f:
+            f.write('{"event":"fill","realized_pnl":999}\n')
+        report = analyze_audit_log(audit_path)
+        assert report.chain_valid is False
+        assert report.tamper_line == 2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        with open(audit_path, "a", encoding="utf-8") as f:
+            f.write("not-json\n")
+        report = analyze_audit_log(audit_path)
+        assert report.chain_valid is False
+        assert report.tamper_line == 2
+
+
+def test_sidecar_stress_passthrough_and_fill_audit() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        code, _ = engine.handle(
+            "/snapshot",
+            {
+                "timestamp": 1000.0,
+                "total_equity": 10000.0,
+                "positions": [],
+                "asset_daily_returns": {"BTC": 0.04},
+                "market_stress_mult": 2.0,
+            },
+        )
+        assert code == 200
+        assert engine.core.market_stress_mult == 2.0
+
+        code, decision = engine.handle(
+            "/evaluate",
+            {
+                "now": 1001.0,
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "hyperliquid",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 1000.0,
+                },
+            },
+        )
+        assert code == 200 and decision["order_id"]
+        code, _ = engine.handle(
+            "/fill",
+            {
+                "order_id": decision["order_id"],
+                "strategy_id": "A",
+                "realized_pnl": -0.5,
+                "raw_return": 0.0,
+                "timestamp": 1002.0,
+                "expected_price": 100.0,
+                "actual_price": 100.1,
+                "asset": "BTC",
+                "side": "long",
+            },
+        )
+        assert code == 200
+        records = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
+        snapshot = next(rec for rec in records if rec["event"] == "snapshot")
+        fill = next(rec for rec in records if rec["event"] == "fill")
+        assert snapshot["market_stress_mult"] == 2.0
+        assert fill["order_id"] == decision["order_id"]
+        assert fill["side"] == "long"
+        assert fill["expected_price"] == 100.0
+        assert fill["actual_price"] == 100.1
+        assert analyze_audit_log(audit_path).chain_valid is True
+
+
+def test_sidecar_refuses_tampered_audit_and_rejected_inputs() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        try:
+            engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 9000.0})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Sidecar accepted duplicate sleeve registration")
+
+        try:
+            engine.handle(
+                "/fill",
+                {
+                    "strategy_id": "A",
+                    "realized_pnl": float("nan"),
+                    "raw_return": 0.0,
+                    "timestamp": 1000.0,
+                },
+            )
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Sidecar accepted a NaN fill")
+        records = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
+        assert any(rec["event"] == "fill_rejected" for rec in records)
+
+        audit_path.write_text(
+            audit_path.read_text(encoding="utf-8").replace("10000.0", "9000.0"),
+            encoding="utf-8",
+        )
+        try:
+            SidecarEngine(state_path, audit_path)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Sidecar appended to a tampered audit log")
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -197,6 +325,9 @@ def run_hardening_tests() -> None:
     test_all_loosening_fields_are_timelocked()
     test_duplicate_sleeve_and_invalid_intent()
     test_invalid_config_and_restart_are_fail_closed()
+    test_forensics_rejects_unhashed_and_malformed_records()
+    test_sidecar_stress_passthrough_and_fill_audit()
+    test_sidecar_refuses_tampered_audit_and_rejected_inputs()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

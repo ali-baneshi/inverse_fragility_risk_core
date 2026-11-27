@@ -131,3 +131,34 @@ Checks:
 - Direct probes confirmed malformed snapshots are rejected, duplicate fills do not double-apply PnL, favorable long slippage does not enter Canary, `max_recon_drift` loosening is timelocked, and clock skew blocks new risk.
 
 Next step: harden the sidecar and audit chain, then commit that checkpoint.
+
+## 6. Sidecar and Audit Chain Hardening
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 6 |
+| Local time | 2026-11-27T11:51:48+03:30 |
+| UTC time | 2026-11-27T08:21:48Z |
+| Checkpoint | `fix(audit): enforce chain integrity and sidecar telemetry` |
+
+Actions:
+
+- Made `SidecarEngine` verify the existing audit chain with `analyze_audit_log` before appending; a tampered log now raises at startup.
+- Required valid `hash` and `prev_hash` values on every non-empty forensic record. Missing hashes, malformed JSON, invalid digests, and broken links now mark the chain tampered.
+- Added strict JSON serialization for audit records and HTTP responses.
+- Added an explicit `_json_safe` conversion for non-finite decision values. Reduce-only decisions intentionally carry `S_price = Infinity`; the audit now represents it as `"Infinity"` so the log remains valid JSON.
+- Passed `market_stress_mult` through `/snapshot` and recorded it in the snapshot audit event.
+- Enriched `/fill` audit records with `order_id`, `raw_return`, `timestamp`, `expected_price`, `actual_price`, `asset`, and `side`.
+- Added audit events for rejected sleeve registration, snapshots, and fills.
+- Added `/health` exposure of the current market-stress multiplier.
+- Extended `test_hardening.py` with unhashed/malformed audit tests, stress passthrough, fill-audit field checks, duplicate-sleeve rejection, rejected-fill audit checks, and tampered-log startup refusal.
+- Updated `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md` and `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> passed.
+- `python3 test_hardening.py` (Python 3.14.7) -> passed.
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- The strict-JSON change initially exposed an `Infinity` serialization failure in the reference bot's reduce-only decision audit. The failure was diagnosed, non-finite values were converted to explicit strings, and the full suite was rerun successfully.
+
+Next step: validate X-Ray inputs and fix the Python 3.14 CLI help failure, then commit that checkpoint.
