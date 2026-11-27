@@ -1020,7 +1020,7 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=900.0)
     parser.add_argument("--poll-sec", type=float, default=2.0)
     parser.add_argument("--context-sec", type=float, default=10.0)
-    parser.add_argument("--lookback-sec", type=float, default=30.0)
+    parser.add_argument("--lookback-sec", type=float, default=300.0)
     parser.add_argument("--max-hold-sec", type=float, default=120.0)
     parser.add_argument("--fee-bps", type=float, default=5.0)
     parser.add_argument("--seed-days", type=int, default=130)

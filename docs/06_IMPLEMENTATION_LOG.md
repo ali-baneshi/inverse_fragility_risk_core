@@ -266,3 +266,34 @@ Limitations recorded at this checkpoint:
 - A short paper session cannot observe a tail crash and cannot validate profitability.
 
 Next step: run the full 15-minute live session, inspect forensics and the summary, and write the candid audit report.
+
+## 10. Probe Horizon Correction Before the Full Run
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 10 |
+| Local time | 2026-11-27T12:31:28+03:30 |
+| UTC time | 2026-11-27T09:01:28Z |
+| Checkpoint | `fix(live): align momentum probe horizon with friction hurdle` |
+
+Discovery:
+
+The first full-session attempt started at `12:28:06` local time with a 30-second lookback. After roughly two minutes of live ticks, the largest absolute 30-second momentum was `1.62 bps` while the entry threshold was `10.16 bps` (`2 * 5 bps` fees plus the live spread). A 30-second move large enough to clear round-trip friction is rare, so the probe would have produced almost no decisions and would not have exercised the gate.
+
+Actions:
+
+- Stopped the attempt and moved its artifacts to `/tmp/live_run_aborted_20261127_1230` for inspection. They are not part of the committed evidence.
+- Changed the default momentum lookback from `30` to `300` seconds. The threshold remains the honest round-trip friction hurdle, so the probe now asks whether a 5-minute move exceeds the cost of taking it.
+- Updated the runner description in `docs/05`.
+- Did not change `RiskCore`, fill accounting, fees, or the stress calculation.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> passed after the change.
+- The aborted attempt itself showed a healthy live feed: spread `0.162 bps`, stress multiplier `1.138`, `sigma_eff` `0.0341`, no fetch errors, and a valid audit chain.
+
+Tradeoff:
+
+The 5-minute probe is still an arbitrary signal with no claimed edge. It is calibrated to produce decisions in a short session so the risk loop is exercised; its PnL is a plumbing diagnostic, not evidence of profitability.
+
+Next step: restart the full 15-minute session with the corrected probe.
