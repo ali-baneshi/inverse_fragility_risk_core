@@ -1,4 +1,12 @@
-"""Property-based invariant fuzzer for RiskCore: 5,000 adversarial steps verifying 6 sacred invariants."""
+"""Property-based invariant fuzzer for RiskCore: 5,000 adversarial steps.
+
+The fuzzer exercises the state the production adapters actually feed the core:
+populated confirmed positions (long and short at the same time), look-through
+risk roots shared across assets and venues, a market stress multiplier above
+1.0, capital flows and vault sweeps, randomized tightening and loosening of
+every ``RiskConfig`` field, and clock-skew attacks against every clocked
+entry point.
+"""
 
 from __future__ import annotations
 
@@ -9,136 +17,551 @@ from dataclasses import replace
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 
 
-def run_invariant_fuzzer(steps: int = 5000, seed: int = 12345) -> None:
-    rng = random.Random(seed)
-    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.03, lease_ttl_sec=30.0))
-    sleeves = ["strat_A", "strat_B", "strat_C"]
-    for sid in sleeves:
-        core.register_sleeve(sid, 5000.0)
+FIELD_CANDIDATES = {
+    "min_s_price": (6.0, 10.0, 14.0),
+    "max_s_struct": (0.2, 0.3, 0.4),
+    "initial_floor_ratio": (0.7, 0.8, 0.9),
+    "vol_floor": (0.02, 0.03, 0.05),
+    "hedge_alpha": (0.0, 0.25, 0.6),
+    "lease_ttl_sec": (15.0, 30.0, 60.0),
+    "max_recon_drift": (0.01, 0.02, 0.05),
+    "canary_ratio": (0.02, 0.05, 0.1),
+    "canary_unlock_ret": (0.05, 0.12, 0.2),
+    "canary_unlock_trades": (5, 15, 30),
+    "canary_unlock_sec": (3600.0, 86400.0, 172800.0),
+    "max_slippage_vol_mult": (0.25, 0.5, 1.0),
+    "config_timelock_sec": (3600.0, 86400.0, 172800.0),
+}
 
-    assets = ["BTC", "ETH", "SOL", "DOGE"]
-    venues = ["binance", "bybit", "okx", "hyperliquid"]
-    colls = ["USDT", "USDC", "DAI"]
-    confirmed_positions = []
-    pending_orders = []  # list of (order_id, strategy_id, notional, asset)
+# Fields where a smaller value grants more risk capacity or a faster unlock.
+LOOSEN_IF_LOWER = frozenset(
+    {
+        "min_s_price",
+        "initial_floor_ratio",
+        "vol_floor",
+        "hedge_alpha",
+        "canary_unlock_ret",
+        "canary_unlock_trades",
+        "canary_unlock_sec",
+        "config_timelock_sec",
+    }
+)
 
-    now = 10000.0
-    core.on_snapshot(now, 15000.0, [], {a: 0.04 for a in assets})
 
-    counts = {"eval": 0, "snap": 0, "fill": 0, "cancel": 0, "cfg": 0, "restart": 0, "reduce": 0}
+def _loosens(field: str, old: float, new: float) -> bool:
+    return new < old if field in LOOSEN_IF_LOWER else new > old
 
-    for step in range(steps):
-        now += rng.uniform(0.1, 40.0)  # intentionally crosses lease_ttl_sec=30.0 frequently!
-        op = rng.random()
 
-        if op < 0.25:
-            # Snapshot (sometimes with recon drift, sometimes with extreme returns or unrealized loss)
-            counts["snap"] += 1
-            ledger_eq = sum(s.equity for s in core.sleeves.values())
-            upnl_map = {sid: rng.uniform(-800.0, 400.0) for sid in sleeves}
-            drift_mult = rng.choice([1.0, 1.0, 1.0, 0.85, 1.15])  # inject reconciliation mismatches!
-            conf_eq = max(0.0, (ledger_eq + sum(upnl_map.values())) * drift_mult)
-            rets = {a: rng.gauss(0.0, rng.choice([0.02, 0.05, 0.25])) for a in assets}
-            core.on_snapshot(now, conf_eq, confirmed_positions, rets, upnl_map)
+def _expect_value_error(fn, *args, **kwargs) -> None:
+    try:
+        fn(*args, **kwargs)
+    except ValueError:
+        return
+    raise AssertionError(f"{getattr(fn, '__name__', fn)} accepted invalid input")
 
-        elif op < 0.40 and pending_orders:
-            # Fill a pending order
-            counts["fill"] += 1
-            idx = rng.randrange(len(pending_orders))
-            oid, sid, notional, asset = pending_orders.pop(idx)
-            raw_r = rng.gauss(0.0, 0.08)
-            slip = rng.choice([0.001, 0.002, 0.05])
-            core.on_fill(
-                oid, sid, realized_pnl=notional * raw_r, raw_return=raw_r,
-                timestamp=now, expected_price=100.0, actual_price=100.0 * (1.0 + slip), asset=asset
-            )
 
-        elif op < 0.50 and pending_orders:
-            # Cancel a pending order
-            counts["cancel"] += 1
-            idx = rng.randrange(len(pending_orders))
-            oid, *_ = pending_orders.pop(idx)
-            core.on_cancel(oid)
-
-        elif op < 0.55:
-            # Random config update (test Ulysses Timelock invariant: loosening NEVER activates immediately!)
-            counts["cfg"] += 1
-            if core.last_snapshot_ts is None:
-                continue
+def _check_ulysses_all_fields() -> None:
+    """Every RiskConfig field must timelock on loosening and apply on tightening."""
+    for field, candidates in FIELD_CANDIDATES.items():
+        for direction in ("loosen", "tighten"):
+            core = RiskCore(RiskConfig())
+            core.register_sleeve("A", 10000.0)
+            core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
             old_cfg = core.cfg
-            new_min_s = rng.choice([6.0, 10.0, 14.0])
-            new_cfg = replace(old_cfg, min_s_price=new_min_s)
-            res = core.request_config_update(new_cfg, now=now)
-            if new_min_s < old_cfg.min_s_price:
-                assert res.startswith("TIMELOCKED_"), f"Loosening was not timelocked: {res}"
-                assert core.cfg.min_s_price == old_cfg.min_s_price
+            current = getattr(old_cfg, field)
+            chosen = None
+            for candidate in candidates:
+                if candidate == current:
+                    continue
+                if _loosens(field, current, candidate) == (direction == "loosen"):
+                    chosen = candidate
+                    break
+            assert chosen is not None, f"no {direction} candidate for {field}"
+            new_cfg = replace(old_cfg, **{field: chosen})
+            status = core.request_config_update(new_cfg, now=1000.0)
+            if direction == "loosen":
+                assert status.startswith("TIMELOCKED_"), f"{field} loosening not timelocked: {status}"
+                assert core.cfg == old_cfg, f"{field} loosening changed the active config"
+                assert core.pending_cfg == new_cfg
+                activate_at = core.pending_cfg_activates_at
+                core.on_snapshot(activate_at - 1.0, core.total_equity, [], {"BTC": 0.04})
+                assert core.cfg == old_cfg, f"{field} loosening activated before its timelock"
+                core.on_snapshot(activate_at, core.total_equity, [], {"BTC": 0.04})
+                assert core.cfg == new_cfg, f"{field} loosening never activated"
+                assert core.pending_cfg is None
             else:
-                assert res == "APPLIED_IMMEDIATELY"
+                assert status == "APPLIED_IMMEDIATELY", f"{field} tightening was delayed: {status}"
+                assert core.cfg == new_cfg
+                assert core.pending_cfg is None
 
-        elif op < 0.58:
-            # Crash & restart roundtrip (Invariant 6: Zero-Amnesia + Fail-Closed on reboot)
-            counts["restart"] += 1
-            before_floors = {k: v.floor for k, v in core.sleeves.items()}
-            before_canary = {k: v.in_canary for k, v in core.sleeves.items()}
-            saved = core.dump_state()
-            core = RiskCore.load_state(saved)
-            pending_orders.clear()  # in-flight lost on crash -> exchange snapshot reconciles
-            assert core.last_snapshot_ts is None, "Must start Fail-Closed after reboot!"
-            assert {k: v.floor for k, v in core.sleeves.items()} == before_floors
-            assert {k: v.in_canary for k, v in core.sleeves.items()} == before_canary
 
+def _check_clock_attacks() -> None:
+    core = RiskCore()
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+
+    dec = core.evaluate(TradeIntent("A", "BTC", "v", "USDC", "long", 100.0), now=999.0)
+    assert dec.action == "REJECT" and dec.reason == "CLOCK_SKEW_DETECTED"
+
+    _expect_value_error(core.request_config_update, replace(core.cfg, min_s_price=6.0), 0.0)
+    assert core.cfg.min_s_price == 10.0
+
+    _expect_value_error(core.on_snapshot, 999.0, 10000.0, [], {"BTC": 0.04})
+    assert core.recon_mismatch is True
+    core.on_snapshot(1001.0, 10000.0, [], {"BTC": 0.04})
+    assert core.recon_mismatch is False
+
+    _expect_value_error(core.on_fill, None, "A", 0.0, 0.0, 1000.5)
+    assert core.recon_mismatch is True
+
+
+def _check_binding_paths() -> None:
+    """Both survival caps must be reachable and must report the binding one."""
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    dec = core.evaluate(TradeIntent("A", "BTC", "v", "USDC", "long", 10000.0), now=1000.0)
+    assert dec.action == "RESIZE" and dec.reason == "CAPPED_BY_S_PRICE", dec
+
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(
+        1000.0, 10000.0, [Position("A", "BTC", "v", "USDC", "long", 2500.0)], {"BTC": 0.04}
+    )
+    dec = core.evaluate(TradeIntent("A", "BTC", "v", "USDC", "long", 5000.0), now=1000.0)
+    assert dec.action == "RESIZE" and dec.reason == "CAPPED_BY_S_STRUCT", dec
+
+
+def _check_hedge_alpha_math() -> None:
+    def dollar_vol(alpha: float) -> float:
+        core = RiskCore(RiskConfig(hedge_alpha=alpha))
+        core.register_sleeve("A", 10000.0)
+        core.on_snapshot(
+            1000.0,
+            10000.0,
+            [
+                Position("A", "BTC", "v", "USDC", "long", 1000.0),
+                Position("A", "ETH", "v", "USDC", "short", 1000.0),
+            ],
+            {"BTC": 0.04, "ETH": 0.04},
+        )
+        return core._portfolio_dollar_vol(core.positions)
+
+    assert dollar_vol(0.0) < dollar_vol(0.25) < dollar_vol(1.0)
+
+
+class _Fuzzer:
+    def __init__(self, seed: int) -> None:
+        self.rng = random.Random(seed)
+        self.sleeves = ["strat_A", "strat_B", "strat_C"]
+        self.assets = ["BTC", "ETH", "SOL", "DOGE"]
+        self.venues = ["binance", "bybit", "okx", "hyperliquid"]
+        self.colls = ["USDT", "USDC", "DAI"]
+        self.core = RiskCore(
+            RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.03, lease_ttl_sec=30.0)
+        )
+        for sid in self.sleeves:
+            self.core.register_sleeve(sid, 5000.0)
+        # Seed a hedged book with a shared look-through root so hedge credit and
+        # structural bucketing are exercised from the first step.
+        self.confirmed = [
+            Position("strat_A", "BTC", "binance", "USDT", "long", 2000.0, 1.0, ("root:ETH", "proto:lido")),
+            Position("strat_B", "ETH", "bybit", "USDT", "short", 1500.0, 1.0, ("root:ETH",)),
+        ]
+        self.pending: dict[str, dict] = {}
+        self.now = 10000.0
+        self.core.on_snapshot(
+            self.now, 15000.0, list(self.confirmed), {a: 0.04 for a in self.assets}
+        )
+        self.counts = {
+            "eval": 0,
+            "snap": 0,
+            "fill_entry": 0,
+            "fill_close": 0,
+            "fill_partial": 0,
+            "cancel": 0,
+            "cfg": 0,
+            "timelock": 0,
+            "apply": 0,
+            "deposit": 0,
+            "vault_sweep": 0,
+            "capital_flow": 0,
+            "restart": 0,
+            "clock_attack": 0,
+            "reduce_eval": 0,
+            "lease_reject": 0,
+            "recon_halt": 0,
+            "canary": 0,
+            "canary_zero": 0,
+            "s_price_binding": 0,
+            "s_struct_binding": 0,
+            "risk_roots": 0,
+            "stress_gt1": 0,
+            "hedged_snapshot": 0,
+            "slippage_shock": 0,
+            "invalid_intent": 0,
+        }
+
+    def _snapshot(self) -> None:
+        rng = self.rng
+        ledger_eq = sum(s.equity for s in self.core.sleeves.values())
+        upnl_map = {sid: rng.uniform(-800.0, 400.0) for sid in self.sleeves}
+        if rng.random() < 0.04:
+            victim = rng.choice(self.sleeves)
+            upnl_map[victim] = -self.core.sleeves[victim].equity
+        drift_mult = rng.choice([1.0, 1.0, 1.0, 1.0, 0.85, 1.15])
+        conf_eq = max(0.0, (ledger_eq + sum(upnl_map.values())) * drift_mult)
+        rets = {a: rng.gauss(0.0, rng.choice([0.02, 0.05, 0.25])) for a in self.assets}
+        stress = rng.choice([1.0, 1.0, 1.05, 1.2, 1.5])
+        self.core.on_snapshot(
+            self.now,
+            conf_eq,
+            list(self.confirmed),
+            rets,
+            upnl_map,
+            market_stress_mult=stress,
+        )
+        ledger_total = sum(s.equity + s.unrealized_pnl for s in self.core.sleeves.values())
+        expected = abs(conf_eq - ledger_total) / ledger_total if ledger_total > 0 else 0.0
+        assert self.core.recon_mismatch == (expected > self.core.cfg.max_recon_drift)
+        self.counts["snap"] += 1
+        if stress > 1.0:
+            self.counts["stress_gt1"] += 1
+        if {p.side for p in self.confirmed} == {"long", "short"}:
+            self.counts["hedged_snapshot"] += 1
+
+    def _fill_entry(self) -> None:
+        rng = self.rng
+        oid = rng.choice(list(self.pending))
+        order = self.pending.pop(oid)
+        fee = order["notional"] * 0.0005
+        slip = rng.choice([0.0, 0.0005, 0.002, 0.05])
+        expected = 100.0
+        actual = expected * (1.0 + slip) if order["side"] == "long" else expected * (1.0 - slip)
+        self.core.on_fill(
+            oid,
+            order["sid"],
+            realized_pnl=-fee,
+            raw_return=0.0,
+            timestamp=self.now,
+            expected_price=expected,
+            actual_price=actual,
+            asset=order["asset"],
+            side=order["side"],
+            is_close=False,
+            counts_for_canary=False,
+        )
+        self.confirmed.append(
+            Position(
+                order["sid"],
+                order["asset"],
+                order["venue"],
+                order["coll"],
+                order["side"],
+                order["notional"],
+                order["horizon"],
+                order["roots"],
+            )
+        )
+        self.counts["fill_entry"] += 1
+        if slip >= 0.05:
+            self.counts["slippage_shock"] += 1
+
+    def _fill_close(self) -> None:
+        rng = self.rng
+        idx = rng.randrange(len(self.confirmed))
+        pos = self.confirmed[idx]
+        raw_r = rng.gauss(0.0, 0.08)
+        mark = self.core.sleeves[pos.strategy_id].unrealized_pnl
+        exit_side = "short" if pos.side == "long" else "long"
+        if rng.random() < 0.35 and pos.notional > 50.0:
+            frac = rng.uniform(0.2, 0.8)
+            closed = pos.notional * frac
+            self.confirmed[idx] = replace(pos, notional=pos.notional - closed)
+            self.core.on_fill(
+                None,
+                pos.strategy_id,
+                realized_pnl=closed * raw_r,
+                raw_return=raw_r,
+                timestamp=self.now,
+                asset=pos.asset,
+                side=exit_side,
+                is_close=True,
+                counts_for_canary=False,
+                released_unrealized_pnl=mark * frac,
+            )
+            self.counts["fill_partial"] += 1
         else:
-            # Evaluate an adversarial TradeIntent
-            counts["eval"] += 1
-            sid = rng.choice(sleeves)
-            asset = rng.choice(assets)
-            venue = rng.choice(venues)
-            coll = rng.choice(colls)
-            side = rng.choice(["long", "short"])
-            desired = rng.uniform(10.0, 10000.0)
-            horizon = rng.choice([0.1, 1.0, 5.0])
-            reduce_only = rng.random() < 0.15
+            self.confirmed.pop(idx)
+            self.core.on_fill(
+                None,
+                pos.strategy_id,
+                realized_pnl=pos.notional * raw_r,
+                raw_return=raw_r,
+                timestamp=self.now,
+                asset=pos.asset,
+                side=exit_side,
+                is_close=True,
+                counts_for_canary=True,
+            )
+            self.counts["fill_close"] += 1
 
-            # Occasionally inject malformed NaN/inf/negative notional to test NaN-poisoning defense
-            if rng.random() < 0.05:
-                bad_val = rng.choice([float("nan"), float("inf"), -100.0, 0.0])
-                bad_dec = core.evaluate(TradeIntent(sid, asset, venue, coll, side, bad_val, horizon, False), now=now)
-                assert bad_dec.action == "REJECT" and bad_dec.reason == "INVALID_INTENT_INPUT"
-                continue
+    def _config(self) -> None:
+        rng = self.rng
+        if self.core.last_snapshot_ts is None:
+            return
+        field = rng.choice(list(FIELD_CANDIDATES))
+        current = getattr(self.core.cfg, field)
+        options = [c for c in FIELD_CANDIDATES[field] if c != current]
+        if not options:
+            return
+        chosen = rng.choice(options)
+        old_cfg = self.core.cfg
+        new_cfg = replace(old_cfg, **{field: chosen})
+        status = self.core.request_config_update(new_cfg, now=self.now)
+        self.counts["cfg"] += 1
+        if _loosens(field, current, chosen):
+            assert status.startswith("TIMELOCKED_"), f"{field} loosening not timelocked: {status}"
+            assert self.core.cfg == old_cfg, f"{field} loosening changed the active config"
+            assert self.core.pending_cfg == new_cfg
+            self.counts["timelock"] += 1
+        else:
+            assert status == "APPLIED_IMMEDIATELY", f"{field} tightening was delayed: {status}"
+            assert self.core.cfg == new_cfg
+            assert self.core.pending_cfg is None
+            self.counts["apply"] += 1
 
-            intent = TradeIntent(sid, asset, venue, coll, side, desired, horizon, reduce_only)
-            stale_before = core.last_snapshot_ts is None or (now - core.last_snapshot_ts) > core.cfg.lease_ttl_sec
-            recon_before = core.recon_mismatch
+    def _capital_flow(self) -> None:
+        rng = self.rng
+        sid = rng.choice(self.sleeves)
+        sleeve = self.core.sleeves[sid]
+        if rng.random() < 0.5:
+            delta = rng.uniform(10.0, 200.0)
+            before = sleeve.equity
+            self.core.record_capital_flow(sid, delta)
+            assert abs(self.core.sleeves[sid].equity - (before + delta)) < 1e-9
+            self.counts["deposit"] += 1
+        else:
+            sweep = self.core.suggest_vault_sweep(sid)
+            if sweep <= 0.0:
+                sweep = min(sleeve.equity * 0.02, 100.0)
+            if sweep <= 0.0:
+                return
+            self.core.record_capital_flow(sid, -sweep, is_vault_sweep=True)
+            self.counts["vault_sweep"] += 1
+        _expect_value_error(self.core.record_capital_flow, "unknown_sleeve", 10.0)
+        _expect_value_error(self.core.record_capital_flow, sid, float("nan"))
+        _expect_value_error(
+            self.core.record_capital_flow, sid, -(self.core.sleeves[sid].equity + 1.0)
+        )
+        self.counts["capital_flow"] += 1
 
-            dec = core.evaluate(intent, now=now)
+    def _restart(self) -> None:
+        before_floors = {k: v.floor for k, v in self.core.sleeves.items()}
+        before_canary = {k: v.in_canary for k, v in self.core.sleeves.items()}
+        before_cfg = self.core.cfg
+        saved = self.core.dump_state()
+        self.core = RiskCore.load_state(saved)
+        self.pending.clear()  # in-flight reservations are lost on a crash
+        assert self.core.last_snapshot_ts is None, "Must start Fail-Closed after reboot!"
+        assert self.core.clock_high_water is None
+        assert self.core.cfg == before_cfg
+        assert {k: v.floor for k, v in self.core.sleeves.items()} == before_floors
+        assert {k: v.in_canary for k, v in self.core.sleeves.items()} == before_canary
+        dec = self.core.evaluate(
+            TradeIntent("strat_A", "BTC", "binance", "USDT", "long", 100.0), now=self.now
+        )
+        assert dec.action == "REJECT" and dec.reason == "STALE_TELEMETRY_LEASE_EXPIRED"
+        self.counts["restart"] += 1
 
-            # Invariant 1: finite, non-negative, never exceeds desired
-            assert not math.isnan(dec.approved_notional)
-            assert 0.0 <= dec.approved_notional <= round(desired, 2) + 1e-6
+    def _clock_attack(self) -> None:
+        rng = self.rng
+        if self.core.clock_high_water is None or self.core.last_snapshot_ts is None:
+            return
+        back = max(0.0, self.core.clock_high_water - rng.uniform(0.01, 100.0))
+        kind = rng.choice(["evaluate", "snapshot", "fill", "config"])
+        if kind == "evaluate":
+            dec = self.core.evaluate(
+                TradeIntent("strat_A", "BTC", "binance", "USDT", "long", 100.0), now=back
+            )
+            assert dec.action == "REJECT" and dec.reason == "CLOCK_SKEW_DETECTED"
+        elif kind == "snapshot":
+            _expect_value_error(
+                self.core.on_snapshot, back, self.core.total_equity, list(self.confirmed), {"BTC": 0.04}
+            )
+            assert self.core.recon_mismatch is True
+        elif kind == "fill":
+            _expect_value_error(self.core.on_fill, None, "strat_A", 0.0, 0.0, back)
+            assert self.core.recon_mismatch is True
+        else:
+            _expect_value_error(
+                self.core.request_config_update, replace(self.core.cfg, min_s_price=6.0), back
+            )
+        self.counts["clock_attack"] += 1
 
-            if reduce_only:
-                counts["reduce"] += 1
-                # Invariant 4: reduce-only exits MUST ALWAYS be allowed
-                assert dec.action == "ALLOW", f"Blocked reduce_only exit! {dec}"
-                continue
+    def _evaluate(self) -> None:
+        rng = self.rng
+        sid = rng.choice(self.sleeves)
+        asset = rng.choice(self.assets)
+        venue = rng.choice(self.venues)
+        coll = rng.choice(self.colls)
+        side = rng.choice(["long", "short"])
+        desired = rng.uniform(10.0, 50000.0)
+        horizon = rng.choice([0.1, 1.0, 5.0])
+        reduce_only = rng.random() < 0.15
+        roots: tuple[str, ...] = ()
+        if rng.random() < 0.4:
+            roots = tuple(rng.sample(["ETH", "lido", "USDC", "btc-lst"], rng.randint(1, 2)))
+            self.counts["risk_roots"] += 1
 
-            # Invariant 5: Fail-Closed on stale lease or recon mismatch
-            if stale_before or recon_before:
-                assert dec.action == "REJECT", f"Failed open! stale={stale_before}, recon={recon_before}, dec={dec}"
-                continue
+        if rng.random() < 0.05:
+            bad = rng.choice([float("nan"), float("inf"), -100.0, 0.0])
+            dec = self.core.evaluate(
+                TradeIntent(sid, asset, venue, coll, side, bad, horizon, False), now=self.now
+            )
+            assert dec.action == "REJECT" and dec.reason == "INVALID_INTENT_INPUT"
+            self.counts["invalid_intent"] += 1
+            return
 
-            if dec.action in ("ALLOW", "RESIZE", "CANARY"):
-                # Invariant 2: Structural bulkhead NEVER breached on approved new risk
-                assert dec.s_struct <= core.cfg.max_s_struct + 1e-3, f"S_struct breached: {dec}"
-                if dec.order_id:
-                    pending_orders.append((dec.order_id, sid, dec.approved_notional, asset))
+        intent = TradeIntent(sid, asset, venue, coll, side, desired, horizon, reduce_only, roots)
+        stale_before = self.core.last_snapshot_ts is None or (
+            self.now - self.core.last_snapshot_ts
+        ) > self.core.cfg.lease_ttl_sec
+        recon_before = self.core.recon_mismatch
+        pre_active = self.core.positions + list(self.core.in_flight.values())
+        pre_struct = self.core._max_struct_ratio(pre_active, self.core.total_equity)
+        intent_keys = set(self.core._fault_keys(asset, venue, coll, roots))
 
+        dec = self.core.evaluate(intent, now=self.now)
+        self.counts["eval"] += 1
+
+        assert not math.isnan(dec.approved_notional)
+        assert math.isfinite(dec.s_struct)
+        assert 0.0 <= dec.approved_notional <= round(desired, 2) + 1e-6
+
+        if reduce_only:
+            assert dec.action == "ALLOW" and dec.order_id is None, f"Blocked reduce_only exit: {dec}"
+            self.counts["reduce_eval"] += 1
+            return
+        if stale_before:
+            assert dec.action == "REJECT" and dec.reason == "STALE_TELEMETRY_LEASE_EXPIRED", dec
+            self.counts["lease_reject"] += 1
+            return
+        if recon_before:
+            assert dec.action == "REJECT" and dec.reason == "RECONCILIATION_MISMATCH_HALT", dec
+            self.counts["recon_halt"] += 1
+            return
+
+        if dec.action in ("ALLOW", "RESIZE", "CANARY"):
+            cap = self.core.cfg.max_s_struct * self.core.total_equity
+            for key in intent_keys:
+                used = sum(
+                    p.notional
+                    for p in pre_active
+                    if key in self.core._fault_keys(p.asset, p.venue, p.collateral, p.risk_roots)
+                )
+                assert used + dec.approved_notional <= cap + 1e-6, (
+                    f"Structural bulkhead breached on {key}: used={used} "
+                    f"approved={dec.approved_notional} cap={cap}"
+                )
+            assert dec.s_struct <= max(self.core.cfg.max_s_struct, pre_struct) + 1e-3, (
+                f"New risk raised the worst fault-domain ratio: {dec} pre={pre_struct}"
+            )
             if dec.action in ("ALLOW", "RESIZE"):
-                # Invariant 3: Price survival NEVER breached outside Canary
-                assert dec.s_price >= core.cfg.min_s_price - 0.05, f"S_price breached: {dec}"
+                assert dec.s_price >= self.core.cfg.min_s_price - 0.05, f"S_price breached: {dec}"
+            if dec.action == "CANARY":
+                self.counts["canary"] += 1
+            if dec.reason == "CAPPED_BY_S_PRICE":
+                self.counts["s_price_binding"] += 1
+            elif dec.reason == "CAPPED_BY_S_STRUCT":
+                self.counts["s_struct_binding"] += 1
+            assert dec.order_id is not None
+            self.pending[dec.order_id] = {
+                "sid": sid,
+                "notional": dec.approved_notional,
+                "asset": asset,
+                "venue": venue,
+                "coll": coll,
+                "side": side,
+                "horizon": horizon,
+                "roots": roots,
+            }
+        else:
+            assert dec.action == "REJECT"
+            if dec.reason == "CANARY_PROBATION_EXHAUSTED":
+                assert dec.order_id is None
+                self.counts["canary_zero"] += 1
 
-    print(f"FUZZER PASSED {steps} ADVERSARIAL STEPS WITH ZERO INVARIANT VIOLATIONS!")
-    print(f"Operation breakdown: {counts}")
+    def run(self, steps: int) -> None:
+        rng = self.rng
+        for _ in range(steps):
+            self.now += rng.uniform(0.1, 20.0)  # intentionally crosses lease_ttl_sec frequently
+            op = rng.random()
+            if op < 0.25:
+                self._snapshot()
+            elif op < 0.42:
+                self._fill_entry() if self.pending else self._evaluate()
+            elif op < 0.55:
+                self._fill_close() if self.confirmed else self._evaluate()
+            elif op < 0.60:
+                if self.pending:
+                    oid = rng.choice(list(self.pending))
+                    self.pending.pop(oid)
+                    self.core.on_cancel(oid)
+                    self.counts["cancel"] += 1
+                else:
+                    self._evaluate()
+            elif op < 0.68:
+                self._config()
+            elif op < 0.74:
+                self._capital_flow()
+            elif op < 0.77:
+                self._restart()
+            elif op < 0.82:
+                self._clock_attack()
+            else:
+                self._evaluate()
+
+        required = (
+            "eval",
+            "snap",
+            "fill_entry",
+            "fill_close",
+            "fill_partial",
+            "cancel",
+            "cfg",
+            "timelock",
+            "apply",
+            "deposit",
+            "vault_sweep",
+            "capital_flow",
+            "restart",
+            "clock_attack",
+            "reduce_eval",
+            "lease_reject",
+            "recon_halt",
+            "canary",
+            "canary_zero",
+            "s_price_binding",
+            "s_struct_binding",
+            "risk_roots",
+            "stress_gt1",
+            "hedged_snapshot",
+            "slippage_shock",
+            "invalid_intent",
+        )
+        missing = [name for name in required if self.counts[name] == 0]
+        assert not missing, f"fuzzer never exercised: {missing}\n{self.counts}"
+        print(f"FUZZER PASSED {steps} ADVERSARIAL STEPS WITH ZERO INVARIANT VIOLATIONS!")
+        print(f"Operation breakdown: {self.counts}")
+
+
+def run_invariant_fuzzer(steps: int = 5000, seed: int = 12345) -> None:
+    _check_ulysses_all_fields()
+    _check_clock_attacks()
+    _check_binding_paths()
+    _check_hedge_alpha_math()
+    _Fuzzer(seed).run(steps)
 
 
 if __name__ == "__main__":

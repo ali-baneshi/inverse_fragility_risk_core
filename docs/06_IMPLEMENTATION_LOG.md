@@ -492,3 +492,31 @@ Checks:
 - Short live smoke runs (not committed) confirmed broker cash equals the core sleeve ledger, entry and exit `levels_consumed` persisted, and forensics chain verified.
 
 Next step: close the fuzzer blind spot and add the deterministic fault-injection drill.
+
+## 17. Post-Audit Remediation Phase 4 — Fuzzer Coverage and Fault-Injection Drill
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 17 |
+| Local time | 2026-11-27T15:11:55+0330 |
+| UTC time | 2026-11-27T11:41:55Z |
+| Checkpoint | `test: expand invariant fuzzer and add fault-injection drill` |
+
+Discovery:
+
+- `test_invariants.py` passed `confirmed_positions = []` on every step. It never exercised open positions, opposite-side hedges, look-through risk roots, `market_stress_mult > 1.0`, capital flows, or timelock fields other than `min_s_price`.
+- No deterministic suite drove the paper broker and runner through a reconciliation gap, a slippage-induced Canary probation, a frozen book, or a stale pending action. Those paths were only reachable in live sessions that rarely hit them.
+
+Actions:
+
+- Rewrote the 5,000-step fuzzer around a hedged, look-through confirmed book. It now fills entries into confirmed positions, partially and fully closes them, varies `market_stress_mult` from 1.0 to 1.5, records deposits and vault sweeps, and randomly tightens or loosens every `RiskConfig` field. A deterministic pass checks both directions of every field, including activation at the timelock boundary, and attacks `evaluate`, `request_config_update`, `on_snapshot`, and `on_fill` with backward clocks. Coverage counters fail the run if any required path is never hit.
+- Added `test_fault_injection.py` with six offline drills: `S_price` binding; independent-ledger drift that halts new risk while a reduce-only exit executes, followed by an explicit capital-flow reconciliation; slippage shock into Canary with micro-size probation and a time-plus-return gated unlock; stale pending entry expiry after a network outage; frozen-book lease expiry; and full SHA-256 chain verification with tamper detection.
+- Wired the drill into `run_all.py` as the ninth suite.
+
+Checks:
+
+- `/usr/bin/python3.12 test_invariants.py` -> 5,000 steps, zero violations; 2,081 evaluations, 174 entry fills, 176 full closes, 70 partial closes, 360 config updates, 234 clock attacks, 129 hedged snapshots, 43 slippage shocks.
+- `/usr/bin/python3.12 test_fault_injection.py` -> all six drills passed.
+- `/usr/bin/python3.12 run_all.py` and `python3 run_all.py` -> all nine suites passed on both runtimes.
+
+Next step: run the full verification matrix, a fresh 15-minute public-API paper session into `live_run_v2/`, and update the audit report.
