@@ -1,0 +1,145 @@
+# 03 — Empirical Experiments & Simulation Findings
+
+Every architectural claim in this repository was tested numerically—and several intuitive assumptions were revised or rejected when the numbers contradicted them. Below is the complete record of all 10 empirical studies conducted during development.
+
+---
+
+## Experiment 1 — Floor vs. No-Floor vs. Canary Unlock (200 Monte Carlo Runs × 400 Trades)
+
+Starting equity: `$10,000`. Comparing a fair fixed exposure (`0.6x`), `Two-Number No Floor`, `Two-Number Static Floor (80%)`, and `Two-Number + Time/Return-Gated Canary Unlock` (5% micro-size, unlock after ≥15 trades & `+12%` raw return).
+
+| Scenario | Metric | Fixed `0.6x` | No Floor | Static Floor | Floor + Canary Unlock |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Healthy Trend** | Median Final / MaxDD | `$91,332` / `43.1%` | `$31,222` / `21.3%` | `$34,383` / `24.7%` | `$34,383` / `24.7%` |
+| **Edge Death (dies @ t=120)** | Median Final / MaxDD | `$2,844` / `89.1%` | `$3,890` / `80.4%` | `$16,244` / `35.5%` | `$13,087` / `47.5%` |
+| **-35% Crash + Vol Storm** | Median Final / MaxDD | `$19,105` / `42.6%` | `$19,573` / `32.9%` | `$9,371` / `31.9%` *(Cash-Locked!)* | `$19,081` / `33.8%` |
+| **Severe Early DD -> Recovery** | Median Final / MaxDD | `$65,558` / `53.5%` | `$62,380` / `46.5%` | `$115,087` / `22.5%` | `$213,285` / `24.1%` |
+| **Pure Noise (Zero Edge)** | Median Final / MaxDD | — | `$6,505` / `51.2%` | `$8,164` / `25.4%` | `$7,524` / `36.1%` |
+
+*(Leveraged `2.0x` naive baseline suffered `90.8%–100%` median MaxDD across all scenarios and collapsed to `$33` on Edge Death.)*
+
+**Key Findings:**
+1. Without a `Floor`, even volatility-normalized sizing drops `-80.4%` when an edge permanently dies.
+2. A static `Floor` saves you from Edge Death (`$16.2k`) but triggers **Cash-Lock** after a single `-35%` shock (`$9.4k`).
+3. Adding **Canary Unlock** broke Cash-Lock (`$19.1k` recovery after `-35%` crash, `$213k` after early DD) while preserving zero interference on healthy trends (`$34.4k`, identical to static floor) and staying profitable through Edge Death (`$13.1k`).
+4. Honest cost revealed: **False Unlocks** on dead/zero-edge strategies cause modest extra drag vs. a permanently locked floor (`$13.1k` vs `$16.2k`).
+
+---
+
+## Experiment 2 — Crypto Torture Tests (200 Runs Each, Start `$10,000`)
+
+| Torture Test | Fragile / Shared Baseline | Hardened Isolated Model | Takeaway |
+| :--- | :--- | :--- | :--- |
+| **1. Short-Vol Tail Bomb** (97.5% `+1.5%`, 2.5% `-45%`) | `2x` naive: `$6` final, `85.5%` ruin (`<$1k`) | `vol_floor=4%`: `$11,874` final, **`0.0%` ruin** *(still `60.8%` med DD)* | Agnostic models cannot foresee a `-45%` hidden cliff from calm vol; survival requires no leverage + `vol_floor` + small isolated sleeve. |
+| **2. FTX Exchange Collapse** (100% loss on Venue A @ t=150) | Single venue (`100%`): **`$0`** (`100%` DD) | Bulkhead (`30%` max/venue): **`$18,253`** (`38.6%` DD) | Structural bulkheads turn extinction events into recoverable setbacks. |
+| **3. Multi-Strategy** (A Healthy, B Dies @ t=50) | Shared single Floor: `$10,107` (`32.6%` DD) | **Isolated Per-Strategy Floors:** **`$48,335`** (`20.6%` DD) | **Fractal isolation acts as free Darwinian allocation**—dying sleeve drops into 5% Canary while healthy sleeve compounds undisturbed. |
+
+---
+
+## Experiment 3 — Closed-Loop `X-Ray -> RiskCore -> Out-of-Sample Live Replay` (100 Runs × 250 Trades)
+
+Implemented in `pipeline_demo.py`. `xray.py` inspects backtest returns + user's `25%` ruin boundary + trial count `M`, automatically derives `RiskConfig`, and deploys into unseen out-of-sample live markets:
+
+| Strategy | X-Ray Decision | Raw Unprotected `1.0x` (Med Final / MaxDD) | Protected `X-Ray + RiskCore` (Med Final / MaxDD) |
+| :--- | :--- | :---: | :---: |
+| **1. Honest Trend** (5 trials, OOS vol spike + 3% slip shock) | `DEPLOY_ACTIVE` (`min_s_price=7.6`, `vol_floor=5.8%`) | `$134,729` / `38.1%` | `$27,872` (`p10=$13,164`) / **`26.7%`** |
+| **2. Smooth Tail-Bomb** (95% win rate, 2 live `-35%` hits) | **`BLOCKED_PRE_FLIGHT`** (`DANGEROUS`) | `$2,378` (`p10=$398`) / `89.3%` | **`$10,000`** / **`0.0%`** |
+| **3. Overfit Scalper** (500 trials, zero live edge, `-0.2%` bleed) | **`DEPLOY_COLD_START_CANARY`** (`0.15x` / 5% canary) | `$5,954` / `44.5%` | **`$9,744`** / **`2.9%`** |
+
+**Key Finding:** Discovering live that an overfit scalper was illusory cost only **`$256`** (`-2.6%`) instead of **`$4,046`** (`-40.5%`).
+
+---
+
+## Experiment 4 — Convex + Concave Pairing, Whipsaw Hell & The Blind Rebalance Trap
+
+### 4A. Four-Regime Market Pairing (150 Runs × 400 Days: Chop -> Bull -> `-32%` Crash -> Recovery)
+- **Concave Only (Funding Carry / Range):** `$31,117` median | `$24,583` p10 | `20.8%` MaxDD | `10.03x` Return/DD
+- **Convex Only (Trend Following):** `$39,825` median | `$18,151` p10 | `19.8%` MaxDD | `14.94x` Return/DD
+- **Paired Isolated Sleeves (50% Concave + 50% Convex):** **`$37,988` median | `$25,451` p10 | `10.8%` MaxDD | `25.83x` Return/DD**
+
+Pairing heterogeneous forced-flow edges cut drawdown nearly in half and raised worst-10% outcomes above *both* standalone strategies.
+
+### 4B. Violent High-Vol Whipsaw Hell (Both Convex & Concave Bleed Simultaneously, 250 Days)
+- **Raw 50/50 (No RiskCore):** `$3,459` median (`$1,610` p10) | `73.1%` MaxDD
+- **Isolated `RiskCore` Sleeves:** **`$8,208` median** (`$7,525` p10) | **`22.3%` MaxDD**
+
+### 4C. The Blind Rebalance Trap (100 Runs × 400 Days; Strategy A Healthy, Strategy B Dies @ t=60)
+- **Blind Monthly 50/50 Rebalance:** `$31,331` median (`$20,188` p10, `13.9%` DD) — *repeatedly drains winner profits into the dead strategy!*
+- **Healthy-Only Rebalance (skip if Canary):** `$39,066` median (`$22,182` p10, `15.3%` DD)
+- **No Rebalance (Pure Isolated Sleeves):** **`$53,174` median** (`$24,066` p10, `17.3%` DD)
+
+**Key Finding:** Classical Shannon-Demon rebalancing assumes both sleeves stay alive and mean-reverting. Under strategy mortality, blind rebalancing feeds weeds by cutting flowers.
+
+---
+
+## Experiment 5 — Adverse Selection: Limit (Maker) vs. Market (Taker) Orders (200 Runs × 500 Trades)
+
+Same genuinely profitable 45% win-rate edge; `Market` pays `0.16%` round-trip (`100%` fill); `Limit` pays only `0.02%` (`8×` cheaper) but suffers realistic adverse selection (`55%` fill rate on winners running away, `98%` fill rate on losers crashing through).
+
+| Horizon | Backtest Illusion (0 Friction) | Live `Market` (Taker `0.16%`) | Live `Limit` (Maker `0.02%` + Adverse Selection) |
+| :--- | :---: | :---: | :---: |
+| **Fast Scalp (~0.4% avg move)** | `$11,513` | `$7,717` *(killed by fees)* | `$8,454` *(killed by adverse selection)* |
+| **Swing (~4.8% avg move)** | `$44,864` | **`$30,099`** | **`$1,804`** *(-82% loss!)* |
+
+**Key Finding:** Trying to save `0.14%` in fees via passive Limit orders destroyed a `+200%` winning swing strategy into an `-82%` loss by filtering out winners and keeping losers.
+
+---
+
+## Experiment 6 — 70/30 Holdout Vault, Parameter Plateau & Top-3 Outlier Removal
+
+On a 1,500-day synthetic multi-regime crypto series, a 120-trial indicator search produced a seductive needle peak: **`+8.71%`/trade** in-sample and **`+15.07%`/trade** even on the locked 30% Holdout Vault!
+- **Parameter Plateau (+30% shift):** Dropped sharply from `+8.71%` to `+2.71%`.
+- **Top-3 Trade Removal:** Stripping just the top 3 trades flipped Holdout mean from **`+15.07%`** to **`-12.96%`**.
+- **X-Ray Audit:** Caught `t = 0.67 < noise_bar = 4.09` (for 120 trials) and `75%` ruin odds at `1.0x`, locking deployment to micro-size. This led directly to adding `LUCKY_OUTLIER_DEPENDENT` (`mean_without_top3`) into `xray.py`.
+
+---
+
+## Experiment 7 — 5-Year One-Way Cold Vault Sweep Under Catastrophe Risk (2,000 Runs × 1,000 Trades)
+
+Healthy trading edge (`+0.35%` mean, `3.0%` std), starting at `$10,000`, varying annual unmodelable wipeout probability (exchange hack, exploit, fatal bug):
+
+| Annual Wipeout Risk | `0%` Sweep (100% Compound) | `30%` One-Way Sweep | `50%` One-Way Sweep |
+| :--- | :---: | :---: | :---: |
+| **0% / yr (Ideal World)** | `$216,437` (finish `<10k`: `0.1%`) | `$123,365` (`0.1%`) | `$87,436` (`0.1%`) |
+| **8% / yr (Realistic Crypto)** | `$99,353` (`p10=$0`, `<10k`: `35.0%`) | `$70,684` (`p10=$2.7k`, `21.2%`) | `$57,186` (`p10=$4.3k`, **`17.9%`**) |
+| **15% / yr (High-Risk / DeFi)** | **`$0`** (`<10k`: `57.0%`) | `$26,162` (`36.6%`) | **`$29,839`** (`31.4%`) |
+
+**Key Finding:** Under non-zero existential risk, 100% compounding experiences a phase transition to **`$0` median wealth**. One-way profit sweeping converts `$0` median into nearly `3×` initial capital.
+
+---
+
+## Experiment 8 — Observable Market Fragility (`market_stress.py`) with 50% False Alarms (150 Runs × 300 Days)
+
+Four calm-surface leverage buildups (`OI/Spot`, funding, spread, liquidation wall proximity): 2 exploded into `-32%` crashes, 2 cooled down harmlessly (50% false-alarm cost).
+- **Price-Vol Only (`1.0x`):** `$22,308` median | `$11,947` p10 | `20.4%` MaxDD
+- **With Powder-Keg Stress (`1.0x–3.0x`):** `$21,959` median | **`$12,355` p10** | **`18.7%` MaxDD**
+
+**Key Finding:** Improves tail outcomes (`p10` and `MaxDD`) even at 50% false alarms, while confirming that `RiskCore`'s base invariants already carry ~85% of the protective load.
+
+---
+
+## Experiment 9 — DeFi AMM Loss-Versus-Rebalancing (LVR) Simulation (100 Runs × 1,000 Steps)
+
+Exact constant-product ($x \cdot y = k$) pool with fee-elastic organic retail volume and profit-maximizing arbitrageurs during calm (`1.2%`) and storm (`4.5%`) volatility regimes:
+
+| AMM Mechanism | LVR Stolen by Arbitrageurs | Net LP Alpha vs. Rebalancing |
+| :--- | :---: | :---: |
+| **Fixed Low Fee (`5 bps`)** | `-7.7%` | **`-2.1%`** *(net loss)* |
+| **Vol-Matched Dynamic Fee** | `-4.3%` | **`0.0%`** *(high fee drives away retail)* |
+| **Low Fee (`5 bps`) + Top-of-Block LVR Auction (75% rebate)** | **`-1.9%`** | **`+3.7%`** *(net profit!)* |
+
+**Key Finding:** Raising swap fees uniformly faces a physical ceiling (deterring organic flow). Separating benign retail pricing (`5 bps`) from toxic arbitrageur extraction (auctioning top-of-block rights) unlocks positive LP alpha.
+
+---
+
+## Experiment 10 — DeFi Lending: Hard vs. Symmetric Soft vs. Asymmetric Hysteresis Liquidation
+
+Initial position: `10 ETH @ $1,000 = $10,000` collateral, `$7,000` debt (**`$3,000` initial user equity**). Negative final equity = **Protocol Bad Debt**.
+
+| Price Path | Hard Liquidation (`85%` LTV) | Symmetric Soft (`$920–$780`) | **Asymmetric Hysteresis Soft** (Fast-Down, Re-buy only `>$948`) |
+| :--- | :---: | :---: | :---: |
+| **1. Flash Crash (`-21%` -> `$1,050`)** | `$544` *(liquidated)* | `$2,622` | **`$1,781`** |
+| **2. 6× Band Sawtooth (`$910 <-> $830`)** | `$3,000` | **`-$722`** *(LVR wipeout!)* | **`$1,802`** |
+| **3. True Deep Crash (`-45%` gap)** | **`-$1,606`** *(Bad Debt!)* | `$120` | **`$120`** |
+
+**Key Finding:** Applying our core principle (**Fail-Safe Asymmetry**) to soft liquidation eliminated *both* catastrophic failure modes (Hard Liquidation's `-$1,606` bad debt AND Symmetric Soft Liquidation's `-$722` sawtooth wipeout), achieving zero bad debt across all three regimes.

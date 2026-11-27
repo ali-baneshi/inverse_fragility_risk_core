@@ -1,0 +1,118 @@
+# Inverse Fragility Risk Core
+
+A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk X-Ray**, **Ex-Ante Survival Gate**, **Tamper-Evident Audit Sidecar**, and **Post-Flight Forensics** toolkit built from first principles.
+
+> **Core Thesis:** In crypto and high-volatility markets, the time required to statistically prove whether an edge is alive or dead is often longer than the lifetime of the edge itself. Instead of trying to forecast market probabilities or micromanage open trades during liquidity vacuums, engineer **Inverse Fragility**: expose invisible risks before launch, enforce two dimensionless survival invariants *Ex-Ante* without distorting healthy strategies, isolate strategies in watertight compartments, and sweep realized profits one-way into Cold Storage.
+
+---
+
+## Architecture Overview
+
+```text
+                    +-------------------------------------------+
+                    |   1. PRE-FLIGHT X-RAY (xray.py / cli.py)  |
+                    |  - Tail-bomb & negative skew detection    |
+                    |  - Lab overfitting (M-trial noise bar)    |
+                    |  - Top-3 lucky outlier & slippage audits  |
+                    |  - Inverse-Bootstrap safe_left_f solver   |
+                    +---------------------+---------------------+
+                                          | derives RiskConfig (zero magic numbers)
+                                          v
++--------------------+   Ex-Ante    +-------------------------------------------+   Atomic JSONL
+|  Your Bot / Agent  | --Intent---> | 2. IN-FLIGHT GATE (risk_core / sidecar)   | --(SHA-256)--> audit.jsonl
+|  (Any Language)    | <---Decision |  - Rule 0: reduce_only ALWAYS ALLOWED     |                    |
++--------------------+  ALLOW/RESIZE|  - S_price >= min_s_price (vs Floor)      |                    v
+          ^             CANARY/REJ  |  - S_struct <= max_s_struct (Look-Through)|    +---------------------------+
+          |                         |  - Isolated per-strategy Sleeves + Canary |    | 3. POST-FLIGHT FORENSICS  |
+          +-- GuardedExchange       |  - Dead-Man's Lease + Recon Guard         |    |   (forensics.py / cli.py) |
+              (adapter_example.py)  |  - In-Flight reserve + Ulysses Timelock   |    |  - Hash-chain tamper check|
+                                    |  - Optional market_stress.py Powder-Keg   |    |  - Risk shaved & alerts   |
+                                    +---------------------+---------------------+    |  - Operator discipline    |
+                                                          | One-Way Vault Sweep      +---------------------------+
+                                                          v
+                                                [ Cold Reserve Vault ]
+```
+
+---
+
+## What Makes This Different
+
+1. **Two Dimensionless Invariants — Zero Covariance Matrices:**
+   - **`S_price = (Equity_eff - Floor) / V_portfolio(1σ)`** — measures exact sigmas of simultaneous adverse move until your survival floor, using a **Fast-Attack, Slow-Release** volatility estimator ($\sigma_{\text{eff}} = \max(\sigma_{\text{fast}}, \sigma_{\text{slow}}, \sigma_{\text{floor}}) \cdot M_{\text{stress}} \cdot \sqrt{H}$), worst-case same-side correlation (`= 1.0`), partial hedge credit (`α = 0.25`), and conservative mark-to-market (unrealized losses cut cushion immediately; unrealized gains never inflate `Floor`).
+   - **`S_struct = max(Fault_Domain_Exposure) / Total_Equity`** — caps single points of failure across asset, venue, collateral, **and Look-Through DeFi `risk_roots`** (catching hidden overlap such as `ETH_PERP` + `stETH` sharing `root:ETH`).
+2. **Fractal Strategy Isolation + Time-Gated Canary Probation:**
+   - Every strategy runs in its own watertight sleeve. A dying strategy drops automatically into **5% real micro-size Canary** and must earn trust back through live profit *plus* elapsed wall time—without dragging down healthy sleeves and without blind rebalancing draining winners into losers.
+3. **Production-Hardened Against Real Failure Traps:**
+   - Always allows `reduce_only` exits (never traps open positions inside a crash).
+   - `In-Flight` order reservation stops millisecond concurrency bursts.
+   - `Dead-Man's Lease` (`Fail-Closed`) + `Reconciliation Mismatch Guard` + `NaN/Inf` input guards.
+   - Crash-safe atomic JSON state persistence (reboots strictly `Fail-Closed` until live snapshot).
+   - **Asymmetric Ulysses Timelock:** tightening safety rules applies in `0s`; loosening waits `24h–48h`.
+   - **One-Way Cold Vault Sweep** (`suggest_vault_sweep` / `record_capital_flow`) separates external withdrawals from trading PnL.
+4. **Tamper-Evident Audit Trail & On-Chain Blueprint:**
+   - `sidecar.py` writes a `SHA-256` hash-chained `audit.jsonl` verifiable by `forensics.py`.
+   - `ExAnteRiskGuard.sol` provides a minimal Solidity blueprint for keeping strategy alpha 100% private off-chain while making survival limits and the 48h Timelock cryptographically unbypassable on-chain.
+
+---
+
+## Quickstart (Zero External Dependencies — Python 3.10+)
+
+### 1. Run the Complete 7-Suite Verification Runner
+```bash
+python3 run_all.py
+```
+Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 5,000-step adversarial invariant fuzzer, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, and Sidecar `SHA-256` tamper-detection tests.
+
+### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
+```bash
+# 1. X-Ray a CSV of trade returns and derive a safe deployment plan
+python3 cli.py xray sample_trades.csv --column return --ruin-dd 0.25 --trials 5 --out plan.json
+
+# 2. Initialize RiskCore persistent state from the plan
+python3 cli.py init --state state.json --plan plan.json --sleeve trend_A:10000
+
+# 3. Gate an incoming TradeIntent (callable from Python, Node.js, Go, Rust, etc.)
+python3 cli.py eval --state state.json \
+  --snapshot '{"total_equity": 10000, "positions": [], "asset_daily_returns": {"BTC": 0.04}}' \
+  --intent '{"strategy_id": "trend_A", "asset": "BTC", "venue": "binance", "collateral": "USDC", "side": "long", "desired_notional": 8000}'
+
+# 4. Verify audit log integrity and operator discipline
+python3 cli.py forensics audit.jsonl
+```
+
+### 3. Run as an Isolated Local HTTP Sidecar
+```bash
+python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit.jsonl
+```
+Exposes `GET /health` and `POST` routes `/register_sleeve`, `/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/capital_flow`, and `/config`.
+
+### 4. Wrap Any Existing Bot in 1 Line (`adapter_example.py`)
+```python
+from adapter_example import GuardedExchange
+safe_ex = GuardedExchange(raw_exchange, risk_core, strategy_id="trend_A", venue="binance", collateral="USDT")
+```
+
+### 5. Run the Full 1-Year Dual-Sleeve Reference Bot & OOS Pipeline
+```bash
+python3 reference_bot.py
+python3 pipeline_demo.py
+```
+
+---
+
+## Documentation Suite
+
+Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md` (Persian):
+
+- [**01 — First Principles & Philosophy**](docs/01_FIRST_PRINCIPLES_AND_PHILOSOPHY.md) — Multiplicative growth, variance drag, Knightian uncertainty, endogenous risk, Statistical Fog, Lab Error, Smooth-Line Trap, Inverse Fragility, and the Numéraire Paradox.
+- [**02 — Architecture & Design Tradeoffs**](docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md) — The 4 core design constraints, pruning 12 mechanisms, exact formulas, 6 hardened production traps, SHA-256 audit chains, and on-chain guard architecture.
+- [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Complete Monte Carlo results across all 10 studies (Canary Unlock, FTX collapse, isolated sleeves, Convex+Concave pairing, blind rebalance trap, Limit adverse selection, 5-year Cold Vault sweep, AMM LVR auctions, and Asymmetric Hysteresis soft liquidations).
+- [**04 — Research, Execution & DeFi Playbook**](docs/04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) — Forced-flow structural edges, dark-forest microstructure survival, 5-stage anti-self-deception research loop, and DeFi systemic risk checklist.
+- [**05 — API, CLI & Operations Guide**](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md) — Full module map, `RiskConfig` parameters, Python API, Sidecar HTTP schema, CLI commands, operational runbook, and boundaries.
+- [**MANIFESTO.md**](MANIFESTO.md) — Condensed first-principles manifesto in Persian.
+
+---
+
+## Disclaimer
+
+This codebase is provided for research and engineering purposes under the MIT License. `ExAnteRiskGuard.sol` is a conceptual reference blueprint and has **not** been audited for mainnet deployment with real funds.

@@ -1,0 +1,152 @@
+# 05 — API, CLI, Sidecar & Operations Reference
+
+All Python modules in this repository use **Python 3.10+ standard library only (zero external dependencies)**.
+
+---
+
+## 1. Repository Map
+
+| File | Role | Layer |
+| :--- | :--- | :--- |
+| `xray.py` | Pre-Flight X-Ray analyzer (`run_xray`) | Pre-Flight |
+| `risk_core.py` | Core Ex-Ante survival engine (`RiskCore`, `RiskConfig`, `TradeIntent`, `Position`, `Decision`) | In-Flight Core |
+| `market_stress.py` | Optional Crypto Powder-Keg adapter (`CryptoMarketTelemetry` -> `market_stress_mult`) | In-Flight Optional |
+| `sidecar.py` | Thread-safe HTTP Sidecar with atomic state persistence & SHA-256 hash-chained `audit.jsonl` | In-Flight Process Isolation |
+| `adapter_example.py` | 1-line drop-in `GuardedExchange` middleware wrapper for CCXT-style bots | Integration |
+| `cli.py` | Language-agnostic CLI (`xray`, `init`, `eval`, `forensics`) | CLI |
+| `forensics.py` | Post-Flight audit analyzer & SHA-256 tamper detector (`analyze_audit_log`) | Post-Flight |
+| `ExAnteRiskGuard.sol` | Minimal Solidity reference blueprint for Off-Chain Alpha + On-Chain Survival Guard | On-Chain Blueprint |
+| `reference_bot.py` | Full 1-year Dual-Sleeve blueprint (Convex Trend + Concave Carry + Sidecar + Vault Sweep + Forensics) | End-to-End Example |
+| `pipeline_demo.py` | Automated bridge (`derive_deployment_plan`: `X-Ray -> RiskConfig`) + OOS Monte Carlo replay | End-to-End Demo |
+| `demo_scenarios.py` | 12 hardened production edge-case tests | Verification |
+| `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer | Verification |
+| `run_all.py` | Single-command CI runner executing all 7 verification suites | Verification |
+| `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
+| `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
+| `docs/01..05_*.md` | Full English documentation suite | Documentation |
+
+---
+
+## 2. `RiskConfig` Parameter Reference (`risk_core.py`)
+
+| Parameter | Default | Meaning |
+| :--- | :---: | :--- |
+| `min_s_price` | `10.0` | Minimum required sigmas of simultaneous adverse move to sleeve `Floor`. |
+| `max_s_struct` | `0.30` | Maximum fraction (`0.30` = 30%) of total equity in any single asset, venue, collateral, or `risk_roots` domain. |
+| `initial_floor_ratio` | `0.80` | Starting survival floor as fraction of initial sleeve equity (`0.80` = 20% initial cushion). |
+| `vol_floor` | `0.03` | Hard daily volatility floor (`3%`) preventing Minsky over-leveraging during calm periods. |
+| `hedge_alpha` | `0.25` | Residual risk weight on opposite-side exposure (`0.25` = at most 75% hedge credit). |
+| `lease_ttl_sec` | `30.0` | Dead-Man's Lease timeout (seconds). New entries are `REJECT`ed if snapshot is older. |
+| `max_recon_drift` | `0.02` | Maximum allowed mismatch (`2%`) between confirmed exchange equity and virtual sleeve ledger. |
+| `canary_ratio` | `0.05` | Micro-size notional ratio (`5%` of sleeve equity) during Canary probation. |
+| `canary_unlock_ret` | `0.12` | Cumulative raw return (`+12%`) required in Canary to earn back full sizing. |
+| `canary_unlock_trades` | `15` | Minimum number of live Canary trades before unlock. |
+| `canary_unlock_sec` | `86400.0` | Minimum elapsed wall time (`24h`) in Canary before unlock (prevents fast-scalp lucky unlocks). |
+| `max_slippage_vol_mult` | `0.5` | Realized fill slippage exceeding `0.5 * daily_sigma` trips the Reality-Gap Canary brake. |
+| `config_timelock_sec` | `86400.0` | Asymmetric Ulysses Timelock (`24h`) enforced whenever loosening safety parameters. |
+
+---
+
+## 3. Python Core API (`risk_core.py`)
+
+```python
+from risk_core import Position, RiskConfig, RiskCore, TradeIntent
+
+core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
+core.register_sleeve("trend_A", allocated_equity=10000.0)
+
+# 1. Renew Dead-Man's Lease with confirmed live exchange state
+core.on_snapshot(
+    timestamp=1700000000.0,
+    confirmed_total_equity=10000.0,
+    positions=[],
+    asset_daily_returns={"BTC": 0.04},
+    sleeve_unrealized_pnl={"trend_A": 0.0},
+    market_stress_mult=1.0,  # optional: output of market_stress.compute_crypto_stress_mult(...)
+)
+
+# 2. Gate a trade Ex-Ante (returns ALLOW | RESIZE | CANARY | REJECT)
+decision = core.evaluate(
+    TradeIntent(
+        strategy_id="trend_A",
+        asset="BTC",
+        venue="binance",
+        collateral="USDC",
+        side="long",
+        desired_notional=8000.0,
+        horizon_days=3.0,
+        reduce_only=False,
+        risk_roots=("BTC",),
+    ),
+    now=1700000001.0,
+)
+
+# 3. Release In-Flight reservation upon fill (or call core.on_cancel(decision.order_id) on error)
+core.on_fill(
+    order_id=decision.order_id,
+    strategy_id="trend_A",
+    realized_pnl=150.0,
+    raw_return=0.05,
+    timestamp=1700086400.0,
+    expected_price=95000.0,
+    actual_price=95050.0,
+    asset="BTC",
+)
+
+# 4. One-Way Cold Vault Sweep (withdraw profits without triggering false drawdown/Canary)
+sweep = core.suggest_vault_sweep("trend_A", sweep_ratio=0.40, trigger_pct=0.10)
+if sweep > 0:
+    # Execute withdrawal externally to cold wallet, then record flow:
+    core.record_capital_flow("trend_A", -sweep, is_vault_sweep=True)
+```
+
+---
+
+## 4. HTTP Sidecar Reference (`sidecar.py`)
+
+Start the isolated process:
+```bash
+python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit.jsonl
+```
+
+| Method & Route | Request Body (JSON) | Response |
+| :--- | :--- | :--- |
+| `GET /health` | — | Equity, all sleeve states, `suggested_vault_sweeps`, `in_flight_count`, `recon_mismatch`, active `cfg`. |
+| `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
+| `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}}` | `{"ok": true, "recon_mismatch": false}`. |
+| `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
+| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "expected_price": ..., "actual_price": ..., "asset": ...}` | `{"ok": true}`. |
+| `POST /cancel` | `{"order_id": "..."}` | Releases `In-Flight` reservation. |
+| `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. |
+| `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
+
+---
+
+## 5. CLI Reference (`cli.py`)
+
+```bash
+# Pre-Flight X-Ray on any CSV (decimal returns column)
+python3 cli.py xray sample_trades.csv --column return --ruin-dd 0.25 --trials 5 --out plan.json
+
+# Initialize persistent RiskCore state directly from an X-Ray plan
+python3 cli.py init --state state.json --plan plan.json --sleeve trend_A:10000
+
+# Gate a trade intent from any shell/bot
+python3 cli.py eval --state state.json \
+  --snapshot '{"total_equity": 10000, "positions": [], "asset_daily_returns": {"BTC": 0.04}}' \
+  --intent '{"strategy_id": "trend_A", "asset": "BTC", "venue": "binance", "collateral": "USDC", "side": "long", "desired_notional": 8000}'
+
+# Post-Flight Forensics + SHA-256 Tamper Verification
+python3 cli.py forensics audit.jsonl
+```
+
+---
+
+## 6. Operational Runbook & Known Boundaries
+
+- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` atomically with `last_snapshot_ts = None` (**Fail-Closed**). New entries remain rejected until your exchange poller posts a fresh `/snapshot`, while `reduce_only` exits remain allowed immediately.
+- **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, inspect the exchange for unrecorded withdrawals, funding payments, or manual trades; resolve via `/capital_flow` or sleeve adjustment before posting the next `/snapshot`.
+- **Known Boundaries:**
+  - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.
+  - Under `Cross-Margin` accounts hosting multiple virtual sleeves, monitor exchange-level liquidation distance in addition to per-sleeve `S_price`.
+  - In `sidecar.py`, bind strictly to `127.0.0.1` (localhost) unless placed behind authenticated TLS/mTLS.
