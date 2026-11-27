@@ -458,3 +458,37 @@ Checks:
 - CLI `init` + `eval` smoke test in a fresh temp directory -> state written atomically, no `.tmp` residue.
 
 Next step: fix the paper runner's exit sizing, independent ledger, stale-action handling, frozen-book detection, context telemetry, and HTTP hygiene.
+
+## 16. Post-Audit Remediation Phase 3 — Paper Runner Execution, Independent Ledger, and Telemetry
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 16 |
+| Local time | 2026-11-27T14:46:31+03:30 |
+| UTC time | 2026-11-27T11:16:31Z |
+| Checkpoint | `fix(live): use target-quantity exits and an independent broker ledger` |
+
+Discovery:
+
+- `_apply_exit` sized exits by `position.qty * best_level_price`. Closing a short across higher asks bought fewer units than the position held even with abundant depth, and the runner then cleared `pending_action`, stranding residual dust.
+- `_snapshot` fed `RiskCore.sleeves[strategy_id].equity + unrealized` back to `RiskCore` as exchange-confirmed equity. `recon_mismatch` could never fire, so `recon_halts=0` was circular evidence.
+- A pending entry survived a network outage and executed on the first recovered tick with an expired decision reference. A frozen `exchange_time_ms` renewed the Dead-Man's Lease indefinitely. Context fetch failures after the first tick were swallowed.
+- Entry fills incremented Canary trade credits and stepped the EMA. Exit fills did not release marked unrealized PnL explicitly.
+- The runner used `urllib` without connection reuse or rate-limit handling, and `Infinity` S_price values from reduce-only exits poisoned summary statistics.
+
+Actions:
+
+- Added `simulate_market_fill_by_qty`; exits now walk displayed levels by target quantity. A genuine partial exit keeps the pending exit active and retries on the next tick.
+- Added `PaperBroker`, an independent cash ledger changed only by paper fills, fees, and explicitly injected drift. `_snapshot` sends `broker.cash + unrealized` as confirmed equity, so reconciliation is a real cross-check against the core sleeve ledger.
+- Extracted `PaperSession` with injectable clock and sleep. Pending entries older than `--stale-action-sec` expire with `STALE_PENDING_ACTION`; stale exits refresh their decision reference against the current book, record the delay, and still execute as `reduce_only`. A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops lease renewal. Context failures are logged with age and staleness counters.
+- Entry fills use `is_close=False` / `counts_for_canary=False`; final exits pass `released_unrealized_pnl` and count once for Canary.
+- Replaced `urllib` with a reusable `http.client` connection, retry and exponential backoff for HTTP 429/5xx, malformed JSON, and transient network errors, with request/retry/reconnect counters. Volatility seeding now goes through `/seed_returns`. `entry_levels_consumed` and `exit_levels_consumed` are persisted on trades and tick actions. `--horizon-days` is explicit and recorded.
+- Renamed the tick field `position_side` to `open_position_side` to avoid confusion with the removed fill parameter.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including multi-level short exit with zero dust, thin-book partial exit across ticks, independent-ledger reconciliation halt with a reduce-only exit still allowed, stale pending entry expiry, frozen-book lease expiry, and HTTP 429 retry with connection reuse.
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- Short live smoke runs (not committed) confirmed broker cash equals the core sleeve ledger, entry and exit `levels_consumed` persisted, and forensics chain verified.
+
+Next step: close the fuzzer blind spot and add the deterministic fault-injection drill.

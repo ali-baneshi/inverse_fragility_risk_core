@@ -9,17 +9,18 @@ The module is deliberately an adapter edge:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
+import os
 import statistics
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log, print_report
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
@@ -28,6 +29,7 @@ from sidecar import SidecarEngine
 
 
 INFO_URL = "https://api.hyperliquid.xyz/info"
+_INFO_PARTS = urlsplit(INFO_URL)
 
 
 def _local_iso(ts: float) -> str:
@@ -53,9 +55,14 @@ def _json_safe(value: Any) -> Any:
 
 
 def _stats(values: Sequence[float]) -> Dict[str, Any]:
-    if not values:
+    finite = [
+        float(value)
+        for value in values
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+    ]
+    if not finite:
         return {"n": 0}
-    ordered = sorted(float(value) for value in values)
+    ordered = sorted(finite)
     return {
         "n": len(ordered),
         "min": round(ordered[0], 6),
@@ -133,26 +140,124 @@ class PaperPosition:
     gross_pnl: float = 0.0
     exit_slippage_bps_sum: float = 0.0
     exit_fills: int = 0
+    entry_levels_consumed: int = 0
+    exit_levels_consumed: int = 0
 
 
 class HyperliquidPublicClient:
-    def __init__(self, timeout_sec: float = 10.0) -> None:
+    """Public read-only Hyperliquid ``info`` client with connection reuse.
+
+    ``http.client`` keeps the TLS connection alive between polls.  Transient
+    network failures, HTTP 429, and HTTP 5xx responses are retried with
+    exponential backoff.  The client never signs a request and never touches
+    an order endpoint.
+    """
+
+    def __init__(
+        self,
+        timeout_sec: float = 10.0,
+        *,
+        max_retries: int = 3,
+        base_backoff_sec: float = 0.5,
+        max_backoff_sec: float = 8.0,
+        host: str = _INFO_PARTS.hostname or "api.hyperliquid.xyz",
+        port: Optional[int] = None,
+        path: str = _INFO_PARTS.path or "/info",
+        use_tls: bool = True,
+    ) -> None:
         self.timeout_sec = timeout_sec
+        self.max_retries = max_retries
+        self.base_backoff_sec = base_backoff_sec
+        self.max_backoff_sec = max_backoff_sec
+        self.host = host
+        self.port = port
+        self.path = path
+        self.use_tls = use_tls
+        self._conn: Optional[http.client.HTTPConnection] = None
+        self.request_count = 0
+        self.retry_count = 0
+        self.reconnect_count = 0
+        self.last_latency_ms = 0.0
+
+    def _connection(self) -> http.client.HTTPConnection:
+        if self._conn is None:
+            if self.use_tls:
+                self._conn = http.client.HTTPSConnection(
+                    self.host, self.port, timeout=self.timeout_sec
+                )
+            else:
+                self._conn = http.client.HTTPConnection(
+                    self.host, self.port, timeout=self.timeout_sec
+                )
+        return self._conn
+
+    def _close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            finally:
+                self._conn = None
+                self.reconnect_count += 1
+
+    def _backoff(self, attempt: int, retry_after: Optional[str]) -> float:
+        delay = min(self.max_backoff_sec, self.base_backoff_sec * (2 ** attempt))
+        if retry_after:
+            try:
+                delay = max(delay, float(retry_after))
+            except ValueError:
+                pass
+        return min(self.max_backoff_sec, delay)
 
     def _post(self, payload: Dict[str, Any]) -> Tuple[Any, float]:
-        started = time.perf_counter()
-        request = urllib.request.Request(
-            INFO_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": "inverse-fragility-paper-audit/1.0",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=self.timeout_sec) as response:
-            data = json.load(response)
-        return data, (time.perf_counter() - started) * 1000.0
+        body = json.dumps(payload).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "inverse-fragility-paper-audit/2.0",
+        }
+        last_error: Optional[Exception] = None
+        for attempt in range(self.max_retries + 1):
+            started = time.perf_counter()
+            try:
+                conn = self._connection()
+                conn.request("POST", self.path, body=body, headers=headers)
+                response = conn.getresponse()
+                raw = response.read()
+                status = response.status
+                retry_after = response.getheader("Retry-After")
+                latency_ms = (time.perf_counter() - started) * 1000.0
+                if status == 429 or 500 <= status < 600:
+                    self._close()
+                    if attempt < self.max_retries:
+                        self.retry_count += 1
+                        time.sleep(self._backoff(attempt, retry_after))
+                        continue
+                    raise RuntimeError(
+                        f"HTTP {status} after {attempt + 1} attempts: {raw[:200]!r}"
+                    )
+                if status != 200:
+                    self._close()
+                    raise RuntimeError(f"HTTP {status}: {raw[:200]!r}")
+                try:
+                    data = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    self._close()
+                    if attempt < self.max_retries:
+                        self.retry_count += 1
+                        time.sleep(self._backoff(attempt, None))
+                        continue
+                    raise RuntimeError(f"invalid JSON response: {exc}") from exc
+                self.request_count += 1
+                self.last_latency_ms = latency_ms
+                return data, latency_ms
+            except (http.client.HTTPException, OSError, TimeoutError) as exc:
+                last_error = exc
+                self._close()
+                if attempt < self.max_retries:
+                    self.retry_count += 1
+                    time.sleep(self._backoff(attempt, None))
+                    continue
+                raise
+        raise RuntimeError(f"request failed: {last_error}")
 
     def fetch_status(self) -> Dict[str, Any]:
         data, latency_ms = self._post({"type": "exchangeStatus"})
@@ -320,6 +425,48 @@ def simulate_market_fill(
     )
 
 
+def simulate_market_fill_by_qty(
+    levels: Sequence[Tuple[float, float]],
+    order_side: str,
+    target_qty: float,
+) -> PaperFill:
+    """Walk displayed levels until ``target_qty`` is exhausted.
+
+    Exits must be sized by quantity, not by a best-level notional estimate.
+    A short exit that buys across higher asks would otherwise buy fewer units
+    than the position holds even when the book has ample depth.
+    """
+    if order_side not in ("long", "short"):
+        raise ValueError("order_side must be 'long' or 'short'")
+    if not math.isfinite(target_qty) or target_qty <= 0.0:
+        raise ValueError("target_qty must be positive and finite")
+    remaining = target_qty
+    qty = 0.0
+    cost = 0.0
+    consumed = 0
+    for price, size in levels:
+        if remaining <= 1e-12:
+            break
+        if not math.isfinite(price) or not math.isfinite(size) or price <= 0.0 or size <= 0.0:
+            continue
+        take = min(remaining, size)
+        qty += take
+        cost += take * price
+        remaining -= take
+        consumed += 1
+    if qty <= 1e-12:
+        return PaperFill(order_side, 0.0, 0.0, 0.0, False, False, consumed)
+    return PaperFill(
+        side=order_side,
+        price=cost / qty,
+        qty=qty,
+        notional=cost,
+        filled=True,
+        partial=remaining > 1e-12,
+        levels_consumed=consumed,
+    )
+
+
 def momentum_bps(history: Sequence[Tuple[float, float]], lookback_sec: float) -> Optional[float]:
     if len(history) < 2 or lookback_sec <= 0.0:
         return None
@@ -335,7 +482,12 @@ def momentum_bps(history: Sequence[Tuple[float, float]], lookback_sec: float) ->
     return (now_mid / older[1] - 1.0) * 10_000.0
 
 
-def _seed_volatility(engine: SidecarEngine, candles: Sequence[Dict[str, Any]], coin: str) -> List[float]:
+def _seed_volatility(
+    engine: SidecarEngine,
+    candles: Sequence[Dict[str, Any]],
+    coin: str,
+    now: float,
+) -> List[float]:
     returns: List[float] = []
     for previous, current in zip(candles, candles[1:]):
         previous_close = float(previous["c"])
@@ -343,7 +495,11 @@ def _seed_volatility(engine: SidecarEngine, candles: Sequence[Dict[str, Any]], c
         if previous_close <= 0.0 or current_close <= 0.0:
             raise ValueError("daily candle close must be positive")
         returns.append(current_close / previous_close - 1.0)
-    engine.core.observe_returns(coin, returns)
+    code, payload = engine.handle(
+        "/seed_returns", {"asset": coin, "returns": returns}, now=now
+    )
+    if code != 200:
+        raise RuntimeError(f"volatility seeding rejected: {payload}")
     return returns
 
 
@@ -357,46 +513,94 @@ def _position_mark(position: Optional[PaperPosition], mid: float) -> Tuple[float
     return position.qty * mid, unrealized
 
 
+@dataclass
+class PaperBroker:
+    """Independent paper account ledger.
+
+    ``cash`` is changed only by paper fills, fees, and explicitly injected
+    drift.  It is never read back from ``RiskCore.sleeves``, so the
+    reconciliation guard is a genuine cross-check rather than a tautology.
+    """
+
+    cash: float
+    position: Optional[PaperPosition] = None
+    drift_total: float = 0.0
+
+    def apply_entry(self, position: PaperPosition, fee: float) -> None:
+        if self.position is not None:
+            raise RuntimeError("paper broker already holds a position")
+        self.cash -= fee
+        self.position = position
+
+    def apply_exit(
+        self,
+        remaining: Optional[PaperPosition],
+        gross_pnl: float,
+        fee: float,
+    ) -> None:
+        self.cash += gross_pnl - fee
+        self.position = remaining
+
+    def apply_drift(self, amount: float) -> None:
+        """Inject an unrecorded cash flow for reconciliation fault drills."""
+        if not math.isfinite(amount):
+            raise ValueError("drift must be finite")
+        self.cash += amount
+        self.drift_total += amount
+
+    def mark(self, mid: float) -> Tuple[float, float]:
+        return _position_mark(self.position, mid)
+
+    def confirmed_equity(self, mid: float) -> float:
+        _, unrealized = self.mark(mid)
+        return self.cash + unrealized
+
+
 def _snapshot(
     engine: SidecarEngine,
+    broker: PaperBroker,
     book: BookSnapshot,
-    position: Optional[PaperPosition],
     coin: str,
     strategy_id: str,
     stress_mult: float,
+    horizon_days: float,
+    now: float,
 ) -> Tuple[float, float]:
-    notional, unrealized = _position_mark(position, book.mid)
+    notional, unrealized = broker.mark(book.mid)
     positions = []
-    if position is not None and notional > 0.0:
+    if broker.position is not None and notional > 0.0:
         positions.append(
             Position(
                 strategy_id=strategy_id,
                 asset=coin,
                 venue="hyperliquid",
                 collateral="USDC",
-                side=position.side,
+                side=broker.position.side,
                 notional=notional,
-                horizon_days=1.0,
+                horizon_days=horizon_days,
             )
         )
-    confirmed_equity = engine.core.sleeves[strategy_id].equity + unrealized
+    confirmed_equity = broker.confirmed_equity(book.mid)
     if confirmed_equity < 0.0:
         raise RuntimeError("paper equity became negative; refusing to fabricate a solvent snapshot")
-    engine.handle(
+    code, payload = engine.handle(
         "/snapshot",
         {
-            "timestamp": book.received_at,
             "total_equity": confirmed_equity,
             "positions": [asdict(item) for item in positions],
             "sleeve_unrealized_pnl": {strategy_id: unrealized},
             "market_stress_mult": stress_mult,
         },
+        now=now,
     )
+    if code != 200:
+        raise RuntimeError(f"snapshot rejected: {payload}")
     return confirmed_equity, unrealized
 
 
 def _apply_entry(
     engine: SidecarEngine,
+    broker: PaperBroker,
     book: BookSnapshot,
     decision: Dict[str, Any],
     side: str,
@@ -404,21 +608,21 @@ def _apply_entry(
     coin: str,
     strategy_id: str,
     fee_rate: float,
+    horizon_days: float,
 ) -> Optional[PaperPosition]:
     levels = book.asks if side == "long" else book.bids
     fill = simulate_market_fill(levels, side, float(decision["approved_notional"]))
     if not fill.filled:
-        engine.handle("/cancel", {"order_id": decision["order_id"], "now": book.received_at})
+        engine.handle("/cancel", {"order_id": decision["order_id"]}, now=book.received_at)
         return None
     entry_fee = fill.notional * fee_rate
-    engine.handle(
+    code, payload = engine.handle(
         "/fill",
         {
             "order_id": decision["order_id"],
             "strategy_id": strategy_id,
             "realized_pnl": -entry_fee,
             "raw_return": 0.0,
-            "timestamp": book.received_at,
             "expected_price": decision_mid,
             "actual_price": fill.price,
             "asset": coin,
@@ -426,13 +630,16 @@ def _apply_entry(
             "is_close": False,
             "counts_for_canary": False,
         },
+        now=book.received_at,
     )
+    if code != 200:
+        raise RuntimeError(f"entry fill rejected: {payload}")
     slippage_bps = (
         (fill.price / decision_mid - 1.0) * 10_000.0
         if side == "long"
         else (decision_mid - fill.price) / decision_mid * 10_000.0
     )
-    return PaperPosition(
+    position = PaperPosition(
         side=side,
         qty=fill.qty,
         initial_qty=fill.qty,
@@ -442,28 +649,34 @@ def _apply_entry(
         entry_mid=decision_mid,
         entry_ts=book.received_at,
         entry_slippage_bps=slippage_bps,
+        entry_levels_consumed=fill.levels_consumed,
     )
+    broker.apply_entry(position, entry_fee)
+    return position
 
 
 def _apply_exit(
     engine: SidecarEngine,
+    broker: PaperBroker,
     book: BookSnapshot,
-    position: PaperPosition,
     decision_mid: float,
     coin: str,
     strategy_id: str,
     fee_rate: float,
     reason: str,
-) -> Tuple[Optional[PaperPosition], Optional[Dict[str, Any]]]:
+    horizon_days: float,
+) -> Tuple[Optional[PaperPosition], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    position = broker.position
+    if position is None:
+        return None, None, None
     exit_side = "short" if position.side == "long" else "long"
     levels = book.bids if position.side == "long" else book.asks
-    execution_reference = book.bid if position.side == "long" else book.ask
-    desired_notional = position.qty * execution_reference
-    fill = simulate_market_fill(levels, exit_side, desired_notional)
+    fill = simulate_market_fill_by_qty(levels, exit_side, position.qty)
     if not fill.filled:
-        return position, None
+        return position, None, None
 
-    filled_qty = min(fill.qty, position.qty)
+    qty_before = position.qty
+    filled_qty = min(fill.qty, qty_before)
     fill_notional = filled_qty * fill.price
     gross_pnl = (
         filled_qty * (fill.price - position.entry_price)
@@ -476,18 +689,19 @@ def _apply_exit(
     # the return reported to the Canary ledger is net of the full round trip.
     entry_fee_alloc = position.initial_fee * filled_qty / max(position.initial_qty, 1e-12)
     raw_return = (net_pnl - entry_fee_alloc) / max(filled_qty * position.entry_price, 1e-12)
-    qty_before = position.qty
     is_final = (qty_before - filled_qty) <= 1e-12
     marked_unrealized = engine.core.sleeves[strategy_id].unrealized_pnl
-    released = marked_unrealized if is_final else marked_unrealized * (filled_qty / max(qty_before, 1e-12))
-    engine.handle(
+    released = (
+        marked_unrealized
+        if is_final
+        else marked_unrealized * (filled_qty / max(qty_before, 1e-12))
+    )
+    code, payload = engine.handle(
         "/fill",
         {
-            "order_id": None,
             "strategy_id": strategy_id,
             "realized_pnl": net_pnl,
             "raw_return": raw_return,
-            "timestamp": book.received_at,
             "expected_price": decision_mid,
             "actual_price": fill.price,
             "asset": coin,
@@ -496,22 +710,35 @@ def _apply_exit(
             "counts_for_canary": is_final,
             "released_unrealized_pnl": released,
         },
+        now=book.received_at,
     )
+    if code != 200:
+        raise RuntimeError(f"exit fill rejected: {payload}")
     exit_slippage_bps = (
         (decision_mid - fill.price) / decision_mid * 10_000.0
         if position.side == "long"
         else (fill.price / decision_mid - 1.0) * 10_000.0
     )
-    position.qty = max(0.0, position.qty - filled_qty)
+    position.qty = max(0.0, qty_before - filled_qty)
     position.exit_qty += filled_qty
     position.exit_notional += fill_notional
     position.exit_fee += exit_fee
     position.gross_pnl += gross_pnl
     position.exit_slippage_bps_sum += exit_slippage_bps
     position.exit_fills += 1
+    position.exit_levels_consumed += fill.levels_consumed
 
-    if position.qty > 1e-12:
-        return position, None
+    remaining = position if position.qty > 1e-12 else None
+    broker.apply_exit(remaining, gross_pnl, exit_fee)
+    fill_info = {
+        "levels_consumed": fill.levels_consumed,
+        "filled_qty": filled_qty,
+        "fill_price": fill.price,
+        "partial": remaining is not None,
+        "remaining_qty": position.qty,
+    }
+    if remaining is not None:
+        return remaining, None, fill_info
 
     total_net = position.gross_pnl - position.initial_fee - position.exit_fee
     trade = {
@@ -533,8 +760,10 @@ def _apply_exit(
         "return_pct": round(total_net / max(position.initial_notional, 1e-12) * 100.0, 6),
         "exit_reason": reason,
         "partial_exit_fills": position.exit_fills,
+        "entry_levels_consumed": position.entry_levels_consumed,
+        "exit_levels_consumed": position.exit_levels_consumed,
     }
-    return None, trade
+    return None, trade, fill_info
 
 
 def _tamper_test(audit_path: Path) -> Dict[str, Any]:
@@ -586,6 +815,472 @@ def _trade_summary(trades: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class PaperConfig:
+    coin: str
+    strategy_id: str
+    equity: float
+    duration: float
+    poll_sec: float
+    context_sec: float
+    lookback_sec: float
+    max_hold_sec: float
+    fee_bps: float
+    horizon_days: float
+    stale_action_sec: float
+    book_freshness_sec: float
+    context_stale_sec: float
+    out_dir: Path
+
+
+class PaperSession:
+    """Deterministic, injectable paper-session loop.
+
+    ``client`` supplies books and context.  ``clock`` and ``sleep`` are
+    injectable so fault drills can advance time without real waits.
+    """
+
+    def __init__(
+        self,
+        engine: SidecarEngine,
+        client: Any,
+        cfg: PaperConfig,
+        ticks_path: Path,
+        *,
+        clock: Any = time.time,
+        sleep: Any = time.sleep,
+    ) -> None:
+        self.engine = engine
+        self.client = client
+        self.cfg = cfg
+        self.ticks_path = ticks_path
+        self.clock = clock
+        self.sleep = sleep
+        self.broker = PaperBroker(cash=cfg.equity)
+        self.history: List[Tuple[float, float]] = []
+        self.ticks: List[Dict[str, Any]] = []
+        self.trades: List[Dict[str, Any]] = []
+        self.equity_curve: List[float] = []
+        self.pending_action: Optional[Dict[str, Any]] = None
+        self.last_context: Optional[MarketContext] = None
+        self.last_context_at = 0.0
+        self.last_exchange_time_ms = 0
+        self.last_exchange_advance_at = 0.0
+        self.last_progress = 0.0
+        self.error: Optional[str] = None
+        self.tick_index = 0
+        self.context_errors = 0
+        self.stale_context_ticks = 0
+        self.pending_expired = 0
+        self.stale_book_ticks = 0
+        self.started_at = 0.0
+        self.ended_at = 0.0
+
+    def _record(self, ticks_file: Any, record: Dict[str, Any]) -> None:
+        self.ticks.append(record)
+        ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
+        ticks_file.flush()
+
+    def run(self) -> None:
+        self.started_at = self.clock()
+        self.last_progress = self.started_at
+        deadline = self.started_at + self.cfg.duration
+        with open(self.ticks_path, "w", encoding="utf-8") as ticks_file:
+            try:
+                while self.clock() < deadline:
+                    tick_started = self.clock()
+                    self._tick(ticks_file)
+                    self.sleep(max(0.0, self.cfg.poll_sec - (self.clock() - tick_started)))
+                self._close_at_end()
+            except Exception as exc:
+                self.error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self.ended_at = self.clock()
+
+    def _tick(self, ticks_file: Any) -> None:
+        self.tick_index += 1
+        try:
+            book = self.client.fetch_book(self.cfg.coin)
+        except Exception as exc:
+            self._record(
+                ticks_file,
+                {
+                    "seq": self.tick_index,
+                    "local_ts": _local_iso(self.clock()),
+                    "utc_ts": _utc_iso(self.clock()),
+                    "error": f"book_fetch: {exc}",
+                },
+            )
+            return
+
+        if book.exchange_time_ms < self.last_exchange_time_ms:
+            self._record(
+                ticks_file,
+                {
+                    "seq": self.tick_index,
+                    "local_ts": _local_iso(book.received_at),
+                    "utc_ts": _utc_iso(book.received_at),
+                    "error": "out_of_order_book",
+                    "exchange_time_ms": book.exchange_time_ms,
+                },
+            )
+            return
+
+        if book.exchange_time_ms == self.last_exchange_time_ms:
+            frozen_for = book.received_at - self.last_exchange_advance_at
+            if frozen_for > self.cfg.book_freshness_sec:
+                self.stale_book_ticks += 1
+                self._record(
+                    ticks_file,
+                    {
+                        "seq": self.tick_index,
+                        "local_ts": _local_iso(book.received_at),
+                        "utc_ts": _utc_iso(book.received_at),
+                        "error": "stale_frozen_book",
+                        "exchange_time_ms": book.exchange_time_ms,
+                        "frozen_for_sec": round(frozen_for, 3),
+                        "book_freshness_sec": self.cfg.book_freshness_sec,
+                    },
+                )
+                return
+        else:
+            self.last_exchange_time_ms = book.exchange_time_ms
+            self.last_exchange_advance_at = book.received_at
+
+        self.history.append((book.received_at, book.mid))
+
+        context_error: Optional[str] = None
+        context_latency_ms: Optional[float] = None
+        if self.last_context is None or book.received_at - self.last_context_at >= self.cfg.context_sec:
+            try:
+                self.last_context = self.client.fetch_context(self.cfg.coin)
+                self.last_context_at = book.received_at
+                context_latency_ms = self.last_context.latency_ms
+            except Exception as exc:
+                context_error = f"{type(exc).__name__}: {exc}"
+                self.context_errors += 1
+                if self.last_context is None:
+                    raise RuntimeError(f"initial market context failed: {exc}") from exc
+        context_age = (
+            book.received_at - self.last_context_at if self.last_context is not None else None
+        )
+        context_stale = context_age is not None and context_age > self.cfg.context_stale_sec
+        if context_stale:
+            self.stale_context_ticks += 1
+        stress_mult = self.last_context.stress_mult if self.last_context is not None else 1.0
+
+        confirmed_equity, unrealized = _snapshot(
+            self.engine,
+            self.broker,
+            book,
+            self.cfg.coin,
+            self.cfg.strategy_id,
+            stress_mult,
+            self.cfg.horizon_days,
+            book.received_at,
+        )
+        self.equity_curve.append(confirmed_equity)
+
+        action_record: Dict[str, Any] = {}
+        pending_expired = False
+        if self.pending_action is not None:
+            age = book.received_at - self.pending_action["decision_ts"]
+            if self.pending_action["kind"] == "entry" and age > self.cfg.stale_action_sec:
+                pending_expired = True
+                self.pending_expired += 1
+                action_record = {
+                    "kind": "entry",
+                    "action": "EXPIRED",
+                    "reason": "STALE_PENDING_ACTION",
+                    "age_sec": round(age, 3),
+                }
+                self.pending_action = None
+            elif self.pending_action["kind"] == "entry":
+                if self.broker.position is None:
+                    decision = self.engine.handle(
+                        "/evaluate",
+                        {
+                            "intent": {
+                                "strategy_id": self.cfg.strategy_id,
+                                "asset": self.cfg.coin,
+                                "venue": "hyperliquid",
+                                "collateral": "USDC",
+                                "side": self.pending_action["side"],
+                                "desired_notional": self.engine.core.sleeves[
+                                    self.cfg.strategy_id
+                                ].equity,
+                                "horizon_days": self.cfg.horizon_days,
+                            }
+                        },
+                        now=book.received_at,
+                    )[1]
+                    action_record = {
+                        "kind": "entry",
+                        "action": decision["action"],
+                        "reason": decision["reason"],
+                        "s_price": decision["s_price"],
+                        "s_struct": decision["s_struct"],
+                        "approved_notional": decision["approved_notional"],
+                        "age_sec": round(age, 3),
+                    }
+                    if decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
+                        position = _apply_entry(
+                            self.engine,
+                            self.broker,
+                            book,
+                            decision,
+                            self.pending_action["side"],
+                            self.pending_action["decision_mid"],
+                            self.cfg.coin,
+                            self.cfg.strategy_id,
+                            self.cfg.fee_bps / 10_000.0,
+                            self.cfg.horizon_days,
+                        )
+                        action_record["levels_consumed"] = (
+                            position.entry_levels_consumed if position is not None else None
+                        )
+                        action_record["filled_notional"] = (
+                            position.initial_notional if position is not None else 0.0
+                        )
+                self.pending_action = None
+            else:
+                stale_delay = age if age > self.cfg.stale_action_sec else 0.0
+                # An exit is a risk-reduction action: measure its execution
+                # cost against the book that is actually available now, and
+                # record the delay separately.  This avoids a false
+                # Reality-Gap Canary caused solely by the wait for the next
+                # book after an outage.
+                decision_mid = book.mid
+                if self.broker.position is not None:
+                    exit_side = (
+                        "short" if self.broker.position.side == "long" else "long"
+                    )
+                    decision = self.engine.handle(
+                        "/evaluate",
+                        {
+                            "intent": {
+                                "strategy_id": self.cfg.strategy_id,
+                                "asset": self.cfg.coin,
+                                "venue": "hyperliquid",
+                                "collateral": "USDC",
+                                "side": exit_side,
+                                "desired_notional": self.broker.position.qty * book.mid,
+                                "horizon_days": self.cfg.horizon_days,
+                                "reduce_only": True,
+                            }
+                        },
+                        now=book.received_at,
+                    )[1]
+                    action_record = {
+                        "kind": "exit",
+                        "action": decision["action"],
+                        "reason": decision["reason"],
+                        "s_price": decision["s_price"],
+                        "s_struct": decision["s_struct"],
+                        "approved_notional": decision["approved_notional"],
+                        "exit_reason": self.pending_action["exit_reason"],
+                        "age_sec": round(age, 3),
+                        "stale_delay_sec": round(stale_delay, 3),
+                    }
+                    remaining, trade, fill_info = _apply_exit(
+                        self.engine,
+                        self.broker,
+                        book,
+                        decision_mid,
+                        self.cfg.coin,
+                        self.cfg.strategy_id,
+                        self.cfg.fee_bps / 10_000.0,
+                        self.pending_action["exit_reason"],
+                        self.cfg.horizon_days,
+                    )
+                    if fill_info is not None:
+                        action_record["levels_consumed"] = fill_info["levels_consumed"]
+                        action_record["filled_qty"] = fill_info["filled_qty"]
+                        action_record["partial"] = fill_info["partial"]
+                        action_record["remaining_qty"] = fill_info["remaining_qty"]
+                    if trade is not None:
+                        self.trades.append(trade)
+                    if remaining is not None:
+                        self.pending_action = {
+                            **self.pending_action,
+                            "decision_mid": book.mid,
+                            "decision_ts": book.received_at,
+                            "partial": True,
+                        }
+                    else:
+                        self.pending_action = None
+                else:
+                    self.pending_action = None
+
+        momentum = momentum_bps(self.history, self.cfg.lookback_sec)
+        threshold_bps = 2.0 * self.cfg.fee_bps + book.spread_bps
+        if self.pending_action is None:
+            if self.broker.position is not None:
+                if momentum is not None and (
+                    (self.broker.position.side == "long" and momentum < 0.0)
+                    or (self.broker.position.side == "short" and momentum > 0.0)
+                ):
+                    self.pending_action = {
+                        "kind": "exit",
+                        "exit_reason": "MOMENTUM_FLIP",
+                        "decision_mid": book.mid,
+                        "decision_ts": book.received_at,
+                    }
+                elif book.received_at - self.broker.position.entry_ts >= self.cfg.max_hold_sec:
+                    self.pending_action = {
+                        "kind": "exit",
+                        "exit_reason": "MAX_HOLD",
+                        "decision_mid": book.mid,
+                        "decision_ts": book.received_at,
+                    }
+            elif momentum is not None and abs(momentum) >= threshold_bps:
+                self.pending_action = {
+                    "kind": "entry",
+                    "side": "long" if momentum > 0.0 else "short",
+                    "decision_mid": book.mid,
+                    "decision_ts": book.received_at,
+                }
+
+        sleeve = self.engine.core.sleeves[self.cfg.strategy_id]
+        record = {
+            "seq": self.tick_index,
+            "local_ts": _local_iso(book.received_at),
+            "utc_ts": _utc_iso(book.received_at),
+            "exchange_time_ms": book.exchange_time_ms,
+            "exchange_clock_skew_ms": round(
+                book.exchange_time_ms - book.received_at * 1000.0, 3
+            ),
+            "book_latency_ms": round(book.latency_ms, 3),
+            "context_latency_ms": round(context_latency_ms, 3)
+            if context_latency_ms is not None
+            else None,
+            "bid": book.bid,
+            "ask": book.ask,
+            "mid": book.mid,
+            "spread_bps": round(book.spread_bps, 6),
+            "market_stress_mult": stress_mult,
+            "context_error": context_error,
+            "context_age_sec": round(context_age, 3) if context_age is not None else None,
+            "context_stale": context_stale,
+            "funding_hourly": self.last_context.funding_hourly
+            if self.last_context is not None
+            else None,
+            "oi_to_volume": self.last_context.oi_to_volume
+            if self.last_context is not None
+            else None,
+            "confirmed_equity": round(confirmed_equity, 8),
+            "broker_cash": round(self.broker.cash, 8),
+            "unrealized_pnl": round(unrealized, 8),
+            "sleeve_equity": round(sleeve.equity, 8),
+            "sleeve_canary": sleeve.in_canary,
+            "open_position_side": self.broker.position.side
+            if self.broker.position is not None
+            else None,
+            "position_qty": round(self.broker.position.qty, 12)
+            if self.broker.position is not None
+            else 0.0,
+            "momentum_bps": round(momentum, 6) if momentum is not None else None,
+            "entry_threshold_bps": round(threshold_bps, 6),
+            "sigma_eff": round(
+                self.engine.core.sigma_eff(self.cfg.coin, self.cfg.horizon_days), 10
+            ),
+            "action": action_record,
+            "pending_action": self.pending_action,
+            "pending_expired": pending_expired,
+            "http_requests": getattr(self.client, "request_count", None),
+            "http_retries": getattr(self.client, "retry_count", None),
+            "http_reconnects": getattr(self.client, "reconnect_count", None),
+        }
+        self._record(ticks_file, record)
+
+        if book.received_at - self.last_progress >= 30.0:
+            self.last_progress = book.received_at
+            print(
+                f"[paper] {_local_iso(book.received_at)} "
+                f"mid={book.mid:.2f} spread={book.spread_bps:.3f}bps "
+                f"stress={stress_mult:.3f} equity={confirmed_equity:.2f} "
+                f"position={self.broker.position.side if self.broker.position else 'flat'} "
+                f"trades={len(self.trades)}",
+                flush=True,
+            )
+
+    def _close_at_end(self) -> None:
+        if self.broker.position is None:
+            return
+        try:
+            final_book = self.client.fetch_book(self.cfg.coin)
+            stress_mult = (
+                self.last_context.stress_mult if self.last_context is not None else 1.0
+            )
+            _snapshot(
+                self.engine,
+                self.broker,
+                final_book,
+                self.cfg.coin,
+                self.cfg.strategy_id,
+                stress_mult,
+                self.cfg.horizon_days,
+                final_book.received_at,
+            )
+            exit_side = "short" if self.broker.position.side == "long" else "long"
+            self.engine.handle(
+                "/evaluate",
+                {
+                    "intent": {
+                        "strategy_id": self.cfg.strategy_id,
+                        "asset": self.cfg.coin,
+                        "venue": "hyperliquid",
+                        "collateral": "USDC",
+                        "side": exit_side,
+                        "desired_notional": self.broker.position.qty * final_book.mid,
+                        "horizon_days": self.cfg.horizon_days,
+                        "reduce_only": True,
+                    }
+                },
+                now=final_book.received_at,
+            )
+            _, trade, _ = _apply_exit(
+                self.engine,
+                self.broker,
+                final_book,
+                final_book.mid,
+                self.cfg.coin,
+                self.cfg.strategy_id,
+                self.cfg.fee_bps / 10_000.0,
+                "END_OF_RUN",
+                self.cfg.horizon_days,
+            )
+            if trade is not None:
+                self.trades.append(trade)
+            _snapshot(
+                self.engine,
+                self.broker,
+                final_book,
+                self.cfg.coin,
+                self.cfg.strategy_id,
+                stress_mult,
+                self.cfg.horizon_days,
+                final_book.received_at,
+            )
+            self.equity_curve.append(self.broker.confirmed_equity(final_book.mid))
+        except Exception as exc:
+            self.error = f"end_of_run_close_failed: {exc}"
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
 def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
     if not args.coin.strip() or not args.strategy_id.strip():
         raise ValueError("coin and strategy_id must be non-empty")
@@ -599,6 +1294,14 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         raise ValueError("fee_bps must be finite and non-negative")
     if args.seed_days < 30 or args.timeout_sec <= 0.0:
         raise ValueError("seed_days must be at least 30 and timeout_sec must be positive")
+    if args.horizon_days <= 0.0 or not math.isfinite(args.horizon_days):
+        raise ValueError("horizon_days must be positive and finite")
+    if args.stale_action_sec <= 0.0 or args.book_freshness_sec <= 0.0:
+        raise ValueError("stale_action_sec and book_freshness_sec must be positive")
+    if args.context_stale_sec <= 0.0:
+        raise ValueError("context_stale_sec must be positive")
+    if args.max_retries < 0 or args.backoff_base_sec <= 0.0 or args.backoff_max_sec <= 0.0:
+        raise ValueError("retry and backoff parameters must be non-negative and positive")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     state_path = out_dir / "state.json"
@@ -610,359 +1313,138 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
             f"{out_dir} already contains a paper run; choose a fresh --out-dir"
         )
 
-    client = HyperliquidPublicClient(timeout_sec=args.timeout_sec)
+    client = HyperliquidPublicClient(
+        timeout_sec=args.timeout_sec,
+        max_retries=args.max_retries,
+        base_backoff_sec=args.backoff_base_sec,
+        max_backoff_sec=args.backoff_max_sec,
+    )
     status = client.fetch_status()
     if status.get("specialStatuses"):
         raise RuntimeError(f"Hyperliquid reports a special exchange status: {status}")
     candles, candle_latency_ms = client.fetch_daily_candles(args.coin, days=args.seed_days)
 
     engine = SidecarEngine(state_path, audit_path)
-    daily_returns = _seed_volatility(engine, candles, args.coin)
-    engine.handle(
+    seed_now = time.time()
+    daily_returns = _seed_volatility(engine, candles, args.coin, seed_now)
+    code, payload = engine.handle(
         "/register_sleeve",
-        {
-            "strategy_id": args.strategy_id,
-            "equity": args.equity,
-            "now": time.time(),
-        },
+        {"strategy_id": args.strategy_id, "equity": args.equity},
+        now=seed_now,
     )
+    if code != 200:
+        raise RuntimeError(f"sleeve registration rejected: {payload}")
 
-    started_at = time.time()
-    deadline = started_at + args.duration
-    fee_rate = args.fee_bps / 10_000.0
-    history: List[Tuple[float, float]] = []
-    ticks: List[Dict[str, Any]] = []
-    trades: List[Dict[str, Any]] = []
-    equity_curve: List[float] = []
-    position: Optional[PaperPosition] = None
-    pending_action: Optional[Dict[str, Any]] = None
-    last_context: Optional[MarketContext] = None
-    last_context_at = 0.0
-    last_exchange_time_ms = 0
-    last_progress = 0.0
-    error: Optional[str] = None
-    tick_index = 0
-
-    with open(ticks_path, "w", encoding="utf-8") as ticks_file:
-        try:
-            while time.time() < deadline:
-                tick_index += 1
-                tick_started = time.time()
-                try:
-                    book = client.fetch_book(args.coin)
-                except Exception as exc:
-                    record = {
-                        "seq": tick_index,
-                        "local_ts": _local_iso(time.time()),
-                        "utc_ts": _utc_iso(time.time()),
-                        "error": f"book_fetch: {exc}",
-                    }
-                    ticks.append(record)
-                    ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
-                    ticks_file.flush()
-                    time.sleep(max(0.0, args.poll_sec - (time.time() - tick_started)))
-                    continue
-
-                if book.exchange_time_ms < last_exchange_time_ms:
-                    record = {
-                        "seq": tick_index,
-                        "local_ts": _local_iso(book.received_at),
-                        "utc_ts": _utc_iso(book.received_at),
-                        "error": "out_of_order_book",
-                        "exchange_time_ms": book.exchange_time_ms,
-                    }
-                    ticks.append(record)
-                    ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
-                    ticks_file.flush()
-                    time.sleep(max(0.0, args.poll_sec - (time.time() - tick_started)))
-                    continue
-                last_exchange_time_ms = book.exchange_time_ms
-                history.append((book.received_at, book.mid))
-
-                if last_context is None or book.received_at - last_context_at >= args.context_sec:
-                    try:
-                        last_context = client.fetch_context(args.coin)
-                        last_context_at = book.received_at
-                    except Exception as exc:
-                        if last_context is None:
-                            raise RuntimeError(f"initial market context failed: {exc}") from exc
-                stress_mult = last_context.stress_mult if last_context is not None else 1.0
-                confirmed_equity, unrealized = _snapshot(
-                    engine,
-                    book,
-                    position,
-                    args.coin,
-                    args.strategy_id,
-                    stress_mult,
-                )
-                equity_curve.append(confirmed_equity)
-
-                action_record: Dict[str, Any] = {}
-                if pending_action is not None:
-                    if pending_action["kind"] == "entry":
-                        if position is None:
-                            decision = engine.handle(
-                                "/evaluate",
-                                {
-                                    "now": book.received_at,
-                                    "intent": {
-                                        "strategy_id": args.strategy_id,
-                                        "asset": args.coin,
-                                        "venue": "hyperliquid",
-                                        "collateral": "USDC",
-                                        "side": pending_action["side"],
-                                        "desired_notional": engine.core.sleeves[args.strategy_id].equity,
-                                        "horizon_days": 1.0,
-                                    },
-                                },
-                            )[1]
-                            action_record = {
-                                "kind": "entry",
-                                "action": decision["action"],
-                                "reason": decision["reason"],
-                                "s_price": decision["s_price"],
-                                "s_struct": decision["s_struct"],
-                                "approved_notional": decision["approved_notional"],
-                            }
-                            if decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
-                                position = _apply_entry(
-                                    engine,
-                                    book,
-                                    decision,
-                                    pending_action["side"],
-                                    pending_action["decision_mid"],
-                                    args.coin,
-                                    args.strategy_id,
-                                    fee_rate,
-                                )
-                    else:
-                        if position is not None:
-                            exit_side = "short" if position.side == "long" else "long"
-                            decision = engine.handle(
-                                "/evaluate",
-                                {
-                                    "now": book.received_at,
-                                    "intent": {
-                                        "strategy_id": args.strategy_id,
-                                        "asset": args.coin,
-                                        "venue": "hyperliquid",
-                                        "collateral": "USDC",
-                                        "side": exit_side,
-                                        "desired_notional": position.qty * book.mid,
-                                        "horizon_days": 1.0,
-                                        "reduce_only": True,
-                                    },
-                                },
-                            )[1]
-                            action_record = {
-                                "kind": "exit",
-                                "action": decision["action"],
-                                "reason": decision["reason"],
-                                "s_price": decision["s_price"],
-                                "s_struct": decision["s_struct"],
-                                "approved_notional": decision["approved_notional"],
-                                "exit_reason": pending_action["exit_reason"],
-                            }
-                            position, trade = _apply_exit(
-                                engine,
-                                book,
-                                position,
-                                pending_action["decision_mid"],
-                                args.coin,
-                                args.strategy_id,
-                                fee_rate,
-                                pending_action["exit_reason"],
-                            )
-                            if trade is not None:
-                                trades.append(trade)
-                    pending_action = None
-
-                momentum = momentum_bps(history, args.lookback_sec)
-                threshold_bps = 2.0 * args.fee_bps + book.spread_bps
-                if pending_action is None:
-                    if position is not None:
-                        if momentum is not None and (
-                            (position.side == "long" and momentum < 0.0)
-                            or (position.side == "short" and momentum > 0.0)
-                        ):
-                            pending_action = {
-                                "kind": "exit",
-                                "exit_reason": "MOMENTUM_FLIP",
-                                "decision_mid": book.mid,
-                                "decision_ts": book.received_at,
-                            }
-                        elif book.received_at - position.entry_ts >= args.max_hold_sec:
-                            pending_action = {
-                                "kind": "exit",
-                                "exit_reason": "MAX_HOLD",
-                                "decision_mid": book.mid,
-                                "decision_ts": book.received_at,
-                            }
-                    elif momentum is not None and abs(momentum) >= threshold_bps:
-                        pending_action = {
-                            "kind": "entry",
-                            "side": "long" if momentum > 0.0 else "short",
-                            "decision_mid": book.mid,
-                            "decision_ts": book.received_at,
-                        }
-
-                sleeve = engine.core.sleeves[args.strategy_id]
-                record = {
-                    "seq": tick_index,
-                    "local_ts": _local_iso(book.received_at),
-                    "utc_ts": _utc_iso(book.received_at),
-                    "exchange_time_ms": book.exchange_time_ms,
-                    "exchange_clock_skew_ms": round(book.exchange_time_ms - book.received_at * 1000.0, 3),
-                    "book_latency_ms": round(book.latency_ms, 3),
-                    "bid": book.bid,
-                    "ask": book.ask,
-                    "mid": book.mid,
-                    "spread_bps": round(book.spread_bps, 6),
-                    "market_stress_mult": stress_mult,
-                    "funding_hourly": last_context.funding_hourly if last_context else None,
-                    "oi_to_volume": last_context.oi_to_volume if last_context else None,
-                    "confirmed_equity": round(confirmed_equity, 8),
-                    "unrealized_pnl": round(unrealized, 8),
-                    "sleeve_equity": round(sleeve.equity, 8),
-                    "sleeve_canary": sleeve.in_canary,
-                    "position_side": position.side if position else None,
-                    "position_qty": round(position.qty, 12) if position else 0.0,
-                    "momentum_bps": round(momentum, 6) if momentum is not None else None,
-                    "entry_threshold_bps": round(threshold_bps, 6),
-                    "sigma_eff": round(engine.core.sigma_eff(args.coin, 1.0), 10),
-                    "action": action_record,
-                    "pending_action": pending_action,
-                }
-                ticks.append(record)
-                ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
-                ticks_file.flush()
-
-                if book.received_at - last_progress >= 30.0:
-                    last_progress = book.received_at
-                    print(
-                        f"[paper] {_local_iso(book.received_at)} "
-                        f"mid={book.mid:.2f} spread={book.spread_bps:.3f}bps "
-                        f"stress={stress_mult:.3f} equity={confirmed_equity:.2f} "
-                        f"position={position.side if position else 'flat'} "
-                        f"trades={len(trades)}",
-                        flush=True,
-                    )
-                time.sleep(max(0.0, args.poll_sec - (time.time() - tick_started)))
-
-            if position is not None:
-                try:
-                    final_book = client.fetch_book(args.coin)
-                    _snapshot(
-                        engine,
-                        final_book,
-                        position,
-                        args.coin,
-                        args.strategy_id,
-                        last_context.stress_mult if last_context else 1.0,
-                    )
-                    decision = engine.handle(
-                        "/evaluate",
-                        {
-                            "now": final_book.received_at,
-                            "intent": {
-                                "strategy_id": args.strategy_id,
-                                "asset": args.coin,
-                                "venue": "hyperliquid",
-                                "collateral": "USDC",
-                                "side": "short" if position.side == "long" else "long",
-                                "desired_notional": position.qty * final_book.mid,
-                                "horizon_days": 1.0,
-                                "reduce_only": True,
-                            },
-                        },
-                    )[1]
-                    position, trade = _apply_exit(
-                        engine,
-                        final_book,
-                        position,
-                        final_book.mid,
-                        args.coin,
-                        args.strategy_id,
-                        fee_rate,
-                        "END_OF_RUN",
-                    )
-                    if trade is not None:
-                        trades.append(trade)
-                    _snapshot(
-                        engine,
-                        final_book,
-                        position,
-                        args.coin,
-                        args.strategy_id,
-                        last_context.stress_mult if last_context else 1.0,
-                    )
-                    equity_curve.append(engine.core.sleeves[args.strategy_id].equity)
-                except Exception as exc:
-                    error = f"end_of_run_close_failed: {exc}"
-        except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
-        finally:
-            ended_at = time.time()
+    cfg = PaperConfig(
+        coin=args.coin,
+        strategy_id=args.strategy_id,
+        equity=args.equity,
+        duration=args.duration,
+        poll_sec=args.poll_sec,
+        context_sec=args.context_sec,
+        lookback_sec=args.lookback_sec,
+        max_hold_sec=args.max_hold_sec,
+        fee_bps=args.fee_bps,
+        horizon_days=args.horizon_days,
+        stale_action_sec=args.stale_action_sec,
+        book_freshness_sec=args.book_freshness_sec,
+        context_stale_sec=args.context_stale_sec,
+        out_dir=out_dir,
+    )
+    session = PaperSession(engine, client, cfg, ticks_path)
+    session.run()
 
     report = analyze_audit_log(audit_path)
     print_report(report)
     tamper_result = _tamper_test(audit_path)
     sleeve = engine.core.sleeves[args.strategy_id]
-    spread_values = [tick["spread_bps"] for tick in ticks if "spread_bps" in tick]
-    latency_values = [tick["book_latency_ms"] for tick in ticks if "book_latency_ms" in tick]
-    stress_values = [tick["market_stress_mult"] for tick in ticks if "market_stress_mult" in tick]
-    sigma_values = [tick["sigma_eff"] for tick in ticks if "sigma_eff" in tick]
-    s_price_values = [
+    spread_values = [tick["spread_bps"] for tick in session.ticks if "spread_bps" in tick]
+    latency_values = [
+        tick["book_latency_ms"] for tick in session.ticks if "book_latency_ms" in tick
+    ]
+    context_latency_values = [
+        tick["context_latency_ms"]
+        for tick in session.ticks
+        if tick.get("context_latency_ms") is not None
+    ]
+    context_age_values = [
+        tick["context_age_sec"]
+        for tick in session.ticks
+        if tick.get("context_age_sec") is not None
+    ]
+    stress_values = [
+        tick["market_stress_mult"]
+        for tick in session.ticks
+        if "market_stress_mult" in tick
+    ]
+    sigma_values = [tick["sigma_eff"] for tick in session.ticks if "sigma_eff" in tick]
+    entry_s_price = [
         tick["action"]["s_price"]
-        for tick in ticks
-        if tick.get("action") and isinstance(tick["action"].get("s_price"), (int, float))
+        for tick in session.ticks
+        if tick.get("action", {}).get("kind") == "entry"
+        and "s_price" in tick.get("action", {})
+    ]
+    exit_s_price = [
+        tick["action"]["s_price"]
+        for tick in session.ticks
+        if tick.get("action", {}).get("kind") == "exit"
+        and "s_price" in tick.get("action", {})
     ]
     s_struct_values = [
         tick["action"]["s_struct"]
-        for tick in ticks
+        for tick in session.ticks
         if tick.get("action") and isinstance(tick["action"].get("s_struct"), (int, float))
     ]
     open_position = None
-    if position is not None:
-        open_position = asdict(position)
-        open_position["entry_ts_local"] = _local_iso(position.entry_ts)
+    if session.broker.position is not None:
+        open_position = asdict(session.broker.position)
+        open_position["entry_ts_local"] = _local_iso(session.broker.position.entry_ts)
+    last_mid = session.ticks[-1]["mid"] if session.ticks else None
 
     summary = {
         "run": {
-            "started_local": _local_iso(started_at),
-            "started_utc": _utc_iso(started_at),
-            "ended_local": _local_iso(ended_at),
-            "ended_utc": _utc_iso(ended_at),
-            "requested_duration_sec": args.duration,
-            "actual_duration_sec": round(ended_at - started_at, 3),
-            "coin": args.coin,
-            "strategy_id": args.strategy_id,
+            "started_local": _local_iso(session.started_at),
+            "started_utc": _utc_iso(session.started_at),
+            "ended_local": _local_iso(session.ended_at),
+            "ended_utc": _utc_iso(session.ended_at),
+            "requested_duration_sec": cfg.duration,
+            "actual_duration_sec": round(session.ended_at - session.started_at, 3),
+            "coin": cfg.coin,
+            "strategy_id": cfg.strategy_id,
             "venue": "hyperliquid",
             "collateral": "USDC",
             "endpoint": INFO_URL,
             "public_read_only": True,
             "private_keys_used": False,
             "real_orders_placed": False,
-            "error": error,
+            "error": session.error,
         },
         "initialization": {
             "closed_daily_candles": len(candles),
             "daily_returns": len(daily_returns),
             "candle_latency_ms": round(candle_latency_ms, 3),
+            "seed_via": "sidecar /seed_returns",
             "exchange_status": status,
             "sigma_fast": round(engine.core.vols[args.coin].sigma_fast, 10),
             "sigma_slow": round(engine.core.vols[args.coin].sigma_slow, 10),
         },
         "config": asdict(engine.core.cfg),
         "paper_assumptions": {
-            "taker_fee_bps_per_side": args.fee_bps,
-            "lookback_sec": args.lookback_sec,
-            "max_hold_sec": args.max_hold_sec,
-            "poll_sec": args.poll_sec,
-            "context_refresh_sec": args.context_sec,
-            "horizon_days": 1.0,
-            "fill_model": "displayed L2 book VWAP; partial fill when displayed depth is insufficient",
+            "taker_fee_bps_per_side": cfg.fee_bps,
+            "lookback_sec": cfg.lookback_sec,
+            "max_hold_sec": cfg.max_hold_sec,
+            "poll_sec": cfg.poll_sec,
+            "context_refresh_sec": cfg.context_sec,
+            "horizon_days": cfg.horizon_days,
+            "stale_action_sec": cfg.stale_action_sec,
+            "book_freshness_sec": cfg.book_freshness_sec,
+            "context_stale_sec": cfg.context_stale_sec,
+            "fill_model": (
+                "displayed L2 book VWAP; exits walk by target quantity; "
+                "partial exits retry on subsequent ticks"
+            ),
             "funding_payments": "not simulated",
+            "broker_ledger": "independent cash ledger updated only by paper fills, fees, and injected drift",
             "stress_neutral_fields": {
                 "spread_vs_normal": 1.0,
                 "liq_wall_dist_pct": 0.15,
@@ -971,14 +1453,24 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         "market": {
             "spread_bps": _stats(spread_values),
             "book_latency_ms": _stats(latency_values),
+            "context_latency_ms": _stats(context_latency_values),
+            "context_age_sec": _stats(context_age_values),
             "market_stress_mult": _stats(stress_values),
-            "last_context": asdict(last_context) if last_context is not None else None,
+            "context_errors": session.context_errors,
+            "stale_context_ticks": session.stale_context_ticks,
+            "last_context": asdict(session.last_context)
+            if session.last_context is not None
+            else None,
         },
         "risk": {
             "sigma_eff": _stats(sigma_values),
-            "s_price_on_decisions": _stats(s_price_values),
+            "s_price_entry_decisions": _stats(entry_s_price),
+            "s_price_exit_decisions": _stats(exit_s_price),
+            "s_price_on_decisions": _stats(entry_s_price + exit_s_price),
             "s_struct_on_decisions": _stats(s_struct_values),
-            "ticks": len(ticks),
+            "ticks": len(session.ticks),
+            "stale_book_ticks": session.stale_book_ticks,
+            "pending_expired": session.pending_expired,
             "canary_events": report.canary_triggers,
             "stale_rejects": report.stale_rejects,
             "recon_halts": report.recon_halts,
@@ -986,11 +1478,40 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
             "final_canary": sleeve.in_canary,
             "final_floor": round(sleeve.floor, 8),
         },
+        "broker": {
+            "independent": True,
+            "cash": round(session.broker.cash, 8),
+            "drift_total": round(session.broker.drift_total, 8),
+            "confirmed_equity": round(
+                session.broker.confirmed_equity(last_mid), 8
+            )
+            if last_mid is not None
+            else None,
+            "core_sleeve_equity": round(sleeve.equity, 8),
+            "ledger_gap": round(session.broker.cash - sleeve.equity, 8),
+            "recon_mismatch": engine.core.recon_mismatch,
+        },
+        "http": {
+            "requests": client.request_count,
+            "retries": client.retry_count,
+            "reconnects": client.reconnect_count,
+            "last_latency_ms": round(client.last_latency_ms, 3),
+            "connection_reuse": True,
+            "max_retries": args.max_retries,
+            "backoff_base_sec": args.backoff_base_sec,
+            "backoff_max_sec": args.backoff_max_sec,
+        },
         "trades": {
-            **_trade_summary(trades),
-            "max_drawdown_pct": round(_max_drawdown(equity_curve) * 100.0, 6),
+            **_trade_summary(session.trades),
+            "max_drawdown_pct": round(_max_drawdown(session.equity_curve) * 100.0, 6),
             "open_position": open_position,
-            "records": trades,
+            "records": session.trades,
+            "entry_levels_consumed": _stats(
+                [trade["entry_levels_consumed"] for trade in session.trades]
+            ),
+            "exit_levels_consumed": _stats(
+                [trade["exit_levels_consumed"] for trade in session.trades]
+            ),
         },
         "forensics": asdict(report),
         "tamper_test": tamper_result,
@@ -1001,13 +1522,12 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
             "summary": str(summary_path),
         },
     }
-    summary_path.write_text(
-        json.dumps(_json_safe(summary), indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
+    _atomic_write_text(
+        summary_path, json.dumps(_json_safe(summary), indent=2, allow_nan=False) + "\n"
     )
     print(f"Saved paper-run summary to {summary_path}", flush=True)
-    if error is not None:
-        raise RuntimeError(error)
+    if session.error is not None:
+        raise RuntimeError(session.error)
     return summary
 
 
@@ -1024,9 +1544,16 @@ def main() -> None:
     parser.add_argument("--lookback-sec", type=float, default=300.0)
     parser.add_argument("--max-hold-sec", type=float, default=120.0)
     parser.add_argument("--fee-bps", type=float, default=5.0)
+    parser.add_argument("--horizon-days", type=float, default=1.0)
     parser.add_argument("--seed-days", type=int, default=130)
     parser.add_argument("--timeout-sec", type=float, default=10.0)
-    parser.add_argument("--out-dir", default="live_run")
+    parser.add_argument("--stale-action-sec", type=float, default=10.0)
+    parser.add_argument("--book-freshness-sec", type=float, default=5.0)
+    parser.add_argument("--context-stale-sec", type=float, default=60.0)
+    parser.add_argument("--max-retries", type=int, default=3)
+    parser.add_argument("--backoff-base-sec", type=float, default=0.5)
+    parser.add_argument("--backoff-max-sec", type=float, default=8.0)
+    parser.add_argument("--out-dir", default="live_run_v2")
     args = parser.parse_args()
     run_paper_session(args)
 

@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import json
+import threading
 import tempfile
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from forensics import analyze_audit_log
 from hyperliquid_paper import (
     BookSnapshot,
+    HyperliquidPublicClient,
+    MarketContext,
+    PaperConfig,
+    PaperBroker,
+    PaperSession,
     _apply_entry,
     _apply_exit,
+    _snapshot,
     momentum_bps,
     simulate_market_fill,
+    simulate_market_fill_by_qty,
 )
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import SidecarEngine
@@ -584,6 +593,12 @@ def test_synthetic_book_fills_and_momentum() -> None:
     assert abs(fill.price - 201.0 / fill.qty) < 1e-12
     assert abs(fill.notional - 201.0) < 1e-12
     assert simulate_market_fill([], "long", 100.0).filled is False
+    by_qty = simulate_market_fill_by_qty([(100.0, 0.5), (101.0, 1.0)], "long", 1.2)
+    assert by_qty.filled is True and by_qty.partial is False
+    assert abs(by_qty.qty - 1.2) < 1e-12
+    assert abs(by_qty.price - (0.5 * 100.0 + 0.7 * 101.0) / 1.2) < 1e-12
+    assert by_qty.levels_consumed == 2
+    assert simulate_market_fill_by_qty([], "long", 1.0).filled is False
     assert abs(momentum_bps([(0.0, 100.0), (10.0, 100.5), (20.0, 101.0)], 10.0) - 49.7512) < 1e-3
     assert momentum_bps([(0.0, 100.0)], 10.0) is None
 
@@ -593,17 +608,18 @@ def test_paper_entry_exit_accounting() -> None:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
         engine = SidecarEngine(state_path, audit_path)
-        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
         engine.handle(
             "/snapshot",
             {
-                "timestamp": 1000.0,
                 "total_equity": 10000.0,
                 "positions": [],
                 "asset_daily_returns": {"BTC": 0.04},
                 "market_stress_mult": 1.0,
             },
+            now=1000.0,
         )
+        broker = PaperBroker(cash=10000.0)
         entry_book = BookSnapshot(
             coin="BTC",
             exchange_time_ms=1_001_000,
@@ -619,7 +635,6 @@ def test_paper_entry_exit_accounting() -> None:
         decision = engine.handle(
             "/evaluate",
             {
-                "now": 1001.0,
                 "intent": {
                     "strategy_id": "A",
                     "asset": "BTC",
@@ -630,13 +645,17 @@ def test_paper_entry_exit_accounting() -> None:
                     "horizon_days": 1.0,
                 },
             },
+            now=1001.0,
         )[1]
         position = _apply_entry(
-            engine, entry_book, decision, "long", 100.05, "BTC", "A", 0.0005
+            engine, broker, entry_book, decision, "long", 100.05, "BTC", "A", 0.0005, 1.0
         )
         assert position is not None
+        assert broker.position is position
         assert position.entry_price == 100.1
         assert abs(position.initial_fee - position.initial_notional * 0.0005) < 1e-12
+        assert position.entry_levels_consumed == 1
+        assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
 
         exit_book = BookSnapshot(
             coin="BTC",
@@ -650,18 +669,395 @@ def test_paper_entry_exit_accounting() -> None:
             asks=((101.1, 100.0),),
             latency_ms=1.0,
         )
-        remaining, trade = _apply_exit(
-            engine, exit_book, position, 101.05, "BTC", "A", 0.0005, "TEST"
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, exit_book, 101.05, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None
+        assert broker.position is None
         assert trade is not None
+        assert fill_info is not None and fill_info["levels_consumed"] == 1
         assert trade["gross_pnl"] > 0.0
         assert trade["fees"] > 0.0
         assert trade["partial_exit_fills"] == 1
+        assert trade["entry_levels_consumed"] == 1
+        assert trade["exit_levels_consumed"] == 1
+        assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
         records = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
         exit_fill = [rec for rec in records if rec["event"] == "fill"][-1]
         assert abs(exit_fill["raw_return"] - trade["net_pnl"] / position.initial_notional) < 1e-9
         assert analyze_audit_log(audit_path).chain_valid is True
+
+
+def _paper_book(
+    received_at: float,
+    bid: float,
+    ask: float,
+    bids: tuple,
+    asks: tuple,
+) -> BookSnapshot:
+    return BookSnapshot(
+        coin="BTC",
+        exchange_time_ms=int(received_at * 1000),
+        received_at=received_at,
+        bid=bid,
+        ask=ask,
+        mid=(bid + ask) / 2.0,
+        spread_bps=(ask - bid) / ((bid + ask) / 2.0) * 10_000.0,
+        bids=bids,
+        asks=asks,
+        latency_ms=1.0,
+    )
+
+
+def _paper_engine(tmp: str) -> tuple[SidecarEngine, PaperBroker]:
+    engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+    engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+    engine.handle(
+        "/snapshot",
+        {"total_equity": 10000.0, "positions": [], "asset_daily_returns": {"BTC": 0.04}},
+        now=1000.0,
+    )
+    return engine, PaperBroker(cash=10000.0)
+
+
+def _open_short(engine: SidecarEngine, broker: PaperBroker, book: BookSnapshot) -> None:
+    decision = engine.handle(
+        "/evaluate",
+        {
+            "intent": {
+                "strategy_id": "A",
+                "asset": "BTC",
+                "venue": "hyperliquid",
+                "collateral": "USDC",
+                "side": "short",
+                "desired_notional": 1000.0,
+                "horizon_days": 1.0,
+            }
+        },
+        now=book.received_at,
+    )[1]
+    assert decision["action"] in ("ALLOW", "RESIZE", "CANARY")
+    position = _apply_entry(
+        engine, broker, book, decision, "short", book.mid, "BTC", "A", 0.0005, 1.0
+    )
+    assert position is not None and abs(position.qty - 10.0) < 1e-12
+
+
+def test_paper_short_exit_uses_target_quantity_without_dust() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+
+        # A higher-priced, multi-level ask book.  Sizing by best-level notional
+        # would leave residual short dust; sizing by target quantity must not.
+        exit_book = _paper_book(
+            1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 4.0), (102.0, 10.0))
+        )
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, exit_book, exit_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is None
+        assert broker.position is None
+        assert trade is not None
+        assert fill_info is not None
+        assert abs(fill_info["filled_qty"] - 10.0) < 1e-12
+        assert fill_info["levels_consumed"] == 2
+        assert trade["exit_levels_consumed"] == 2
+        assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
+
+
+def test_paper_thin_book_partial_exit_retries_across_ticks() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+
+        thin_book = _paper_book(1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 3.0),))
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, thin_book, thin_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is not None and trade is None
+        assert fill_info is not None and fill_info["partial"] is True
+        assert abs(broker.position.qty - 7.0) < 1e-12
+        assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
+
+        deep_book = _paper_book(1003.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 10.0),))
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, deep_book, deep_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is None and broker.position is None
+        assert trade is not None
+        assert trade["partial_exit_fills"] == 2
+        assert trade["exit_levels_consumed"] == 2
+        assert abs(trade["exit_notional"] - (3.0 * 101.0 + 7.0 * 101.0)) < 1e-9
+        assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
+
+
+def test_paper_independent_ledger_triggers_reconciliation_halt() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, broker = _paper_engine(tmp)
+        book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        confirmed, _ = _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, book.received_at)
+        assert abs(confirmed - engine.core.total_equity) < 1e-9
+        assert engine.core.recon_mismatch is False
+
+        # An unrecorded broker cash flow must be detected against the core ledger.
+        broker.apply_drift(-500.0)
+        confirmed, _ = _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, book.received_at + 1)
+        assert abs(confirmed - 9500.0) < 1e-9
+        assert engine.core.recon_mismatch is True
+
+        blocked = engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A", "asset": "BTC", "venue": "hyperliquid",
+                    "collateral": "USDC", "side": "long", "desired_notional": 100.0,
+                }
+            },
+            now=book.received_at + 2,
+        )[1]
+        assert blocked["action"] == "REJECT"
+        assert blocked["reason"] == "RECONCILIATION_MISMATCH_HALT"
+        allowed = engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A", "asset": "BTC", "venue": "hyperliquid",
+                    "collateral": "USDC", "side": "short", "desired_notional": 100.0,
+                    "reduce_only": True,
+                }
+            },
+            now=book.received_at + 2,
+        )[1]
+        assert allowed["action"] == "ALLOW"
+
+
+class _FakeClock:
+    def __init__(self, start: float) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += max(0.0, seconds)
+
+
+class _ScriptedBookClient:
+    def __init__(
+        self,
+        clock: _FakeClock,
+        mids: list[float],
+        *,
+        fail_at: tuple[float, ...] = (),
+        frozen: bool = False,
+    ) -> None:
+        self.clock = clock
+        self.mids = mids
+        self.fail_at = set(fail_at)
+        self.frozen = frozen
+        self.index = 0
+        self.request_count = 0
+        self.retry_count = 0
+        self.reconnect_count = 0
+
+    def fetch_book(self, coin: str) -> BookSnapshot:
+        now = self.clock()
+        if now in self.fail_at:
+            raise ConnectionError("scripted network outage")
+        mid = self.mids[min(self.index, len(self.mids) - 1)]
+        self.index += 1
+        exchange_ms = 1_000_000 if self.frozen else int(now * 1000)
+        return BookSnapshot(
+            coin=coin,
+            exchange_time_ms=exchange_ms,
+            received_at=now,
+            bid=mid - 0.05,
+            ask=mid + 0.05,
+            mid=mid,
+            spread_bps=10.0,
+            bids=((mid - 0.05, 100.0),),
+            asks=((mid + 0.05, 100.0),),
+            latency_ms=1.0,
+        )
+
+    def fetch_context(self, coin: str) -> MarketContext:
+        return MarketContext(
+            coin=coin,
+            received_at=self.clock(),
+            mark_px=100.0,
+            mid_px=100.0,
+            funding_hourly=0.0,
+            abs_funding_annual=0.0,
+            open_interest=1.0,
+            day_notional_volume=1.0,
+            oi_to_volume=1.0,
+            stress_mult=1.0,
+            latency_ms=1.0,
+        )
+
+
+def _paper_config(tmp: str, **overrides: object) -> PaperConfig:
+    values: dict[str, object] = {
+        "coin": "BTC",
+        "strategy_id": "A",
+        "equity": 10000.0,
+        "duration": 6.0,
+        "poll_sec": 1.0,
+        "context_sec": 100.0,
+        "lookback_sec": 1.0,
+        "max_hold_sec": 100.0,
+        "fee_bps": 0.0,
+        "horizon_days": 1.0,
+        "stale_action_sec": 1.0,
+        "book_freshness_sec": 5.0,
+        "context_stale_sec": 100.0,
+        "out_dir": Path(tmp),
+    }
+    values.update(overrides)
+    return PaperConfig(**values)  # type: ignore[arg-type]
+
+
+def test_paper_stale_pending_entry_expires_after_outage() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(
+            clock, [100.0, 101.0, 102.0, 103.0], fail_at=(1002.0, 1003.0, 1004.0)
+        )
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.run()
+        assert session.error is None
+        assert session.pending_expired == 1
+        expired_ticks = [tick for tick in session.ticks if tick.get("pending_expired")]
+        assert len(expired_ticks) == 1
+        assert expired_ticks[0]["action"]["action"] == "EXPIRED"
+        assert expired_ticks[0]["action"]["reason"] == "STALE_PENDING_ACTION"
+        assert expired_ticks[0]["action"]["age_sec"] > 1.0
+        assert not any(
+            tick.get("action", {}).get("kind") == "entry"
+            and tick.get("action", {}).get("action") in ("ALLOW", "RESIZE", "CANARY")
+            for tick in session.ticks
+        )
+
+
+def test_paper_frozen_book_stops_lease_renewal() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(clock, [100.0, 101.0, 102.0, 103.0], frozen=True)
+        engine = SidecarEngine(
+            Path(tmp) / "state.json",
+            Path(tmp) / "audit.jsonl",
+            config=RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04, lease_ttl_sec=1.0),
+        )
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, duration=4.0, book_freshness_sec=0.5),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.run()
+        assert session.error is None
+        assert session.stale_book_ticks == 3
+        assert all(
+            tick.get("error") == "stale_frozen_book"
+            for tick in session.ticks
+            if tick.get("seq", 0) > 1
+        )
+        assert engine.core.last_snapshot_ts == 1000.0
+        blocked = engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A", "asset": "BTC", "venue": "hyperliquid",
+                    "collateral": "USDC", "side": "long", "desired_notional": 100.0,
+                }
+            },
+            now=1003.0,
+        )[1]
+        assert blocked["action"] == "REJECT"
+        assert blocked["reason"] == "STALE_TELEMETRY_LEASE_EXPIRED"
+
+
+class _FlakyInfoHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 0:
+            self.rfile.read(length)
+        self.server.request_count += 1
+        if self.server.fail_first and self.server.request_count == 1:
+            self.send_response(429)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = json.dumps({"status": "ok"}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        return
+
+
+class _FlakyInfoServer(ThreadingHTTPServer):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        self.request_count = 0
+        self.connection_count = 0
+        self.fail_first = True
+
+    def process_request(self, request: object, client_address: object) -> None:
+        self.connection_count += 1
+        super().process_request(request, client_address)
+
+
+def test_paper_http_client_retries_429_and_reuses_connection() -> None:
+    server = _FlakyInfoServer(("127.0.0.1", 0), _FlakyInfoHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = HyperliquidPublicClient(
+            host="127.0.0.1",
+            port=server.server_address[1],
+            path="/info",
+            use_tls=False,
+            timeout_sec=2.0,
+            max_retries=2,
+            base_backoff_sec=0.01,
+            max_backoff_sec=0.05,
+        )
+        status = client.fetch_status()
+        assert status["status"] == "ok"
+        assert client.retry_count == 1
+        assert client.request_count == 1
+        assert client.reconnect_count == 1
+        assert server.connection_count == 2
+
+        client.fetch_status()
+        assert client.request_count == 2
+        assert server.connection_count == 2, "second request should reuse the connection"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
 
 
 def run_hardening_tests() -> None:
@@ -688,6 +1084,12 @@ def run_hardening_tests() -> None:
     test_sidecar_config_requires_snapshot_and_seed_returns_is_audited()
     test_synthetic_book_fills_and_momentum()
     test_paper_entry_exit_accounting()
+    test_paper_short_exit_uses_target_quantity_without_dust()
+    test_paper_thin_book_partial_exit_retries_across_ticks()
+    test_paper_independent_ledger_triggers_reconciliation_halt()
+    test_paper_stale_pending_entry_expires_after_outage()
+    test_paper_frozen_book_stops_lease_renewal()
+    test_paper_http_client_retries_429_and_reuses_connection()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

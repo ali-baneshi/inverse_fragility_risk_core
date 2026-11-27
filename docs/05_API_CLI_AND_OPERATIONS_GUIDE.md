@@ -156,22 +156,23 @@ python3 cli.py forensics audit.jsonl
 ## 6. Live Public-Data Paper Runner (`hyperliquid_paper.py`)
 
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v2
 ```
 
 The runner uses only `POST https://api.hyperliquid.xyz/info` with public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`. It never signs a request, never reads an API key, and never calls an order endpoint.
 
 | Stage | Behavior |
 | :--- | :--- |
-| Volatility seed | 130 recent closed daily candles; close-to-close returns feed `RiskCore.on_snapshot` before sleeve registration. |
-| Live snapshot | Each poll builds a `Position` from the paper position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. |
+| Volatility seed | 130 recent closed daily candles; close-to-close returns are sent through the audited `/seed_returns` route. Seeding updates volatility without renewing the Dead-Man's Lease. |
+| Live snapshot | Each poll builds a `Position` from the independent paper-broker position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. `confirmed_total_equity` is `broker_cash + unrealized`, never read back from `RiskCore.sleeves`. |
 | Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, and neutral `spread_vs_normal` / `liq_wall_dist_pct` inputs. |
-| Decision | A 5-minute momentum probe triggers a `TradeIntent` when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. |
-| Paper fill | Walk displayed L2 levels for a VWAP; allow partial fills when depth is insufficient; long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. |
-| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time. |
-| Exit | Momentum flip, 120-second maximum hold, or end of run; exits are `reduce_only`. If the end-of-run book cannot be fetched, the position stays open and the summary reports it. |
+| Decision | A 5-minute momentum probe triggers a `TradeIntent` when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a conservative floor for the short probe horizon; it is passed explicitly to the core and telemetry. |
+| Paper fill | Walk displayed L2 levels for a VWAP; entries are sized by approved notional, exits by target quantity. Partial exits keep a pending exit active and retry on subsequent ticks. Long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. Entry and exit `levels_consumed` are persisted on trades and tick actions. |
+| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time. A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops lease renewal. A pending entry older than `--stale-action-sec` expires; stale exits refresh their decision reference and still execute as `reduce_only`. |
+| HTTP | `http.client` keeps the TLS connection alive between polls. HTTP 429, 5xx, malformed JSON, and transient network errors retry with exponential backoff (`--max-retries`, `--backoff-base-sec`, `--backoff-max-sec`). Request, retry, and reconnect counts are in the summary. |
+| Exit | Momentum flip, `--max-hold-sec` maximum hold, or end of run; exits are `reduce_only`. If the end-of-run book cannot be fetched or displayed depth is insufficient, the position stays open and the summary reports it. |
 
-Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes `S_price` / `S_struct` statistics on actual decisions, `sigma_eff`, spread and latency distributions, trades, drawdown, the forensics report, and a tamper-copy check.
+Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check.
 
 Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge.
 
