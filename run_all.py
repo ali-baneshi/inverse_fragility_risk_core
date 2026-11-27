@@ -55,7 +55,8 @@ def main() -> None:
     _run_script([py, "cli.py", "xray", "sample_trades.csv", "--trials", "5"], "CLI X-Ray on sample_trades.csv")
     _run_script([py, "reference_bot.py"], "1-Year Dual-Sleeve Reference Bot")
     _check_sidecar_hash_chain()
-    print("\nALL 9 VERIFICATION SUITES PASSED CLEANLY.")
+    _run_script([py, "research/test_research.py"], "Path A Real-Data Research (offline)")
+    print("\nALL 10 VERIFICATION SUITES PASSED CLEANLY.")
 
 
 if __name__ == "__main__":

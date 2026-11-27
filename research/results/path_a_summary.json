@@ -1,0 +1,574 @@
+{
+  "stage1_hypotheses": {
+    "hypotheses": {
+      "trend_convex": "Delayed multi-day trend waves driven by late FOMO and forced capitulation: a Donchian breakout enters after the crowd has confirmed direction and exits on a shorter channel break, accepting frequent small chop losses for infrequent right-tail winners.",
+      "carry_concave": "Delta-neutral perpetual funding harvest: crowded leveraged longs pay a leverage rental while funding stays above round-trip friction; the sleeve steps out when funding decays below the hurdle or turns negative, accepting adverse basis/gap risk on exit."
+    },
+    "trials_M": 18
+  },
+  "stage2_split": {
+    "is_days": 1400,
+    "oos_days": 601,
+    "is_start": "2021-06-05",
+    "is_end": "2025-04-04",
+    "oos_start": "2025-04-05",
+    "oos_end": "2026-11-26",
+    "trials_M": 18
+  },
+  "dataset": {
+    "window_start": "2021-06-05",
+    "window_end": "2026-11-26",
+    "days": 2001,
+    "complete_funding_days": {
+      "BTC": 1265,
+      "ETH": 1265,
+      "SOL": 1265
+    }
+  },
+  "stage3_is": {
+    "trials": 18,
+    "trend_grid": [
+      {
+        "entry_n": 14,
+        "exit_n": 7,
+        "stats": {
+          "n": 26,
+          "mean": 0.030588621663576624,
+          "total": 0.5742909514066437,
+          "win_rate": 0.38461538461538464,
+          "mean_without_top3": -0.018283052456836264,
+          "max_drawdown": 0.4973117292341887
+        },
+        "stress_mean": 0.02918862166357663,
+        "siblings": {
+          "ETH": 0.021447607127829414,
+          "SOL": 0.18585519132587278
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 14,
+        "exit_n": 10,
+        "stats": {
+          "n": 23,
+          "mean": 0.0290990217351322,
+          "total": 0.4683406729198991,
+          "win_rate": 0.391304347826087,
+          "mean_without_top3": -0.019141114717639882,
+          "max_drawdown": 0.5549424326152052
+        },
+        "stress_mean": 0.027699021735132206,
+        "siblings": {
+          "ETH": 0.00994232081280078,
+          "SOL": 0.1901258106928896
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 14,
+        "exit_n": 13,
+        "stats": {
+          "n": 20,
+          "mean": 0.053729980530223834,
+          "total": 1.0427522919057655,
+          "win_rate": 0.4,
+          "mean_without_top3": -0.018246866232260423,
+          "max_drawdown": 0.5003136190399217
+        },
+        "stress_mean": 0.05232998053022382,
+        "siblings": {
+          "ETH": 0.014302689577637322,
+          "SOL": 0.209093564498211
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 20,
+        "exit_n": 7,
+        "stats": {
+          "n": 21,
+          "mean": 0.05003936702563522,
+          "total": 1.0831845536302804,
+          "win_rate": 0.42857142857142855,
+          "mean_without_top3": -0.007967617618774783,
+          "max_drawdown": 0.4493449560377025
+        },
+        "stress_mean": 0.04863936702563522,
+        "siblings": {
+          "ETH": 0.025919527177468267,
+          "SOL": 0.26349556623296566
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 20,
+        "exit_n": 10,
+        "stats": {
+          "n": 20,
+          "mean": 0.041695701090537586,
+          "total": 0.7710898603989524,
+          "win_rate": 0.4,
+          "mean_without_top3": -0.011641733205820704,
+          "max_drawdown": 0.47857003278026716
+        },
+        "stress_mean": 0.04029570109053759,
+        "siblings": {
+          "ETH": 0.016138420643106745,
+          "SOL": 0.2392642695652408
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 20,
+        "exit_n": 13,
+        "stats": {
+          "n": 17,
+          "mean": 0.07470739205662624,
+          "total": 1.5588428351781554,
+          "win_rate": 0.47058823529411764,
+          "mean_without_top3": -0.005862164655318513,
+          "max_drawdown": 0.400926300022331
+        },
+        "stress_mean": 0.07330739205662624,
+        "siblings": {
+          "ETH": 0.016292134294438123,
+          "SOL": 0.2450855764489963
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 26,
+        "exit_n": 7,
+        "stats": {
+          "n": 19,
+          "mean": 0.040238491871890186,
+          "total": 0.6491344531458565,
+          "win_rate": 0.3684210526315789,
+          "mean_without_top3": -0.023292416443716654,
+          "max_drawdown": 0.39537390349671775
+        },
+        "stress_mean": 0.03883849187189019,
+        "siblings": {
+          "ETH": 0.04093098760489901,
+          "SOL": 0.30151027454032275
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 26,
+        "exit_n": 10,
+        "stats": {
+          "n": 18,
+          "mean": 0.031000052062885135,
+          "total": 0.40205031500398647,
+          "win_rate": 0.3333333333333333,
+          "mean_without_top3": -0.02789375923835237,
+          "max_drawdown": 0.4274634017490493
+        },
+        "stress_mean": 0.029600052062885143,
+        "siblings": {
+          "ETH": 0.032093114708457944,
+          "SOL": 0.2818522487792889
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_n": 26,
+        "exit_n": 13,
+        "stats": {
+          "n": 15,
+          "mean": 0.06564347228608396,
+          "total": 1.0523530088682063,
+          "win_rate": 0.4,
+          "mean_without_top3": -0.021676489947861092,
+          "max_drawdown": 0.3335570197900082
+        },
+        "stress_mean": 0.06424347228608394,
+        "siblings": {
+          "ETH": 0.033653400344273394,
+          "SOL": 0.29523880069513403
+        },
+        "plateau": true,
+        "eligible": false
+      }
+    ],
+    "carry_grid": [
+      {
+        "entry_ann": 0.105,
+        "exit_ann": 0.035,
+        "stats": {
+          "n": 8,
+          "mean": 0.03891922596249998,
+          "total": 0.3459337689358142,
+          "win_rate": 0.875,
+          "mean_without_top3": 0.00257892466,
+          "max_drawdown": 0.0027543532999999565
+        },
+        "stress_mean": 0.03511922596249998,
+        "siblings": {
+          "ETH": 0.02503446501818181,
+          "SOL": 0.036023213080000005
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_ann": 0.105,
+        "exit_ann": 0.05,
+        "stats": {
+          "n": 11,
+          "mean": 0.026423419163636355,
+          "total": 0.32261236666526716,
+          "win_rate": 0.7272727272727273,
+          "mean_without_top3": 0.003835468712500001,
+          "max_drawdown": 0.00417582660000008
+        },
+        "stress_mean": 0.022623419163636357,
+        "siblings": {
+          "ETH": 0.016812622046666663,
+          "SOL": 0.026320171076923082
+        },
+        "plateau": true,
+        "eligible": true
+      },
+      {
+        "entry_ann": 0.105,
+        "exit_ann": 0.065,
+        "stats": {
+          "n": 13,
+          "mean": 0.0214732523076923,
+          "total": 0.3075154535593745,
+          "win_rate": 0.5384615384615384,
+          "mean_without_top3": 0.0019178418900000008,
+          "max_drawdown": 0.005958059943242722
+        },
+        "stress_mean": 0.017673252307692303,
+        "siblings": {
+          "ETH": 0.016794777259999998,
+          "SOL": 0.024029734757142863
+        },
+        "plateau": true,
+        "eligible": true
+      },
+      {
+        "entry_ann": 0.15,
+        "exit_ann": 0.035,
+        "stats": {
+          "n": 8,
+          "mean": 0.03684193432499998,
+          "total": 0.3250788655577197,
+          "win_rate": 0.75,
+          "mean_without_top3": 0.0016186521399999998,
+          "max_drawdown": 0.0027543532999999565
+        },
+        "stress_mean": 0.03304193432499998,
+        "siblings": {
+          "ETH": 0.039249181357142844,
+          "SOL": 0.039127774433333345
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_ann": 0.15,
+        "exit_ann": 0.05,
+        "stats": {
+          "n": 9,
+          "mean": 0.030786042377777767,
+          "total": 0.3057367208551296,
+          "win_rate": 0.7777777777777778,
+          "mean_without_top3": 0.003932147183333334,
+          "max_drawdown": 0.002720401399999961
+        },
+        "stress_mean": 0.026986042377777766,
+        "siblings": {
+          "ETH": 0.03176727066249999,
+          "SOL": 0.030055716463636372
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_ann": 0.15,
+        "exit_ann": 0.065,
+        "stats": {
+          "n": 9,
+          "mean": 0.030615884211111097,
+          "total": 0.3037350547965394,
+          "win_rate": 0.7777777777777778,
+          "mean_without_top3": 0.0036769099333333337,
+          "max_drawdown": 0.002720401399999961
+        },
+        "stress_mean": 0.0268158842111111,
+        "siblings": {
+          "ETH": 0.031704140212499995,
+          "SOL": 0.03004379825454546
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_ann": 0.195,
+        "exit_ann": 0.035,
+        "stats": {
+          "n": 7,
+          "mean": 0.04045244595714283,
+          "total": 0.31041201580452626,
+          "win_rate": 0.8571428571428571,
+          "mean_without_top3": 0.00042471267499999963,
+          "max_drawdown": 0.0027543532999999565
+        },
+        "stress_mean": 0.036652445957142836,
+        "siblings": {
+          "ETH": 0.03837512757142856,
+          "SOL": 0.04264593752500001
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_ann": 0.195,
+        "exit_ann": 0.05,
+        "stats": {
+          "n": 8,
+          "mean": 0.033069909887499985,
+          "total": 0.2900427878185028,
+          "win_rate": 0.75,
+          "mean_without_top3": 0.003250344740000001,
+          "max_drawdown": 0.002720401399999961
+        },
+        "stress_mean": 0.029269909887499987,
+        "siblings": {
+          "ETH": 0.035706916157142846,
+          "SOL": 0.04114431637500001
+        },
+        "plateau": true,
+        "eligible": false
+      },
+      {
+        "entry_ann": 0.195,
+        "exit_ann": 0.065,
+        "stats": {
+          "n": 8,
+          "mean": 0.03308281318749998,
+          "total": 0.29017480088555003,
+          "win_rate": 0.75,
+          "mean_without_top3": 0.003270990020000001,
+          "max_drawdown": 0.002720401399999961
+        },
+        "stress_mean": 0.029282813187499986,
+        "siblings": {
+          "ETH": 0.03565897974285714,
+          "SOL": 0.04115185103750001
+        },
+        "plateau": true,
+        "eligible": false
+      }
+    ],
+    "trend_selected": null,
+    "carry_selected": {
+      "entry_ann": 0.105,
+      "exit_ann": 0.05,
+      "n": 11,
+      "mean": 0.026423419163636355,
+      "total": 0.32261236666526716,
+      "win_rate": 0.7272727272727273,
+      "mean_without_top3": 0.003835468712500001,
+      "max_drawdown": 0.00417582660000008
+    },
+    "trend_diagnostic": {
+      "entry_n": 20,
+      "exit_n": 13,
+      "n": 17,
+      "mean": 0.07470739205662624,
+      "total": 1.5588428351781554,
+      "win_rate": 0.47058823529411764,
+      "mean_without_top3": -0.005862164655318513,
+      "max_drawdown": 0.400926300022331
+    },
+    "carry_diagnostic": {
+      "entry_ann": 0.195,
+      "exit_ann": 0.035,
+      "n": 7,
+      "mean": 0.04045244595714283,
+      "total": 0.31041201580452626,
+      "win_rate": 0.8571428571428571,
+      "mean_without_top3": 0.00042471267499999963,
+      "max_drawdown": 0.0027543532999999565
+    },
+    "note": "Selected candidates pass every IS gate. Diagnostics are the highest-mean IS cells with at least 5 trades, recorded once for evidence only; they failed the pre-registered gates and are not deployable."
+  },
+  "stage4_holdout": {
+    "trend_convex": {
+      "params": {
+        "entry_n": 20,
+        "exit_n": 13
+      },
+      "selection_basis": "diagnostic_is_best_no_eligible_candidate",
+      "holdout": {
+        "n": 9,
+        "mean": -0.012349809884852417,
+        "total": -0.1389500596468901,
+        "win_rate": 0.4444444444444444,
+        "mean_without_top3": -0.06627747294080145,
+        "max_drawdown": 0.31352700631463437
+      },
+      "xray": {
+        "verdict": "DANGEROUS",
+        "t_stat": -0.40572127705229,
+        "noise_bar": 3.4043176819614187,
+        "trades_for_95pct_proof": "Infinity",
+        "safe_left_f": 0.0,
+        "bootstrap_ruin_prob_at_safe": 0.0,
+        "flags": [
+          "NEGATIVE_OR_ZERO_EDGE",
+          "LAB_OVERFIT_RISK (t=-0.38 < noise_bar=3.40 for 18 trials)",
+          "HIGH_RUIN_AT_1X (55% chance of >25% DD)"
+        ]
+      },
+      "deploy": false,
+      "start_in_canary": true,
+      "plan_note": "BLOCKED_PRE_FLIGHT (DANGEROUS / NEGATIVE EDGE OR TAIL BOMB)",
+      "deployment_decision": "BLOCKED_IS_GATES_FAILED"
+    },
+    "carry_concave": {
+      "params": {
+        "entry_ann": 0.105,
+        "exit_ann": 0.05
+      },
+      "selection_basis": "eligible",
+      "holdout": {
+        "n": 9,
+        "mean": 0.005959888511111117,
+        "total": 0.05439078026088118,
+        "win_rate": 0.8888888888888888,
+        "mean_without_top3": 0.0004224271166666667,
+        "max_drawdown": 0.003086555099999999
+      },
+      "xray": {
+        "verdict": "CAUTION",
+        "t_stat": 1.6478012381357083,
+        "noise_bar": 3.4043176819614187,
+        "trades_for_95pct_proof": 10.090604555308275,
+        "safe_left_f": 0.15,
+        "bootstrap_ruin_prob_at_safe": 0.0,
+        "flags": [
+          "LAB_OVERFIT_RISK (t=1.55 < noise_bar=3.40 for 18 trials)"
+        ]
+      },
+      "deploy": true,
+      "start_in_canary": true,
+      "plan_note": "DEPLOY_COLD_START_CANARY (min_s_price=55.56, vol_floor=3.0%)",
+      "deployment_decision": "DEPLOY"
+    }
+  },
+  "stage5_replay": {
+    "trend_raw": {
+      "final_equity": 4305.24970176555,
+      "total_return": -0.1389500596468901,
+      "max_drawdown": 0.31352700631463437,
+      "trades": 9
+    },
+    "carry_raw": {
+      "final_equity": 5271.953901304402,
+      "total_return": 0.05439078026088051,
+      "max_drawdown": 0.0030865551000000776,
+      "trades": 9
+    },
+    "trend_protected": {
+      "final_equity": 4680.5320578418705,
+      "total_return": -0.06389358843162596,
+      "max_drawdown": 0.14008887279163196,
+      "trades": 9,
+      "trade_returns": [
+        0.08606555876685935,
+        0.01740967408406384,
+        -0.08640439985093488,
+        -0.14473557217916388,
+        -0.03443559720249153,
+        -0.08632594239612303,
+        0.040387231639937085,
+        0.1626184,
+        -0.057578367681336694
+      ]
+    },
+    "carry_protected": {
+      "final_equity": 5036.539173699178,
+      "total_return": 0.00730783473983565,
+      "max_drawdown": 0.001183227652144212,
+      "trades": 7,
+      "trade_returns": [
+        -0.0022865551,
+        0.0140525616,
+        0.004440321600000002,
+        0.0018963439000000003,
+        0.003687558400000001,
+        0.0013531420999999997,
+        0.0012132099000000003
+      ]
+    },
+    "dual_sleeve": {
+      "trend": {
+        "final_equity": 4680.5320578418705,
+        "total_return": -0.06389358843162596,
+        "max_drawdown": 0.14008887279163196,
+        "trades": 9,
+        "trade_returns": [
+          0.08606555876685935,
+          0.01740967408406384,
+          -0.08640439985093488,
+          -0.14473557217916388,
+          -0.03443559720249153,
+          -0.08632594239612303,
+          0.040387231639937085,
+          0.1626184,
+          -0.057578367681336694
+        ]
+      },
+      "carry": {
+        "final_equity": 5036.539173699178,
+        "total_return": 0.00730783473983565,
+        "max_drawdown": 0.001183227652144212,
+        "trades": 7,
+        "trade_returns": [
+          -0.0022865551,
+          0.0140525616,
+          0.004440321600000002,
+          0.0018963439000000003,
+          0.003687558400000001,
+          0.0013531420999999997,
+          0.0012132099000000003
+        ]
+      },
+      "vault_sweeps": 0
+    },
+    "forensics": {
+      "chain_valid": true,
+      "head_hash": "60c0354643da6d6bbf9472a0b4fa8de11ce3e91bbc220da5729378a6e1f4769f",
+      "events": 836,
+      "recon_halts": 0,
+      "audit_path": "/home/manjaruhp/Videos/project-nov-2026/inverse_fragility_risk_core/research/results/path_a_audit.jsonl"
+    }
+  },
+  "friction": {
+    "fee_bps_per_side": 5.0,
+    "slippage_bps_per_side": 2.0,
+    "carry_basis_shock_bps": 10.0,
+    "stress_multiplier": 2.0
+  },
+  "non_claims": [
+    "One 70/30 split of one historical window; no walk-forward or regime resampling.",
+    "Trend and carry are long-only/delta-neutral single-asset sleeves on BTC with ETH/SOL used only as transfer checks.",
+    "Paper replay assumes full fills at the modeled price with no queue position, funding timing jitter, or liquidation.",
+    "The audit head hash is run-specific (wall-clock timestamps) and is integrity evidence, not a byte-reproducible value."
+  ],
+  "metrics_sha256": "32ccf95b3353472436a9d4e3bdbbf55f8a4a3b1dd43bc65ba3ac8d3f73edc3b9"
+}

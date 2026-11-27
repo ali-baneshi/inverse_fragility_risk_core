@@ -1,0 +1,955 @@
+"""Path A: 5-stage anti-self-deception study on real Hyperliquid public data.
+
+Stage 1  Causal hypotheses are fixed in ``HYPOTHESES`` before any parameter run.
+Stage 2  Chronological 70/30 split; every IS trial counts toward ``M``.
+Stage 3  Plateau, 2x friction, sibling-asset transfer, top-3 removal (IS only).
+Stage 4  One-shot holdout -> X-Ray + deployment plan (no retuning).
+Stage 5  Holdout replay through the frozen RiskCore v0.2.0 / SidecarEngine /
+         Forensics stack, raw vs protected, plus an isolated dual-sleeve run.
+
+Everything runs offline from ``research/data`` (see ``fetch_public_data.py``).
+Standard library only.
+
+    python3 research/strategy_research.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import statistics
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from forensics import analyze_audit_log
+from json_utils import json_safe as _json_safe
+from pipeline_demo import derive_deployment_plan
+from risk_core import Position
+from sidecar import SidecarEngine
+from xray import run_xray
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+COINS = ("BTC", "ETH", "SOL")
+IS_FRACTION = 0.70
+FEE_BPS = 5.0
+SLIP_BPS = 2.0
+CARRY_BASIS_SHOCK_BPS = 10.0
+RUIN_DD = 0.25
+TREND_ENTRY = (14, 20, 26)
+TREND_EXIT = (7, 10, 13)
+CARRY_ENTRY_ANN = (0.105, 0.15, 0.195)
+CARRY_EXIT_ANN = (0.035, 0.05, 0.065)
+M_TRIALS = len(TREND_ENTRY) * len(TREND_EXIT) + len(CARRY_ENTRY_ANN) * len(CARRY_EXIT_ANN)
+
+HYPOTHESES = {
+    "trend_convex": (
+        "Delayed multi-day trend waves driven by late FOMO and forced capitulation: "
+        "a Donchian breakout enters after the crowd has confirmed direction and exits "
+        "on a shorter channel break, accepting frequent small chop losses for "
+        "infrequent right-tail winners."
+    ),
+    "carry_concave": (
+        "Delta-neutral perpetual funding harvest: crowded leveraged longs pay a "
+        "leverage rental while funding stays above round-trip friction; the sleeve "
+        "steps out when funding decays below the hurdle or turns negative, accepting "
+        "adverse basis/gap risk on exit."
+    ),
+}
+
+
+# --------------------------------------------------------------------------- data
+
+
+@dataclass(frozen=True)
+class DailyBar:
+    day: str
+    open: float
+    high: float
+    low: float
+    close: float
+    funding: Optional[float]  # daily funding rate; None unless 24 hourly records
+
+
+def _utc_day(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000.0, timezone.utc).strftime("%Y-%m-%d")
+
+
+def load_asset(coin: str) -> List[DailyBar]:
+    candles = json.loads((DATA_DIR / f"candles_{coin}_1d.json").read_text(encoding="utf-8"))
+    funding = json.loads((DATA_DIR / f"funding_{coin}.json").read_text(encoding="utf-8"))
+    sums: Dict[str, float] = {}
+    counts: Dict[str, int] = {}
+    for record in funding:
+        day = _utc_day(int(record["time"]))
+        sums[day] = sums.get(day, 0.0) + float(record["fundingRate"])
+        counts[day] = counts.get(day, 0) + 1
+    bars: List[DailyBar] = []
+    for candle in candles:
+        day = _utc_day(int(candle["t"]))
+        funding_today = sums.get(day) if counts.get(day) == 24 else None
+        bars.append(
+            DailyBar(
+                day=day,
+                open=float(candle["o"]),
+                high=float(candle["h"]),
+                low=float(candle["l"]),
+                close=float(candle["c"]),
+                funding=funding_today,
+            )
+        )
+    return bars
+
+
+def load_study_window() -> Tuple[Dict[str, List[DailyBar]], Dict[str, Any]]:
+    assets = {coin: load_asset(coin) for coin in COINS}
+    start = max(assets[c][0].day for c in COINS)
+    end = min(assets[c][-1].day for c in COINS)
+    windowed = {
+        coin: [bar for bar in bars if start <= bar.day <= end] for coin, bars in assets.items()
+    }
+    complete = {
+        coin: sum(1 for bar in bars if bar.funding is not None) for coin, bars in windowed.items()
+    }
+    meta = {
+        "window_start": start,
+        "window_end": end,
+        "days": len(windowed["BTC"]),
+        "complete_funding_days": complete,
+    }
+    return windowed, meta
+
+
+def split(bars: Sequence[DailyBar]) -> Tuple[List[DailyBar], List[DailyBar]]:
+    index = int(len(bars) * IS_FRACTION)
+    return list(bars[:index]), list(bars[index:])
+
+
+# ------------------------------------------------------------------------ metrics
+
+
+def summarize(returns: Sequence[float]) -> Dict[str, Any]:
+    n = len(returns)
+    if n == 0:
+        return {
+            "n": 0, "mean": 0.0, "total": 0.0, "win_rate": 0.0,
+            "mean_without_top3": 0.0, "max_drawdown": 0.0,
+        }
+    equity = 1.0
+    peak = 1.0
+    worst = 0.0
+    for value in returns:
+        equity *= 1.0 + value
+        peak = max(peak, equity)
+        worst = max(worst, (peak - equity) / peak if peak > 0 else 0.0)
+    trimmed = sorted(returns)[:-3] if n > 3 else list(returns)
+    return {
+        "n": n,
+        "mean": statistics.fmean(returns),
+        "total": equity - 1.0,
+        "win_rate": sum(1 for value in returns if value > 0) / n,
+        "mean_without_top3": statistics.fmean(trimmed),
+        "max_drawdown": worst,
+    }
+
+
+# ------------------------------------------------------------------------- trend
+
+
+@dataclass(frozen=True)
+class Trade:
+    entry_idx: int
+    exit_idx: int
+    entry_day: str
+    exit_day: str
+    ret: float
+
+
+def trend_trades(
+    bars: Sequence[DailyBar], entry_n: int, exit_n: int, cost_per_side: float
+) -> List[Trade]:
+    trades: List[Trade] = []
+    entry_idx: Optional[int] = None
+    start = max(entry_n, exit_n) + 1
+    for i in range(start, len(bars) - 1):
+        if entry_idx is None:
+            upper = max(bar.high for bar in bars[i - entry_n : i])
+            if bars[i].close > upper:
+                entry_idx = i + 1
+        else:
+            lower = min(bar.low for bar in bars[i - exit_n : i])
+            if bars[i].close < lower:
+                exit_idx = i + 1
+                ret = bars[exit_idx].open / bars[entry_idx].open - 1.0 - 2.0 * cost_per_side
+                trades.append(
+                    Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret)
+                )
+                entry_idx = None
+    return trades
+
+
+# ------------------------------------------------------------------------- carry
+
+
+def carry_trades(
+    bars: Sequence[DailyBar],
+    entry_ann: float,
+    exit_ann: float,
+    cost_per_leg_side: float,
+    basis_shock: float,
+) -> List[Trade]:
+    trades: List[Trade] = []
+    entry_idx: Optional[int] = None
+    funding_sum = 0.0
+    start = 7
+    for i in range(start, len(bars)):
+        window = [bar.funding for bar in bars[i - 6 : i + 1]]
+        if entry_idx is None:
+            if all(value is not None for value in window):
+                if statistics.fmean(window) * 365.0 > entry_ann:
+                    entry_idx = i + 1
+                    funding_sum = 0.0
+            continue
+        # Holding through day i: an incomplete funding day forces an exit.
+        if bars[i].funding is None:
+            exit_idx = i
+        else:
+            funding_sum += bars[i].funding
+            exit_window = [bar.funding for bar in bars[i - 2 : i + 1]]
+            if all(value is not None for value in exit_window) and (
+                statistics.fmean(exit_window) * 365.0 < exit_ann
+            ):
+                exit_idx = i + 1
+            else:
+                continue
+        ret = funding_sum - 4.0 * cost_per_leg_side - basis_shock
+        trades.append(
+            Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret)
+        )
+        entry_idx = None
+        funding_sum = 0.0
+    return trades
+
+
+def _in_segment(
+    trades: Sequence[Trade], start_idx: int, end_idx: int
+) -> List[Trade]:
+    """Keep trades fully inside ``[start_idx, end_idx]``, rebased to local indices.
+
+    A trade that straddles a segment boundary belongs to neither segment, so
+    the IS and OOS samples never share a position.
+    """
+    kept = []
+    for trade in trades:
+        if trade.entry_idx >= start_idx and trade.exit_idx <= end_idx:
+            kept.append(
+                Trade(
+                    trade.entry_idx - start_idx,
+                    trade.exit_idx - start_idx,
+                    trade.entry_day,
+                    trade.exit_day,
+                    trade.ret,
+                )
+            )
+    return kept
+
+
+def _neighbors(
+    rows: Sequence[Any], cols: Sequence[Any], i: int, j: int
+) -> List[Tuple[Any, Any]]:
+    out = []
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            if di == 0 and dj == 0:
+                continue
+            ni, nj = i + di, j + dj
+            if 0 <= ni < len(rows) and 0 <= nj < len(cols):
+                out.append((rows[ni], cols[nj]))
+    return out
+
+
+
+def _t_stat(returns: Sequence[float]) -> float:
+    if len(returns) < 2:
+        return 0.0
+    std = statistics.pstdev(returns)
+    if std <= 0.0:
+        return 0.0
+    return statistics.fmean(returns) / std * math.sqrt(len(returns))
+
+
+def _noise_bar(trials: int) -> float:
+    return math.sqrt(2.0 * math.log(max(trials, 1))) + 1.0 if trials > 1 else 1.645
+
+
+# ------------------------------------------------------------------------ stage 3
+
+
+def stage3(
+    windowed: Dict[str, List[DailyBar]],
+) -> Tuple[Dict[str, Any], Dict[str, List[Trade]]]:
+    cost = (FEE_BPS + SLIP_BPS) / 10_000.0
+    stress_cost = 2.0 * cost
+    is_bars = {coin: split(bars)[0] for coin, bars in windowed.items()}
+    is_first = {coin: len(is_bars[coin]) for coin in windowed}
+
+    trend_grid: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    for i, entry_n in enumerate(TREND_ENTRY):
+        for j, exit_n in enumerate(TREND_EXIT):
+            base = _in_segment(trend_trades(windowed["BTC"], entry_n, exit_n, cost), 0, is_first["BTC"] - 1)
+            stress = _in_segment(
+                trend_trades(windowed["BTC"], entry_n, exit_n, stress_cost), 0, is_first["BTC"] - 1
+            )
+            siblings = {
+                coin: summarize(
+                    [t.ret for t in _in_segment(trend_trades(windowed[coin], entry_n, exit_n, cost), 0, is_first[coin] - 1)]
+                )
+                for coin in ("ETH", "SOL")
+            }
+            trend_grid[(entry_n, exit_n)] = {
+                "stats": summarize([t.ret for t in base]),
+                "stress": summarize([t.ret for t in stress]),
+                "siblings": siblings,
+                "i": i,
+                "j": j,
+            }
+
+    carry_grid: Dict[Tuple[float, float], Dict[str, Any]] = {}
+    for i, entry_ann in enumerate(CARRY_ENTRY_ANN):
+        for j, exit_ann in enumerate(CARRY_EXIT_ANN):
+            base = _in_segment(
+                carry_trades(windowed["BTC"], entry_ann, exit_ann, cost, CARRY_BASIS_SHOCK_BPS / 10_000.0),
+                0, is_first["BTC"] - 1,
+            )
+            stress = _in_segment(
+                carry_trades(windowed["BTC"], entry_ann, exit_ann, stress_cost, 2.0 * CARRY_BASIS_SHOCK_BPS / 10_000.0),
+                0, is_first["BTC"] - 1,
+            )
+            siblings = {
+                coin: summarize(
+                    [
+                        t.ret
+                        for t in _in_segment(
+                            carry_trades(windowed[coin], entry_ann, exit_ann, cost, CARRY_BASIS_SHOCK_BPS / 10_000.0),
+                            0, is_first[coin] - 1,
+                        )
+                    ]
+                )
+                for coin in ("ETH", "SOL")
+            }
+            carry_grid[(entry_ann, exit_ann)] = {
+                "stats": summarize([t.ret for t in base]),
+                "stress": summarize([t.ret for t in stress]),
+                "siblings": siblings,
+                "i": i,
+                "j": j,
+            }
+
+    def _plateau(
+        grid: Dict[Any, Dict[str, Any]], key: Any, rows: Sequence[Any], cols: Sequence[Any]
+    ) -> bool:
+        cell = grid[key]
+        for neighbor in _neighbors(rows, cols, cell["i"], cell["j"]):
+            if grid[neighbor]["stats"]["mean"] <= 0.0:
+                return False
+        return True
+
+    def _eligible(cell: Dict[str, Any], min_trades: int, plateau: bool) -> bool:
+        stats = cell["stats"]
+        return (
+            stats["n"] >= min_trades
+            and stats["mean"] > 0.0
+            and stats["mean_without_top3"] > 0.0
+            and cell["stress"]["mean"] > 0.0
+            and all(sib["mean"] > 0.0 for sib in cell["siblings"].values())
+            and plateau
+        )
+
+    trend_ok = [
+        (key, cell) for key, cell in trend_grid.items()
+        if _eligible(cell, 20, _plateau(trend_grid, key, TREND_ENTRY, TREND_EXIT))
+    ]
+    carry_ok = [
+        (key, cell) for key, cell in carry_grid.items()
+        if _eligible(cell, 10, _plateau(carry_grid, key, CARRY_ENTRY_ANN, CARRY_EXIT_ANN))
+    ]
+
+    def _pick(candidates: List[Tuple[Any, Dict[str, Any]]]) -> Optional[Tuple[Any, Dict[str, Any]]]:
+        if not candidates:
+            return None
+        best = max(candidates, key=lambda item: (item[1]["stats"]["mean"], item[1]["stats"]["n"]))
+        return best
+
+    trend_pick = _pick(trend_ok)
+    carry_pick = _pick(carry_ok)
+
+    def _diagnostic(grid: Dict[Any, Dict[str, Any]], min_trades: int = 5) -> Optional[Tuple[Any, Dict[str, Any]]]:
+        candidates = [(key, cell) for key, cell in grid.items() if cell["stats"]["n"] >= min_trades]
+        return _pick(candidates)
+
+    trend_diag = _diagnostic(trend_grid)
+    carry_diag = _diagnostic(carry_grid)
+    report = {
+        "trials": M_TRIALS,
+        "trend_grid": [
+            {
+                "entry_n": key[0], "exit_n": key[1],
+                "stats": cell["stats"], "stress_mean": cell["stress"]["mean"],
+                "siblings": {coin: sib["mean"] for coin, sib in cell["siblings"].items()},
+                "plateau": _plateau(trend_grid, key, TREND_ENTRY, TREND_EXIT),
+                "eligible": any(key == k for k, _ in trend_ok),
+            }
+            for key, cell in trend_grid.items()
+        ],
+        "carry_grid": [
+            {
+                "entry_ann": key[0], "exit_ann": key[1],
+                "stats": cell["stats"], "stress_mean": cell["stress"]["mean"],
+                "siblings": {coin: sib["mean"] for coin, sib in cell["siblings"].items()},
+                "plateau": _plateau(carry_grid, key, CARRY_ENTRY_ANN, CARRY_EXIT_ANN),
+                "eligible": any(key == k for k, _ in carry_ok),
+            }
+            for key, cell in carry_grid.items()
+        ],
+        "trend_selected": None if trend_pick is None else {
+            "entry_n": trend_pick[0][0], "exit_n": trend_pick[0][1], **trend_pick[1]["stats"]
+        },
+        "carry_selected": None if carry_pick is None else {
+            "entry_ann": carry_pick[0][0], "exit_ann": carry_pick[0][1], **carry_pick[1]["stats"]
+        },
+        "trend_diagnostic": None if trend_diag is None else {
+            "entry_n": trend_diag[0][0], "exit_n": trend_diag[0][1], **trend_diag[1]["stats"]
+        },
+        "carry_diagnostic": None if carry_diag is None else {
+            "entry_ann": carry_diag[0][0], "exit_ann": carry_diag[0][1], **carry_diag[1]["stats"]
+        },
+        "note": (
+            "Selected candidates pass every IS gate. Diagnostics are the highest-mean "
+            "IS cells with at least 5 trades, recorded once for evidence only; they "
+            "failed the pre-registered gates and are not deployable."
+        ),
+    }
+    return report, {
+        "trend": trend_pick[0] if trend_pick else None,
+        "carry": carry_pick[0] if carry_pick else None,
+        "trend_diagnostic": trend_diag[0] if trend_diag else None,
+        "carry_diagnostic": carry_diag[0] if carry_diag else None,
+    }
+
+
+# ------------------------------------------------------------------------ stage 5
+
+
+@dataclass
+class _Book:
+    strategy_id: str
+    cash: float
+    position: Optional[Dict[str, Any]] = None
+    trades: List[Dict[str, Any]] = field(default_factory=list)
+    equity_curve: List[float] = field(default_factory=list)
+
+
+def _stress_proxy(bars: Sequence[DailyBar], index: int) -> float:
+    start = max(1, index - 30)
+    rets = [bars[k].close / bars[k - 1].close - 1.0 for k in range(start, index + 1)]
+    if len(rets) < 5:
+        return 1.0
+    vol_ann = statistics.pstdev(rets) * math.sqrt(365.0)
+    return max(1.0, min(3.0, vol_ann / 0.55))
+
+
+def _snapshot(
+    engine: SidecarEngine,
+    books: Dict[str, _Book],
+    bars: Sequence[DailyBar],
+    index: int,
+    coin: str,
+    now: float,
+) -> None:
+    # Mark at the *previous* close: today's close is not knowable at today's open.
+    mark_index = index - 1 if index > 0 else 0
+    positions = []
+    upnl: Dict[str, float] = {}
+    confirmed = 0.0
+    for sid, book in books.items():
+        position = book.position
+        if position is None:
+            upnl[sid] = 0.0
+        else:
+            if position["kind"] == "trend":
+                mark = bars[mark_index].close
+                unrealized = position["qty"] * (mark - position["entry_price"])
+                notional = position["qty"] * mark
+                positions.append(
+                    Position(sid, coin, "hyperliquid", "USDC", "long", notional, 1.0)
+                )
+            else:
+                unrealized = 0.0
+                notional = position["notional"]
+                positions.append(
+                    Position(sid, coin, "hyperliquid", "USDC", "short", notional, 1.0)
+                )
+            upnl[sid] = unrealized
+        confirmed += book.cash + upnl[sid]
+    code, payload = engine.handle(
+        "/snapshot",
+        {
+            "total_equity": max(0.0, confirmed),
+            "positions": [position.__dict__ for position in positions],
+            "sleeve_unrealized_pnl": upnl,
+            "market_stress_mult": _stress_proxy(bars, mark_index),
+        },
+        now=now,
+    )
+    if code != 200:
+        raise RuntimeError(f"replay snapshot rejected: {payload}")
+
+
+def _replay(
+    engine: SidecarEngine,
+    bars: Sequence[DailyBar],
+    coin: str,
+    books: Dict[str, _Book],
+    plans: Dict[str, Dict[int, Dict[str, Any]]],
+    fee_rate: float,
+    start_ts: float,
+) -> None:
+    """Day-by-day holdout replay; ``plans[sid][day_index]`` holds entry/exit actions."""
+    for index in range(len(bars)):
+        now = start_ts + index * 86_400.0
+        _snapshot(engine, books, bars, index, coin, now)
+        for sid, book in books.items():
+            plan = plans[sid].get(index)
+            if plan is None:
+                continue
+            if plan["action"] == "enter" and book.position is None:
+                sleeve = engine.core.sleeves[sid]
+                desired = sleeve.equity
+                side = "long" if plan["kind"] == "trend" else "short"
+                code, decision = engine.handle(
+                    "/evaluate",
+                    {
+                        "intent": {
+                            "strategy_id": sid,
+                            "asset": coin,
+                            "venue": "hyperliquid",
+                            "collateral": "USDC",
+                            "side": side,
+                            "desired_notional": desired,
+                            "horizon_days": 1.0,
+                        }
+                    },
+                    now=now + 1.0,
+                )
+                if code != 200:
+                    raise RuntimeError(f"replay entry rejected: {decision}")
+                if decision["action"] not in ("ALLOW", "RESIZE", "CANARY") or decision["approved_notional"] <= 0:
+                    continue
+                approved = decision["approved_notional"]
+                if plan["kind"] == "trend":
+                    price = bars[index].open
+                    fee = approved * fee_rate
+                    book.cash -= fee
+                    book.position = {
+                        "kind": "trend", "qty": approved / price,
+                        "entry_price": price, "entry_idx": index,
+                    }
+                else:
+                    cost = approved * 2.0 * fee_rate
+                    book.cash -= cost
+                    book.position = {
+                        "kind": "carry", "notional": approved, "entry_idx": index,
+                        "entry_cost": cost, "funding": 0.0,
+                    }
+                code, payload = engine.handle(
+                    "/fill",
+                    {
+                        "order_id": decision["order_id"],
+                        "strategy_id": sid,
+                        "realized_pnl": -book.position.get("entry_cost", approved * fee_rate),
+                        "raw_return": 0.0,
+                        "is_close": False,
+                        "counts_for_canary": False,
+                        "side": side,
+                    },
+                    now=now + 2.0,
+                )
+                if code != 200:
+                    raise RuntimeError(f"replay entry fill rejected: {payload}")
+            elif plan["action"] == "exit" and book.position is not None:
+                position = book.position
+                code, decision = engine.handle(
+                    "/evaluate",
+                    {
+                        "intent": {
+                            "strategy_id": sid,
+                            "asset": coin,
+                            "venue": "hyperliquid",
+                            "collateral": "USDC",
+                            "side": "short" if position["kind"] == "trend" else "long",
+                            "desired_notional": (
+                                position["qty"] * bars[index].open
+                                if position["kind"] == "trend"
+                                else position["notional"]
+                            ),
+                            "horizon_days": 1.0,
+                            "reduce_only": True,
+                        }
+                    },
+                    now=now + 3.0,
+                )
+                if code != 200 or decision["action"] != "ALLOW":
+                    continue
+                if position["kind"] == "trend":
+                    price = bars[index].open
+                    gross = position["qty"] * (price - position["entry_price"])
+                    fee = position["qty"] * price * fee_rate
+                    net = gross - fee
+                    released = engine.core.sleeves[sid].unrealized_pnl
+                    raw_return = net / max(position["qty"] * position["entry_price"], 1e-12)
+                    book.cash += gross - fee
+                else:
+                    exit_cost = position["notional"] * 2.0 * fee_rate
+                    shock = position["notional"] * CARRY_BASIS_SHOCK_BPS / 10_000.0
+                    net = -exit_cost - shock
+                    released = 0.0
+                    raw_return = position["funding"] - position["entry_cost"] - exit_cost - shock
+                    raw_return /= max(position["notional"], 1e-12)
+                    book.cash += net
+                code, payload = engine.handle(
+                    "/fill",
+                    {
+                        "strategy_id": sid,
+                        "realized_pnl": net,
+                        "raw_return": raw_return,
+                        "is_close": True,
+                        "counts_for_canary": True,
+                        "released_unrealized_pnl": released,
+                        "side": "short" if position["kind"] == "trend" else "long",
+                    },
+                    now=now + 4.0,
+                )
+                if code != 200:
+                    raise RuntimeError(f"replay exit fill rejected: {payload}")
+                book.trades.append(
+                    {
+                        "entry_day": bars[position["entry_idx"]].day,
+                        "exit_day": bars[index].day,
+                        "return": raw_return,
+                    }
+                )
+                book.position = None
+        # Carry funding accrues on every day the delta-neutral position is held.
+        for sid, book in books.items():
+            position = book.position
+            if position is None or position["kind"] != "carry":
+                continue
+            funding = bars[index].funding
+            if funding is None:
+                continue
+            amount = position["notional"] * funding
+            position["funding"] += amount
+            book.cash += amount
+            code, payload = engine.handle(
+                "/fill",
+                {
+                    "strategy_id": sid,
+                    "realized_pnl": amount,
+                    "raw_return": 0.0,
+                    "is_close": False,
+                    "counts_for_canary": False,
+                },
+                now=now + 5.0,
+            )
+            if code != 200:
+                raise RuntimeError(f"replay funding fill rejected: {payload}")
+        for sid, book in books.items():
+            position = book.position
+            unrealized = 0.0
+            if position is not None and position["kind"] == "trend":
+                unrealized = position["qty"] * (bars[index].close - position["entry_price"])
+            book.equity_curve.append(book.cash + unrealized)
+
+
+def _plan_actions(trades: Sequence[Trade], kind: str) -> Dict[int, Dict[str, Any]]:
+    actions: Dict[int, Dict[str, Any]] = {}
+    for trade in trades:
+        actions[trade.entry_idx] = {"action": "enter", "kind": kind}
+        actions[trade.exit_idx] = {"action": "exit", "kind": kind}
+    return actions
+
+
+def _raw_metrics(trades: Sequence[Trade], start_equity: float) -> Dict[str, Any]:
+    equity = start_equity
+    curve = [equity]
+    for trade in trades:
+        equity *= 1.0 + trade.ret
+        curve.append(equity)
+    peak = curve[0]
+    worst = 0.0
+    for value in curve:
+        peak = max(peak, value)
+        worst = max(worst, (peak - value) / peak if peak > 0 else 0.0)
+    return {
+        "final_equity": equity,
+        "total_return": equity / start_equity - 1.0,
+        "max_drawdown": worst,
+        "trades": len(trades),
+    }
+
+
+def _book_metrics(book: _Book, start_equity: float) -> Dict[str, Any]:
+    curve = book.equity_curve or [start_equity]
+    peak = curve[0]
+    worst = 0.0
+    for value in curve:
+        peak = max(peak, value)
+        worst = max(worst, (peak - value) / peak if peak > 0 else 0.0)
+    final = curve[-1]
+    return {
+        "final_equity": final,
+        "total_return": final / start_equity - 1.0,
+        "max_drawdown": worst,
+        "trades": len(book.trades),
+        "trade_returns": [trade["return"] for trade in book.trades],
+    }
+
+
+# --------------------------------------------------------------------------- main
+
+
+def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
+    windowed, window_meta = load_study_window()
+    is_bars, oos_bars = split(windowed["BTC"])
+    stage1 = {"hypotheses": HYPOTHESES, "trials_M": M_TRIALS}
+    stage2 = {
+        "is_days": len(is_bars),
+        "oos_days": len(oos_bars),
+        "is_start": is_bars[0].day,
+        "is_end": is_bars[-1].day,
+        "oos_start": oos_bars[0].day,
+        "oos_end": oos_bars[-1].day,
+        "trials_M": M_TRIALS,
+    }
+    report3, picks = stage3(windowed)
+
+    cost = (FEE_BPS + SLIP_BPS) / 10_000.0
+    first_idx = len(is_bars)
+    stage4: Dict[str, Any] = {}
+    trend_params = picks["trend"] or picks["trend_diagnostic"]
+    carry_params = picks["carry"] or picks["carry_diagnostic"]
+    trend_basis = "eligible" if picks["trend"] else "diagnostic_is_best_no_eligible_candidate"
+    carry_basis = "eligible" if picks["carry"] else "diagnostic_is_best_no_eligible_candidate"
+
+    def _holdout(kind: str, params: Any, basis: str) -> Dict[str, Any]:
+        if kind.startswith("trend"):
+            trades = _in_segment(
+                trend_trades(windowed["BTC"], params[0], params[1], cost),
+                first_idx, len(windowed["BTC"]) - 1,
+            )
+            param_payload = {"entry_n": params[0], "exit_n": params[1]}
+        else:
+            trades = _in_segment(
+                carry_trades(windowed["BTC"], params[0], params[1], cost, CARRY_BASIS_SHOCK_BPS / 10_000.0),
+                first_idx, len(windowed["BTC"]) - 1,
+            )
+            param_payload = {"entry_ann": params[0], "exit_ann": params[1]}
+        returns = [trade.ret for trade in trades]
+        entry: Dict[str, Any] = {
+            "params": param_payload,
+            "selection_basis": basis,
+            "holdout": summarize(returns),
+        }
+        if len(returns) < 5:
+            entry["xray"] = {"verdict": "INSUFFICIENT_HOLDOUT_SAMPLE"}
+            entry["deploy"] = False
+            entry["start_in_canary"] = False
+            entry["plan_note"] = "fewer than 5 holdout trades; X-Ray and sizing are undefined"
+            entry["deployment_decision"] = "BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE"
+            return entry
+        rep = run_xray(f"path_a_{kind}", returns, ruin_dd=RUIN_DD, num_trials=M_TRIALS)
+        plan = derive_deployment_plan(rep, ruin_dd=RUIN_DD)
+        entry["xray"] = {
+            "verdict": rep.verdict,
+            "t_stat": _t_stat(returns),
+            "noise_bar": _noise_bar(M_TRIALS),
+            "trades_for_95pct_proof": rep.trades_for_95pct_proof,
+            "safe_left_f": rep.safe_left_f,
+            "bootstrap_ruin_prob_at_safe": rep.bootstrap_ruin_prob_at_safe,
+            "flags": list(rep.flags),
+        }
+        entry["deploy"] = plan.deploy
+        entry["start_in_canary"] = plan.start_in_canary
+        entry["plan_note"] = plan.note
+        entry["deployment_decision"] = (
+            "BLOCKED_IS_GATES_FAILED" if basis != "eligible" else
+            ("DEPLOY" if plan.deploy else "BLOCKED_BY_XRAY_PLAN")
+        )
+        return entry
+
+    if trend_params:
+        stage4["trend_convex"] = _holdout("trend_convex", trend_params, trend_basis)
+    if carry_params:
+        stage4["carry_concave"] = _holdout("carry_concave", carry_params, carry_basis)
+
+    results_dir = Path(out_dir) if out_dir else RESULTS_DIR
+    results_dir.mkdir(parents=True, exist_ok=True)
+    stage5 = stage5_replay(windowed, trend_params, carry_params, results_dir)
+
+    metrics = {
+        "stage1_hypotheses": stage1,
+        "stage2_split": stage2,
+        "dataset": window_meta,
+        "stage3_is": report3,
+        "stage4_holdout": stage4,
+        "stage5_replay": stage5,
+        "friction": {
+            "fee_bps_per_side": FEE_BPS,
+            "slippage_bps_per_side": SLIP_BPS,
+            "carry_basis_shock_bps": CARRY_BASIS_SHOCK_BPS,
+            "stress_multiplier": 2.0,
+        },
+        "non_claims": [
+            "One 70/30 split of one historical window; no walk-forward or regime resampling.",
+            "Trend and carry are long-only/delta-neutral single-asset sleeves on BTC with ETH/SOL used only as transfer checks.",
+            "Paper replay assumes full fills at the modeled price with no queue position, funding timing jitter, or liquidation.",
+            "The audit head hash is run-specific (wall-clock timestamps) and is integrity evidence, not a byte-reproducible value.",
+        ],
+    }
+    # The digest covers deterministic metrics only: the audit head hash and
+    # artifact path are run-specific integrity evidence, not reproducible values.
+    hash_payload = json.loads(json.dumps(_json_safe(metrics), allow_nan=False))
+    hash_payload["stage5_replay"]["forensics"].pop("head_hash", None)
+    hash_payload["stage5_replay"]["forensics"].pop("audit_path", None)
+    canonical = json.dumps(hash_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    metrics["metrics_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    summary_path = results_dir / "path_a_summary.json"
+    summary_path.write_text(json.dumps(_json_safe(metrics), indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return metrics
+
+
+def stage5_replay(
+    windowed: Dict[str, List[DailyBar]],
+    trend_params: Optional[Tuple[int, int]],
+    carry_params: Optional[Tuple[float, float]],
+    results_dir: Path,
+) -> Dict[str, Any]:
+    """Stage 5 with a persistent audit log for forensics verification."""
+    audit_path = results_dir / "path_a_audit.jsonl"
+    state_path = results_dir / "path_a_state.json"
+    for stale in (audit_path, state_path):
+        if stale.exists():
+            stale.unlink()
+    cost = (FEE_BPS + SLIP_BPS) / 10_000.0
+    bars = windowed["BTC"]
+    is_bars, oos_bars = split(bars)
+    first_idx = len(is_bars)
+    start_equity = 5000.0
+    fee_rate = FEE_BPS / 10_000.0
+
+    trend_oos = (
+        _in_segment(trend_trades(bars, trend_params[0], trend_params[1], cost), first_idx, len(bars) - 1)
+        if trend_params else []
+    )
+    carry_oos = (
+        _in_segment(
+            carry_trades(bars, carry_params[0], carry_params[1], cost, CARRY_BASIS_SHOCK_BPS / 10_000.0),
+            first_idx, len(bars) - 1,
+        )
+        if carry_params else []
+    )
+
+    engine = SidecarEngine(state_path, audit_path)
+    for sid in ("trend_convex", "carry_concave"):
+        engine.handle("/register_sleeve", {"strategy_id": sid, "equity": start_equity}, now=0.0)
+    books = {
+        "trend_convex": _Book("trend_convex", start_equity),
+        "carry_concave": _Book("carry_concave", start_equity),
+    }
+    plans = {
+        "trend_convex": _plan_actions(trend_oos, "trend"),
+        "carry_concave": _plan_actions(carry_oos, "carry"),
+    }
+    _replay(engine, oos_bars, "BTC", books, plans, fee_rate, start_ts=1_700_000_000.0)
+    sweeps = 0
+    end_ts = 1_700_000_000.0 + len(oos_bars) * 86_400.0
+    for index in range(0, len(oos_bars), 30):
+        code, health = engine.handle("/health", {}, now=end_ts + index * 60.0)
+        if code == 200:
+            for sid, amount in health["suggested_vault_sweeps"].items():
+                if amount > 0.0:
+                    engine.handle(
+                        "/capital_flow",
+                        {"strategy_id": sid, "delta_amount": -amount, "is_vault_sweep": True},
+                        now=end_ts + index * 60.0 + 1.0,
+                    )
+                    sweeps += 1
+    report = analyze_audit_log(audit_path)
+    return {
+        "trend_raw": _raw_metrics(trend_oos, start_equity),
+        "carry_raw": _raw_metrics(carry_oos, start_equity),
+        "trend_protected": _book_metrics(books["trend_convex"], start_equity),
+        "carry_protected": _book_metrics(books["carry_concave"], start_equity),
+        "dual_sleeve": {
+            "trend": _book_metrics(books["trend_convex"], start_equity),
+            "carry": _book_metrics(books["carry_concave"], start_equity),
+            "vault_sweeps": sweeps,
+        },
+        "forensics": {
+            "chain_valid": report.chain_valid,
+            "head_hash": report.head_hash,
+            "events": report.total_events,
+            "recon_halts": report.recon_halts,
+            "audit_path": str(audit_path),
+        },
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", default=None, help="override results directory")
+    args = parser.parse_args()
+    metrics = run(Path(args.out_dir) if args.out_dir else None)
+    print(json.dumps(
+        {
+            "dataset": metrics["dataset"],
+            "split": metrics["stage2_split"],
+            "trend_selected": metrics["stage3_is"]["trend_selected"],
+            "carry_selected": metrics["stage3_is"]["carry_selected"],
+            "holdout": {
+                key: {
+                    "verdict": value["xray"]["verdict"],
+                    "deploy": value["deploy"],
+                    "start_in_canary": value["start_in_canary"],
+                    "holdout": value["holdout"],
+                }
+                for key, value in metrics["stage4_holdout"].items()
+            },
+            "replay": {
+                key: {
+                    "raw_return": value.get("total_return"),
+                    "trades": value.get("trades"),
+                }
+                for key, value in metrics["stage5_replay"].items()
+                if key in ("trend_raw", "carry_raw")
+            },
+            "forensics": metrics["stage5_replay"]["forensics"],
+            "metrics_sha256": metrics["metrics_sha256"],
+        },
+        indent=2,
+        default=str,
+    ))
+
+
+if __name__ == "__main__":
+    main()

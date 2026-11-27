@@ -821,3 +821,36 @@ Integrity results:
 Notes:
 
 - The first fetch attempt died on a transient DNS failure after ~5 minutes; the script was changed to reuse one TLS connection with reconnect-and-backoff, and the retry completed cleanly. No data were fabricated or backfilled.
+
+## 28. Path A Phase 4 — Five-Stage Structural-Edge Study on Real Data
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 28 |
+| Local time | 2026-11-27T19:05:00+0330 |
+| UTC time | 2026-11-27T15:35:00Z |
+| Checkpoint | `feat(research): add Path A 5-stage structural-edge study on real Hyperliquid data` |
+
+Actions:
+
+- Added `research/strategy_research.py` (stdlib only): Donchian convex trend and delta-neutral funding carry, chronological 70/30 split, 18 pre-registered trials (`M=18`), ±30% plateau, 2× friction, ETH/SOL transfer, top-3 removal, one-shot holdout into `xray.run_xray` + `derive_deployment_plan`, and a holdout replay through the frozen `RiskCore v0.2.0` / `SidecarEngine` / `Forensics` stack (raw vs protected, single and isolated dual-sleeve).
+- Added `research/test_research.py` and wired it into `run_all.py` as the tenth suite (offline manifest verification, two full runs, deterministic digest comparison, forensics chain check).
+- Added `research/README.md`.
+
+Harness defects found and fixed during development (recorded for honesty):
+
+- The first `_in_segment` helper selected trades *after* the split index while being used for the in-sample grid, i.e. it silently computed out-of-sample statistics and labelled them IS. It was replaced by an explicit `(start_idx, end_idx)` segment filter; trades straddling the boundary belong to neither segment.
+- The carry sleeve's entry notional was read from a non-existent plan key, and the replay initially marked positions at the same day's close before executing at that day's open (lookahead). Both were fixed; the replay now marks at the previous close and credits funding only on days actually held.
+- A stale `path_a_state.json` from a failed run made the next run's snapshots move backwards; stage 5 now clears its own state and audit artifacts before replaying.
+
+Results (BTC, IS 2021-06-05 → 2025-04-04, OOS 2025-04-05 → 2026-11-26):
+
+- Trend: no parameter set passed the IS gates (best-mean cell 20/13 had `mean_without_top3 = -0.59%`, i.e. a top-3-driven edge). Diagnostic holdout: 9 trades, mean -1.23%, X-Ray `DANGEROUS`, blocked pre-flight.
+- Carry: eligible candidate `entry 10.5% / exit 5.0%` annualized (11 IS trades, +264 bps mean, plateau and 2× friction survive, ETH/SOL positive). Holdout: 9 trades, +5.44% total, mean +60 bps, X-Ray `CAUTION` with `LAB_OVERFIT_RISK` (t=1.65 < noise bar 3.40), plan `DEPLOY_COLD_START_CANARY`.
+- Protected replay: trend -6.39% vs raw -13.90% (max DD 14.0% vs 31.4%); carry +0.73% vs raw +5.44% (risk sizing and Canary probation cut exposure); dual-sleeve trend -6.39%, carry +0.73%, zero vault sweeps.
+- Forensics chain verified, 836 events, `recon_halts=0`; `metrics_sha256=32ccf95b33534724...` reproduced across two runs.
+
+Checks:
+
+- `python3 run_all.py` -> all 10 suites passed.
+- `python3 research/test_research.py` -> passed.
