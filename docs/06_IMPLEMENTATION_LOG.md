@@ -356,3 +356,26 @@ Checks:
 - `/usr/bin/python3.12 forensics.py live_run/audit.jsonl` -> chain verified, 461 events, 6 evaluations, net realized PnL `-$11.67`.
 - Manual tamper copy -> `TAMPERED at line #200`.
 - `git status --short` -> clean after the evidence commit.
+
+## 13. Report Wording Correction
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 13 |
+| Local time | 2026-11-27T12:56:30+03:30 |
+| UTC time | 2026-11-27T09:26:30Z |
+| Checkpoint | `docs(audit): correct fill-depth claim in live report` |
+
+Discovery:
+
+The first version of `LIVE_AUDIT_REPORT.md` said all three live fills consumed one book level. The adapter's trade records store `partial_exit_fills`, not `levels_consumed`; the tick schema does not persist the level count either. The claim was not supported by the committed evidence.
+
+Actions:
+
+- Replaced the claim with the verified statement: the fills used displayed depth, and the adapter does not persist how many levels were consumed.
+- Left the fill model, metrics, and conclusions unchanged.
+
+Checks:
+
+- The tick file contains zero error records and no `levels_consumed` field.
+- The trade records show one exit fill per trade, which is a fill count, not a level count.
