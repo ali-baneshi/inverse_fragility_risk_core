@@ -628,3 +628,32 @@ Checks:
 
 - `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including real HTTP-server tests for 405 method handling, malformed and oversized bodies, string `risk_roots`, invalid numbers, empty seeds, invalid cancels, hash-valid malformed forensics input, and clean restart.
 - `python3 run_all.py` -> all nine suites passed.
+
+## 22. Second-Round Audit Phase 3 — Exit Slippage and End-of-Run Telemetry
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 22 |
+| Local time | 2026-11-27T16:29:18+0330 |
+| UTC time | 2026-11-27T12:59:18Z |
+| Checkpoint | `fix(live): restore exit slippage and end-of-run telemetry` |
+
+Discovery:
+
+- The stale-exit repair set `decision_mid = book.mid` on every exit. Normal exits therefore lost all decision-tick-to-execution-tick price movement; five single-level exits in `live_run_v2/` collapsed to the half-spread value near `0.081 bps`.
+- Summary generation indexed `session.ticks[-1]["mid"]`, which could raise when the final tick was a book-fetch or stale-book error.
+- `_close_at_end` did not write a tick action, so its evaluation was absent from `s_struct_on_decisions` and could not match forensics. A partial end-of-run exit was abandoned immediately.
+- Paper evaluation calls indexed the sidecar response without checking HTTP status, and `fetch_book` accepted any timestamp coercible by `int()`.
+
+Actions:
+
+- Normal exits now use `pending_action["decision_mid"]`; only exits delayed beyond `stale_action_sec` refresh to the current book and record `stale_delay_sec`.
+- Added a last-valid-mid helper that ignores trailing error ticks.
+- Reworked end-of-run closing to record every decision and fill in `ticks.jsonl`, retry partial thin-book exits up to three times with `poll_sec` spacing, and leave an unfillable remainder as an explicit open position.
+- Added HTTP 200 checks for entry and exit evaluations and required a positive integer exchange timestamp.
+- Reused the shared non-finite JSON normalizer in the paper runner.
+
+Checks:
+
+- `python3 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including a normal exit with a 10% adverse next-tick gap that triggers Reality-Gap Canary, a stale exit that refreshes its reference and records delay, end-of-run decision recording, evaluation-count equality, and last-mid recovery from a trailing error tick.
+- `python3 run_all.py` -> all nine suites passed.

@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log, print_report
+from json_utils import json_safe as _json_safe
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from risk_core import Position
 from sidecar import SidecarEngine
@@ -38,20 +39,6 @@ def _local_iso(ts: float) -> str:
 
 def _utc_iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).isoformat()
-
-
-def _json_safe(value: Any) -> Any:
-    if isinstance(value, float):
-        if math.isnan(value):
-            return "NaN"
-        if math.isinf(value):
-            return "Infinity" if value > 0 else "-Infinity"
-        return value
-    if isinstance(value, dict):
-        return {key: _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    return value
 
 
 def _stats(values: Sequence[float]) -> Dict[str, Any]:
@@ -71,6 +58,18 @@ def _stats(values: Sequence[float]) -> Dict[str, Any]:
         "max": round(ordered[-1], 6),
         "mean": round(statistics.fmean(ordered), 6),
     }
+
+
+def _last_mid(ticks: Sequence[Dict[str, Any]]) -> Optional[float]:
+    for tick in reversed(ticks):
+        mid = tick.get("mid")
+        if (
+            isinstance(mid, (int, float))
+            and not isinstance(mid, bool)
+            and math.isfinite(float(mid))
+        ):
+            return float(mid)
+    return None
 
 
 def _max_drawdown(equity_curve: Sequence[float]) -> float:
@@ -299,9 +298,16 @@ class HyperliquidPublicClient:
             raise ValueError("l2Book is crossed or locked")
         mid = 0.5 * (bid + ask)
         spread_bps = (ask - bid) / mid * 10_000.0
+        exchange_time_ms = data.get("time")
+        if (
+            isinstance(exchange_time_ms, bool)
+            or not isinstance(exchange_time_ms, int)
+            or exchange_time_ms <= 0
+        ):
+            raise ValueError("l2Book time must be a positive integer")
         return BookSnapshot(
             coin=coin,
-            exchange_time_ms=int(data["time"]),
+            exchange_time_ms=exchange_time_ms,
             received_at=received_at,
             bid=bid,
             ask=ask,
@@ -891,7 +897,7 @@ class PaperSession:
                     tick_started = self.clock()
                     self._tick(ticks_file)
                     self.sleep(max(0.0, self.cfg.poll_sec - (self.clock() - tick_started)))
-                self._close_at_end()
+                self._close_at_end(ticks_file)
             except Exception as exc:
                 self.error = f"{type(exc).__name__}: {exc}"
             finally:
@@ -997,7 +1003,7 @@ class PaperSession:
                 self.pending_action = None
             elif self.pending_action["kind"] == "entry":
                 if self.broker.position is None:
-                    decision = self.engine.handle(
+                    code, decision = self.engine.handle(
                         "/evaluate",
                         {
                             "intent": {
@@ -1013,7 +1019,9 @@ class PaperSession:
                             }
                         },
                         now=book.received_at,
-                    )[1]
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"entry evaluation rejected: {decision}")
                     action_record = {
                         "kind": "entry",
                         "action": decision["action"],
@@ -1045,17 +1053,17 @@ class PaperSession:
                 self.pending_action = None
             else:
                 stale_delay = age if age > self.cfg.stale_action_sec else 0.0
-                # An exit is a risk-reduction action: measure its execution
-                # cost against the book that is actually available now, and
-                # record the delay separately.  This avoids a false
-                # Reality-Gap Canary caused solely by the wait for the next
-                # book after an outage.
-                decision_mid = book.mid
+                # Normal exits measure decision-to-execution slippage against
+                # the decision-tick mid.  Only a genuinely delayed exit after
+                # an outage refreshes its reference and records the delay.
+                decision_mid = (
+                    book.mid if stale_delay > 0.0 else self.pending_action["decision_mid"]
+                )
                 if self.broker.position is not None:
                     exit_side = (
                         "short" if self.broker.position.side == "long" else "long"
                     )
-                    decision = self.engine.handle(
+                    code, decision = self.engine.handle(
                         "/evaluate",
                         {
                             "intent": {
@@ -1070,7 +1078,9 @@ class PaperSession:
                             }
                         },
                         now=book.received_at,
-                    )[1]
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"exit evaluation rejected: {decision}")
                     action_record = {
                         "kind": "exit",
                         "action": decision["action"],
@@ -1204,67 +1214,120 @@ class PaperSession:
                 flush=True,
             )
 
-    def _close_at_end(self) -> None:
+    def _close_at_end(self, ticks_file: Any) -> None:
         if self.broker.position is None:
             return
-        try:
-            final_book = self.client.fetch_book(self.cfg.coin)
-            stress_mult = (
-                self.last_context.stress_mult if self.last_context is not None else 1.0
-            )
-            _snapshot(
-                self.engine,
-                self.broker,
-                final_book,
-                self.cfg.coin,
-                self.cfg.strategy_id,
-                stress_mult,
-                self.cfg.horizon_days,
-                final_book.received_at,
-            )
-            exit_side = "short" if self.broker.position.side == "long" else "long"
-            self.engine.handle(
-                "/evaluate",
-                {
-                    "intent": {
-                        "strategy_id": self.cfg.strategy_id,
-                        "asset": self.cfg.coin,
-                        "venue": "hyperliquid",
-                        "collateral": "USDC",
-                        "side": exit_side,
-                        "desired_notional": self.broker.position.qty * final_book.mid,
-                        "horizon_days": self.cfg.horizon_days,
-                        "reduce_only": True,
-                    }
-                },
-                now=final_book.received_at,
-            )
-            _, trade, _ = _apply_exit(
-                self.engine,
-                self.broker,
-                final_book,
-                final_book.mid,
-                self.cfg.coin,
-                self.cfg.strategy_id,
-                self.cfg.fee_bps / 10_000.0,
-                "END_OF_RUN",
-                self.cfg.horizon_days,
-            )
-            if trade is not None:
-                self.trades.append(trade)
-            _snapshot(
-                self.engine,
-                self.broker,
-                final_book,
-                self.cfg.coin,
-                self.cfg.strategy_id,
-                stress_mult,
-                self.cfg.horizon_days,
-                final_book.received_at,
-            )
-            self.equity_curve.append(self.broker.confirmed_equity(final_book.mid))
-        except Exception as exc:
-            self.error = f"end_of_run_close_failed: {exc}"
+        for attempt in range(1, 4):
+            action_record: Dict[str, Any] = {}
+            try:
+                final_book = self.client.fetch_book(self.cfg.coin)
+                stress_mult = (
+                    self.last_context.stress_mult if self.last_context is not None else 1.0
+                )
+                _snapshot(
+                    self.engine,
+                    self.broker,
+                    final_book,
+                    self.cfg.coin,
+                    self.cfg.strategy_id,
+                    stress_mult,
+                    self.cfg.horizon_days,
+                    final_book.received_at,
+                )
+                exit_side = "short" if self.broker.position.side == "long" else "long"
+                code, decision = self.engine.handle(
+                    "/evaluate",
+                    {
+                        "intent": {
+                            "strategy_id": self.cfg.strategy_id,
+                            "asset": self.cfg.coin,
+                            "venue": "hyperliquid",
+                            "collateral": "USDC",
+                            "side": exit_side,
+                            "desired_notional": self.broker.position.qty * final_book.mid,
+                            "horizon_days": self.cfg.horizon_days,
+                            "reduce_only": True,
+                        }
+                    },
+                    now=final_book.received_at,
+                )
+                if code != 200:
+                    raise RuntimeError(f"end-of-run evaluation rejected: {decision}")
+                action_record = {
+                    "kind": "exit",
+                    "action": decision["action"],
+                    "reason": decision["reason"],
+                    "s_price": decision["s_price"],
+                    "s_struct": decision["s_struct"],
+                    "approved_notional": decision["approved_notional"],
+                    "exit_reason": "END_OF_RUN",
+                    "attempt": attempt,
+                }
+                remaining, trade, fill_info = _apply_exit(
+                    self.engine,
+                    self.broker,
+                    final_book,
+                    final_book.mid,
+                    self.cfg.coin,
+                    self.cfg.strategy_id,
+                    self.cfg.fee_bps / 10_000.0,
+                    "END_OF_RUN",
+                    self.cfg.horizon_days,
+                )
+                if fill_info is not None:
+                    action_record["levels_consumed"] = fill_info["levels_consumed"]
+                    action_record["filled_qty"] = fill_info["filled_qty"]
+                    action_record["partial"] = fill_info["partial"]
+                    action_record["remaining_qty"] = fill_info["remaining_qty"]
+                if trade is not None:
+                    self.trades.append(trade)
+                confirmed_equity, _ = _snapshot(
+                    self.engine,
+                    self.broker,
+                    final_book,
+                    self.cfg.coin,
+                    self.cfg.strategy_id,
+                    stress_mult,
+                    self.cfg.horizon_days,
+                    final_book.received_at,
+                )
+                self.equity_curve.append(confirmed_equity)
+                self.tick_index += 1
+                self._record(
+                    ticks_file,
+                    {
+                        "seq": self.tick_index,
+                        "local_ts": _local_iso(final_book.received_at),
+                        "utc_ts": _utc_iso(final_book.received_at),
+                        "exchange_time_ms": final_book.exchange_time_ms,
+                        "mid": final_book.mid,
+                        "confirmed_equity": round(confirmed_equity, 8),
+                        "broker_cash": round(self.broker.cash, 8),
+                        "position_qty": round(self.broker.position.qty, 12)
+                        if self.broker.position is not None
+                        else 0.0,
+                        "end_of_run": True,
+                        "action": action_record,
+                    },
+                )
+                if remaining is None:
+                    return
+                if attempt < 3:
+                    self.sleep(self.cfg.poll_sec)
+            except Exception as exc:
+                self.tick_index += 1
+                error_record: Dict[str, Any] = {
+                    "seq": self.tick_index,
+                    "local_ts": _local_iso(self.clock()),
+                    "utc_ts": _utc_iso(self.clock()),
+                    "end_of_run": True,
+                    "error": f"end_of_run_close: {exc}",
+                }
+                if action_record:
+                    error_record["action"] = action_record
+                self._record(ticks_file, error_record)
+                self.error = f"end_of_run_close_failed: {exc}"
+                return
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -1399,7 +1462,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
     if session.broker.position is not None:
         open_position = asdict(session.broker.position)
         open_position["entry_ts_local"] = _local_iso(session.broker.position.entry_ts)
-    last_mid = session.ticks[-1]["mid"] if session.ticks else None
+    last_mid = _last_mid(session.ticks)
 
     summary = {
         "run": {

@@ -18,9 +18,11 @@ from hyperliquid_paper import (
     MarketContext,
     PaperConfig,
     PaperBroker,
+    PaperPosition,
     PaperSession,
     _apply_entry,
     _apply_exit,
+    _last_mid,
     _snapshot,
     momentum_bps,
     simulate_market_fill,
@@ -1385,6 +1387,129 @@ def test_paper_frozen_book_stops_lease_renewal() -> None:
         assert blocked["reason"] == "STALE_TELEMETRY_LEASE_EXPIRED"
 
 
+def test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(clock, [110.0])
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle(
+            "/snapshot",
+            {"total_equity": 10000.0, "positions": [], "asset_daily_returns": {"BTC": 0.04}},
+            now=1000.0,
+        )
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, duration=10.0, stale_action_sec=5.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, session.broker, entry_book)
+        session.pending_action = {
+            "kind": "exit",
+            "exit_reason": "TEST",
+            "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        clock.now = 1001.0
+        with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+            session._tick(ticks_file)
+
+        assert engine.core.sleeves["A"].in_canary is True
+        assert session.trades[-1]["exit_slippage_bps"] > 900.0
+        assert session.ticks[-1]["action"]["stale_delay_sec"] == 0.0
+
+
+def test_paper_stale_exit_refreshes_reference_and_records_delay() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(clock, [110.0])
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle(
+            "/snapshot",
+            {"total_equity": 10000.0, "positions": [], "asset_daily_returns": {"BTC": 0.04}},
+            now=1000.0,
+        )
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, duration=20.0, stale_action_sec=1.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, session.broker, entry_book)
+        session.pending_action = {
+            "kind": "exit",
+            "exit_reason": "TEST",
+            "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        clock.now = 1010.0
+        with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+            session._tick(ticks_file)
+
+        assert engine.core.sleeves["A"].in_canary is False
+        assert 0.0 < session.trades[-1]["exit_slippage_bps"] < 10.0
+        assert session.ticks[-1]["action"]["stale_delay_sec"] > 9.0
+
+
+def test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(clock, [100.0])
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle(
+            "/snapshot",
+            {"total_equity": 10000.0, "positions": [], "asset_daily_returns": {"BTC": 0.04}},
+            now=1000.0,
+        )
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, duration=0.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker.apply_entry(
+            PaperPosition(
+                side="short",
+                qty=10.0,
+                initial_qty=10.0,
+                entry_price=100.0,
+                initial_notional=1000.0,
+                initial_fee=0.0,
+                entry_mid=100.0,
+                entry_ts=1000.0,
+                entry_slippage_bps=0.0,
+            ),
+            0.0,
+        )
+        session.run()
+        assert session.error is None
+        assert session.broker.position is None
+        assert session.ticks[-1]["end_of_run"] is True
+        assert session.ticks[-1]["action"]["kind"] == "exit"
+        assert _last_mid(session.ticks) == 100.0
+        assert _last_mid([{"mid": 99.0}, {"error": "book_fetch"}]) == 99.0
+        assert _last_mid([{"error": "book_fetch"}]) is None
+
+        report = analyze_audit_log(Path(tmp) / "audit.jsonl")
+        s_struct_decisions = sum(
+            1
+            for tick in session.ticks
+            if isinstance(tick.get("action", {}).get("s_struct"), (int, float))
+        )
+        assert s_struct_decisions == report.total_evaluations == 1
+
+
 class _FlakyInfoHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1493,6 +1618,9 @@ def run_hardening_tests() -> None:
     test_paper_independent_ledger_triggers_reconciliation_halt()
     test_paper_stale_pending_entry_expires_after_outage()
     test_paper_frozen_book_stops_lease_renewal()
+    test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap()
+    test_paper_stale_exit_refreshes_reference_and_records_delay()
+    test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick()
     test_paper_http_client_retries_429_and_reuses_connection()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
