@@ -98,6 +98,13 @@ python3 reference_bot.py
 python3 pipeline_demo.py
 ```
 
+### 6. Live Public-Data Paper Session (Read-Only, No Keys)
+```bash
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run
+python3 forensics.py live_run/audit.jsonl
+```
+`hyperliquid_paper.py` is a thin adapter edge for the public Hyperliquid `info` endpoint. It seeds volatility from recent daily candles, polls the live L2 book, computes the optional crypto stress multiplier from funding and open interest, and runs each decision through the real `SidecarEngine` / `RiskCore` / `Forensics` loop. Paper fills walk the displayed book, pay a taker fee on each side, and are executed on the next tick rather than at the decision mid. No private keys, authenticated endpoints, or real orders are used. The included momentum probe exists to exercise the risk loop; it is not a claimed edge, and the run is not evidence of profitability or tail resilience.
+
 ---
 
 ## Documentation Suite

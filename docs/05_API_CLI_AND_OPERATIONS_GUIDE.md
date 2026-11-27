@@ -18,9 +18,11 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `ExAnteRiskGuard.sol` | Minimal Solidity reference blueprint for Off-Chain Alpha + On-Chain Survival Guard | On-Chain Blueprint |
 | `reference_bot.py` | Full 1-year Dual-Sleeve blueprint (Convex Trend + Concave Carry + Sidecar + Vault Sweep + Forensics) | End-to-End Example |
 | `pipeline_demo.py` | Automated bridge (`derive_deployment_plan`: `X-Ray -> RiskConfig`) + OOS Monte Carlo replay | End-to-End Demo |
+| `hyperliquid_paper.py` | Public-data paper runner: live Hyperliquid L2 book, candles, funding/OI stress, and paper fills through the real Sidecar loop | Integration Edge |
 | `demo_scenarios.py` | 12 hardened production edge-case tests | Verification |
 | `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer | Verification |
-| `run_all.py` | Single-command CI runner executing all 7 verification suites | Verification |
+| `test_hardening.py` | Focused fail-closed, audit-chain, slippage, and paper-fill regressions | Verification |
+| `run_all.py` | Single-command CI runner executing all 8 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
 | `docs/01..05_*.md` | Full English documentation suite | Documentation |
@@ -146,7 +148,31 @@ python3 cli.py forensics audit.jsonl
 
 ---
 
-## 6. Operational Runbook & Known Boundaries
+## 6. Live Public-Data Paper Runner (`hyperliquid_paper.py`)
+
+```bash
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run
+```
+
+The runner uses only `POST https://api.hyperliquid.xyz/info` with public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`. It never signs a request, never reads an API key, and never calls an order endpoint.
+
+| Stage | Behavior |
+| :--- | :--- |
+| Volatility seed | 130 recent closed daily candles; close-to-close returns feed `RiskCore.on_snapshot` before sleeve registration. |
+| Live snapshot | Each poll builds a `Position` from the paper position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. |
+| Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, and neutral `spread_vs_normal` / `liq_wall_dist_pct` inputs. |
+| Decision | A 30-second momentum probe triggers a `TradeIntent`; the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. |
+| Paper fill | Walk displayed L2 levels for a VWAP; allow partial fills when depth is insufficient; long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. |
+| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time. |
+| Exit | Momentum flip, 120-second maximum hold, or end of run; exits are `reduce_only`. If the end-of-run book cannot be fetched, the position stays open and the summary reports it. |
+
+Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes `S_price` / `S_struct` statistics on actual decisions, `sigma_eff`, spread and latency distributions, trades, drawdown, the forensics report, and a tamper-copy check.
+
+Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge.
+
+---
+
+## 7. Operational Runbook & Known Boundaries
 
 - **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` atomically with `last_snapshot_ts = None` (**Fail-Closed**). New entries remain rejected until your exchange poller posts a fresh `/snapshot`, while `reduce_only` exits remain allowed immediately.
 - **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, inspect the exchange for unrecorded withdrawals, funding payments, or manual trades; resolve via `/capital_flow` or sleeve adjustment before posting the next `/snapshot`.
@@ -159,4 +185,5 @@ python3 cli.py forensics audit.jsonl
   - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.
   - Under `Cross-Margin` accounts hosting multiple virtual sleeves, monitor exchange-level liquidation distance in addition to per-sleeve `S_price`.
   - `adapter_example.py` assumes `create_order` returns a complete fill. Production adapters must model partial fills, order-status polling, cancellation, and reconciliation.
+  - `hyperliquid_paper.py` is a read-only paper adapter. It models displayed-book VWAP, partial fills, taker fees, and next-tick execution, but not funding payments, queue position, hidden liquidity, cross-margin, or liquidation. Its momentum probe is not a profitability claim.
   - In `sidecar.py`, bind strictly to `127.0.0.1` (localhost) unless placed behind authenticated TLS/mTLS.

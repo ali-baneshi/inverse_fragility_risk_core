@@ -8,6 +8,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from forensics import analyze_audit_log
+from hyperliquid_paper import (
+    BookSnapshot,
+    _apply_entry,
+    _apply_exit,
+    momentum_bps,
+    simulate_market_fill,
+)
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import SidecarEngine
 from xray import run_xray
@@ -397,6 +404,95 @@ def test_sidecar_refuses_tampered_audit_and_rejected_inputs() -> None:
             raise AssertionError("Sidecar appended to a tampered audit log")
 
 
+def test_synthetic_book_fills_and_momentum() -> None:
+    fill = simulate_market_fill([(100.0, 1.0), (101.0, 1.0)], "long", 250.0)
+    assert fill.filled is True
+    assert fill.partial is True
+    # Displayed depth is only 100 + 101 = 201 notional, so a 250 request is partial.
+    assert abs(fill.qty - (1.0 + 1.0)) < 1e-12
+    assert abs(fill.price - 201.0 / fill.qty) < 1e-12
+    assert abs(fill.notional - 201.0) < 1e-12
+    assert simulate_market_fill([], "long", 100.0).filled is False
+    assert abs(momentum_bps([(0.0, 100.0), (10.0, 100.5), (20.0, 101.0)], 10.0) - 49.7512) < 1e-3
+    assert momentum_bps([(0.0, 100.0)], 10.0) is None
+
+
+def test_paper_entry_exit_accounting() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        engine.handle(
+            "/snapshot",
+            {
+                "timestamp": 1000.0,
+                "total_equity": 10000.0,
+                "positions": [],
+                "asset_daily_returns": {"BTC": 0.04},
+                "market_stress_mult": 1.0,
+            },
+        )
+        entry_book = BookSnapshot(
+            coin="BTC",
+            exchange_time_ms=1_001_000,
+            received_at=1001.0,
+            bid=100.0,
+            ask=100.1,
+            mid=100.05,
+            spread_bps=10.0,
+            bids=((100.0, 100.0),),
+            asks=((100.1, 100.0),),
+            latency_ms=1.0,
+        )
+        decision = engine.handle(
+            "/evaluate",
+            {
+                "now": 1001.0,
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "hyperliquid",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 1000.0,
+                    "horizon_days": 1.0,
+                },
+            },
+        )[1]
+        position = _apply_entry(
+            engine, entry_book, decision, "long", 100.05, "BTC", "A", 0.0005
+        )
+        assert position is not None
+        assert position.entry_price == 100.1
+        assert abs(position.initial_fee - position.initial_notional * 0.0005) < 1e-12
+
+        exit_book = BookSnapshot(
+            coin="BTC",
+            exchange_time_ms=1_002_000,
+            received_at=1002.0,
+            bid=101.0,
+            ask=101.1,
+            mid=101.05,
+            spread_bps=9.9,
+            bids=((101.0, 100.0),),
+            asks=((101.1, 100.0),),
+            latency_ms=1.0,
+        )
+        remaining, trade = _apply_exit(
+            engine, exit_book, position, 101.05, "BTC", "A", 0.0005, "TEST"
+        )
+        assert remaining is None
+        assert trade is not None
+        assert trade["gross_pnl"] > 0.0
+        assert trade["fees"] > 0.0
+        assert trade["partial_exit_fills"] == 1
+        records = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines()]
+        exit_fill = [rec for rec in records if rec["event"] == "fill"][-1]
+        assert abs(exit_fill["raw_return"] - trade["net_pnl"] / position.initial_notional) < 1e-9
+        assert analyze_audit_log(audit_path).chain_valid is True
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -409,6 +505,8 @@ def run_hardening_tests() -> None:
     test_forensics_rejects_unhashed_and_malformed_records()
     test_sidecar_stress_passthrough_and_fill_audit()
     test_sidecar_refuses_tampered_audit_and_rejected_inputs()
+    test_synthetic_book_fills_and_momentum()
+    test_paper_entry_exit_accounting()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

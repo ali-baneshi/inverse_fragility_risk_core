@@ -221,3 +221,48 @@ Checks:
 - `python3 test_hardening.py` (Python 3.14.7) -> passed.
 
 Next step: complete the Hyperliquid paper runner and synthetic-book tests.
+
+## 9. Hyperliquid Public-Data Paper Runner
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 9 |
+| Local time | 2026-11-27T12:24:42+03:30 |
+| UTC time | 2026-11-27T08:54:42Z |
+| Checkpoint | `feat(live): add Hyperliquid public-data paper runner` |
+| Endpoint | `POST https://api.hyperliquid.xyz/info` (public, unauthenticated) |
+
+Actions:
+
+- Added `hyperliquid_paper.py`, a standard-library-only adapter edge around the public Hyperliquid `info` endpoint.
+- Implemented public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`.
+- Seeded `RiskCore` volatility from 130 recent closed daily candles before sleeve registration.
+- Built each snapshot from the paper position marked at mid, using local receive time for the lease and recording exchange book time, clock skew, and request latency separately.
+- Computed `market_stress_mult` from `openInterest * markPx / dayNtlVlm` and annualized absolute funding, with neutral `spread_vs_normal` and `liq_wall_dist_pct` inputs.
+- Implemented displayed-L2 VWAP paper fills with partial fills, 5 bps taker fee per side, and next-tick execution. Long entry and short exit pay asks; short entry and long exit receive bids.
+- Added a 30-second momentum probe that triggers a `TradeIntent`; exits on momentum flip, 120-second maximum hold, or end of run, always with `reduce_only`.
+- Allocated the entry fee pro rata when reporting the exit `raw_return`, so the Canary ledger sees the full round-trip cost.
+- Wrote `state.json`, `audit.jsonl`, `ticks.jsonl`, and `live_run_summary.json`; the summary includes a tamper-copy check.
+- Added synthetic tests for book VWAP and partial fills, momentum lookback, and paper entry/exit accounting through the real sidecar.
+- Documented the runner in `README.md`, `docs/02`, and `docs/05`.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED.`
+- `python3 test_hardening.py` (Python 3.14.7) -> `CORE HARDENING REGRESSIONS PASSED.`
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- `python3 run_all.py` (Python 3.14.7) -> all eight suites passed.
+- A 45-second live smoke run (`--duration 45 --poll-sec 2 --out-dir live_run_smoke`) completed with exit code 0:
+  - 23 book ticks, spread `0.162 bps`, stress multiplier `1.132`, `sigma_eff` `0.03396`.
+  - No momentum signal exceeded the `10.16 bps` entry threshold in the short window, so there were no decisions.
+  - Forensics verified the SHA-256 chain (`head=381b42fc1fb7...`), with zero stale rejects, reconciliation halts, or Canary events.
+- The first synthetic fill assertion expected a 250-notional request to consume `150/101` of the second level. Displayed depth was only `201` notional, so the correct result is a full-depth partial fill of `2.0` units. The test expectation was corrected; the adapter behavior was already right.
+
+Limitations recorded at this checkpoint:
+
+- Funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, and real order management are not simulated.
+- Displayed depth is treated as executable depth.
+- The momentum probe is a plumbing exercise, not a claimed edge.
+- A short paper session cannot observe a tail crash and cannot validate profitability.
+
+Next step: run the full 15-minute live session, inspect forensics and the summary, and write the candid audit report.
