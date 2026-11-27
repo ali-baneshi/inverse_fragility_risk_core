@@ -260,6 +260,99 @@ What it could not prove: an edge or profitability (six trades from an arbitrary 
 
 ---
 
+## 7. Second-Round Adversarial Audit Remediation & Live v3 Verification (2026-11-27)
+
+A targeted adversarial probe of commit `d33f32c` found fourteen defect groups: two critical boundary/availability bugs, a live exit-slippage regression, several `RiskCore` accounting and Canary edge cases, and gaps in the fuzzer and fault drills. The fixes are in commits `764c48a` (core), `332f651` (sidecar, forensics, CLI), `28029bc` (paper runner), `b183c67` (supporting adapters and contract), and `8ae8145` (regressions, fault drill, live v3 artifacts). This section preserves Sections 1–6 as history.
+
+### 7.1 Defect-by-defect resolution
+
+| # | Severity | Defect | Fix and symbol | Regression |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | Critical | `released_unrealized_pnl` was checked against the sleeve's net mark. A multi-position sleeve closing a losing leg while net unrealized PnL was positive or zero failed closed with `recon_mismatch=True`. Opening fills could also release unrealized PnL. | `RiskCore.on_fill` rejects any release on `is_close=False`; a close subtracts the supplied finite leg mark without comparing it to the sleeve net. Omitting the release on a multi-position close fails closed. | `test_multi_position_release_uses_explicit_leg_mark` covers net `+100` and net `0`, a missing release, and an opening-fill release. |
+| 2 | Critical | A slippage shock while already in Canary returned early without resetting probation. Floor breaches were skipped on `counts_for_canary=False` fills and on snapshots with no sleeve marks. Canary unlock hardcoded `0.85`, silently loosening a stricter `initial_floor_ratio`. | `_enter_canary(..., restart=True)` always resets the probation counters. `_check_floor_breach` runs after every fill and across every sleeve after each snapshot. Unlock uses `max(0.85, initial_floor_ratio)`. | `test_canary_slippage_shock_restarts_probation`, `test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks`, `test_canary_unlock_respects_stricter_initial_floor`. |
+| 3 | Critical | `_available_price_notional` used a 32-step bisection that lost precision for huge intents. The first closed-form replacement then used the wrong hedged regime boundary (`opposite + alpha*own` instead of `(1+alpha)*opposite`) and overestimated capacity between the thresholds. | Exact piecewise linear solution in `RiskCore._available_price_notional`, with the boundary at `(1+alpha)*opposite`. A 20,000-case randomized comparison against bisection found zero mismatches. | `test_exact_price_capacity_and_huge_desired_notional` asserts `M=95`, `M=100`, `M=110`, and `desired_notional=1e14`. |
+| 4 | High | An approval in `(1e-6, 0.005)` inserted a non-zero `in_flight` position while returning `approved_notional=0.0`. | `evaluate` floors approved notional to cents, rejects at `<= 0.0` with `order_id=None`, and stores the same rounded value in `in_flight`. | `test_sub_cent_approval_is_rejected_without_reservation`. |
+| 5 | High | When the sleeve ledger total was `<= 0`, reconciliation silently cleared `recon_mismatch` even with a positive confirmed equity. | `on_snapshot` compares confirmed equity against `max(0.0, ledger_total)` and fails closed on any gap above `1e-6`. | `test_non_positive_ledger_reconciles_against_confirmed_equity`. |
+| 6 | High | `clock_high_water` was not persisted; `total_equity` was updated inconsistently; withdrawals left `vault_hwm` inflated; re-funding a zeroed sleeve left `floor > equity`; empty return seeds and invalid cancel IDs were accepted. | `dump_state`/`load_state` persist and validate `clock_high_water` while keeping `last_snapshot_ts=None`. `_sync_total_equity` is used on registration, flows, fills, and load. Non-sweep withdrawals scale `vault_hwm`; zero-equity deposits rebase floor, EMA, and HWM. `observe_returns` rejects empty input; `on_cancel` validates text. | `test_clock_high_water_survives_restart`, `test_capital_flow_rebases_zero_equity_and_scales_vault_hwm`, `test_capital_flow_fail_closed`, `test_observe_returns_does_not_renew_lease`. |
+| 7 | Critical | `/evaluate` called `tuple()` on `risk_roots` without a shape check, so `"ETH"` became `("E","T","H")` and bypassed the `S_struct` look-through domain. Malformed numeric intent fields could reach the audit log and crash forensics. | `sidecar.py` requires an intent object and a list/tuple `risk_roots` before conversion, then calls `RiskCore._validate_intent` before evaluation or audit. Invalid payloads return 400 with `evaluate_rejected`. | `test_sidecar_http_boundaries_fail_closed_without_bricking_forensics` covers string roots, non-numeric notional, `NaN`, forensics analysis, and clean restart. |
+| 8 | High | `POST /seed_returns` with `[]` raised after validation and returned HTTP 500. | Empty returns are rejected by the core and audited as `seed_returns_rejected` with HTTP 400. | Same sidecar boundary test. |
+| 9 | Medium | `/cancel` accepted `null`, numbers, and empty strings. | `on_cancel` requires a non-empty string; the route returns 400 with `cancel_rejected`. | Same sidecar boundary test. |
+| 10 | Critical | `GET /snapshot` could invoke a state-mutating route and fail closed, halting trading. `Content-Length` was parsed outside error handling with no size cap. | GET is limited to `/health`; POST-only routes return 405 and unknown paths 404. POST `/health` returns 405. Missing, negative, or non-integer lengths return 400; bodies above 1 MiB return 413. | `test_sidecar_http_boundaries_fail_closed_without_bricking_forensics` uses a real HTTP server and asserts `recon_mismatch` stays false after `GET /snapshot` and `GET /fill`. |
+| 11 | Medium | Sidecar state writes were not crash-safe and `handle()` accepted boolean clocks. | `_persist_atomic` uses same-directory `mkstemp`, `flush`, `fsync`, and `os.replace`; boolean or non-finite clocks return 400. | `test_sidecar_rejects_boolean_numeric_payloads` and the boundary suite. |
+| 12 | High | Forensics could crash on a hash-valid record with malformed numeric fields, and rejected events were invisible. | Hash recomputation uses `allow_nan=False`; numeric fields are checked with `math.isfinite` and skipped when invalid; `ForensicsReport.rejected_events` counts `*_rejected` events. | `test_forensics_rejects_unhashed_and_malformed_records` and sidecar restart test. |
+| 13 | Medium | CLI X-Ray output was non-atomic, JSON `risk_roots` arrays were not converted to tuples, and reduce-only decisions printed bare `Infinity`. | `cli.py` uses `_atomic_write` for X-Ray, converts list/tuple roots on both positions and intents, and serializes decisions with `json_safe`. | CLI smoke test prints strict JSON with `"s_price": "Infinity"` and `order_id: null`. |
+| 14 | Critical | The stale-exit fix set `decision_mid = book.mid` on every exit, erasing normal next-tick slippage. End-of-run summary indexed `ticks[-1]["mid"]` and could crash on an error tick. `_close_at_end` did not record its decision or retry thin-book partials. Paper evaluation responses were indexed without checking status; book timestamps were not validated. | `hyperliquid_paper.py` uses the decision mid unless `stale_delay > 0`, finds the last valid mid, records end-of-run decisions and fills, retries partial exits up to three times, checks HTTP 200, and requires a positive integer exchange timestamp. | `test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap`, `test_paper_stale_exit_refreshes_reference_and_records_delay`, `test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick`, `test_paper_end_of_run_retries_thin_book_partial`, and `drill_normal_exit_gap_triggers_canary`. |
+
+Supporting changes: `market_stress.py` rejects non-finite telemetry and `max_mult < 1.0`; `adapter_example.py` validates `expected_price` before evaluation so a zero price cannot leak a reservation; `reference_bot.py` routes carry exits through audited `reduce_only` evaluation; `ExAnteRiskGuard.sol` emits `ConfigLoosened`, validates constructor inputs, and documents that Solidity `isLong` identifies the reduced position side while Python uses execution `side`. Tests: `test_market_stress_rejects_non_finite_and_invalid_bounds`, `test_adapter_rejects_invalid_expected_price_without_reservation`, and the reference-bot suite.
+
+### 7.2 Verification evidence
+
+- `python3 run_all.py` -> all nine suites passed, zero skips.
+- `python3 test_invariants.py` -> `FUZZER PASSED 5000 ADVERSARIAL STEPS WITH ZERO INVARIANT VIOLATIONS!` with `eval=2081`, `snap=1252`, `fill_entry=174`, `fill_close=176`, `fill_partial=70`, `cfg=360`, `timelock=347`, `apply=13`, `capital_flow=278`, `clock_attack=234`, `recon_halt=178`, `canary=260`, `slippage_shock=43`, `canary_slippage_reset=42`, `multi_position_release=43`, `restart_clock=138`, `risk_roots=858`, `stress_gt1=770`, `hedged_snapshot=129`, `invalid_intent=114`. Required paths fail the run if their counter is zero.
+- `python3 test_fault_injection.py` -> seven drills passed: `S_price` binding, independent-ledger reconciliation halt with a successful reduce-only exit, Canary probation and gated unlock, a normal next-tick exit gap tripping Canary, stale pending expiry, frozen-book lease expiry, and clean/tampered forensics.
+- `python3 pipeline_demo.py` -> baseline unchanged: Honest Trend protected median `$27,872`, p10 `$13,164`, max drawdown `26.7%`; Smooth Tail-Bomb blocked at `$10,000`; Overfit Scalper protected median `$9,744`, max drawdown `2.9%`.
+- CLI smoke: `xray` -> `DEPLOY_ACTIVE (min_s_price=7.6, vol_floor=5.8%)`; `init` + `eval --reduce-only` -> strict JSON with `"s_price": "Infinity"` and `order_id: null`.
+
+### 7.3 Fresh live run (v3)
+
+The v3 session ran for 900.545 seconds from 2026-11-27 16:38:31 to 16:53:31 local time (13:08:31–13:23:31 UTC), using only public `POST https://api.hyperliquid.xyz/info` payloads. No keys, authenticated endpoints, or real orders were used. `live_run/` and `live_run_v2/` were left untouched.
+
+| Metric | v3 observed |
+| :--- | :--- |
+| Ticks / valid books / audit events | 451 / 450 / 470 |
+| Trade evaluations | 8 (4 entries, 4 reduce-only exits) |
+| Entry `S_price` | 19.11–19.14, median 19.13 (minimum 10.0) |
+| Entry `S_struct` | 0.30 on all four (cap 0.30) |
+| `S_struct` on decisions | n=8, median 0.15, max 0.30 |
+| `sigma_eff` | 3.462%–3.501% daily, median 3.483% |
+| Seeded `sigma_fast` / `sigma_slow` | 0.981% / 1.713% |
+| Spread | median 0.162654 bps, p95 0.163128 bps, max 2.445486 bps |
+| Book latency | median 431.99 ms, p95 567.20 ms, max 909.03 ms |
+| Context latency | median 648.53 ms, p95 981.30 ms, max 1234.76 ms |
+| Stress multiplier | 1.154–1.167, median 1.161 |
+| Requested / approved notional | $39,983.81 → $11,995.13 (70.0% shaved) |
+| Trades | 4, 0 wins, gross −$0.77, fees $11.99, net −$12.76 |
+| Mean trade return | −0.1064% |
+| Max drawdown | 0.1291% |
+| Final equity / floor | $9,987.24 / $8,000.00 |
+| Broker cash / core sleeve / gap | $9,987.23791104 / $9,987.23791104 / $0.00 |
+| HTTP requests / retries / reconnects | 533 / 0 / 0 |
+| Entry `levels_consumed` | 1, 1, 1, 2 |
+| Exit `levels_consumed` | 1, 1, 1, 2 |
+| `exit_slippage_bps` | −0.894825, −0.732702, −1.383497, +1.021480 |
+| Forensics | SHA-256 chain verified; head `d06101128d97...`; tampered copy detected at line 217 |
+| `sha256sum` audit / ticks / summary | `8615796790027785935faf9c8f435e7a4504440226384f9bbd05a2fd942cbf29` / `bd5471b73b3841939da130a6ac364f18ab20521ab06ba9d2efbf48801a8ce585` / `4270fd78e5cca01158248730b553168be630436db41283b6e5e9a67b1d77b010` |
+
+`summary.risk.s_struct_on_decisions.n` equals `forensics.total_evaluations` at 8, so the end-of-run decision is included in both. The four exit-slippage values vary with actual next-tick price movement; they are not the flat half-spread `0.081 bps` seen in v2. Two trades walked two displayed levels on both entry and exit, which is direct evidence that `levels_consumed` is backed by committed telemetry.
+
+What v3 proved: the public-data adapter drives the real `SidecarEngine` / `RiskCore` / `Forensics` loop; the structural cap resizes every entry; reduce-only exits are allowed; displayed-book VWAP, taker fees, and next-tick execution are applied; entry and exit depth are persisted; the independent broker ledger reconciles; the decision count matches forensics; and the SHA-256 chain verifies over 470 events with tamper detection.
+
+What v3 could not prove: an edge or profitability (four trades from an arbitrary momentum probe); tail resilience (the window was calm, with no crash, funding flip, outage, frozen book, Canary event, or reconciliation halt); fill realism beyond displayed depth (queue position, hidden liquidity, and market impact are absent); funding or cross-margin behavior (not simulated); or the absolute `S_price` level as a market forecast (`sigma_eff` was dominated by the 3% volatility floor). The deterministic drills cover the stressed paths, not the live session.
+
+### 7.4 Remaining structural limits and explicit non-claims
+
+- The paper broker is an internal model. A zero ledger gap proves consistent accounting, not exchange truth.
+- Displayed L2 depth is not guaranteed executable depth. Walking two levels shows the adapter consumed the book, not that a real queue would have filled.
+- Funding payments, cross-margin, liquidation, maker rebates, and queue position remain unmodeled.
+- A 15-minute calm window cannot establish tail resilience or an edge. The four-trade PnL is descriptive.
+- `sigma_eff` is dominated by the 3% daily `vol_floor`; `horizon_days=1.0` is a conservative floor for a short probe.
+- `spread_vs_normal` and `liq_wall_dist_pct` remain neutral because the public endpoint does not provide a 30-day median spread or liquidation clusters.
+- The hash chain detects modification and insertion, not truncation of final records. Anchor the head hash externally for that.
+- The Solidity contract remains an unaudited blueprint with operator-supplied equity and volatility, venue and asset exposure only, and a documented `reduceOnly` dollar-vol drift.
+- A restart mid-trade restores sleeves but not positions or in-flight orders. The core fails closed until a fresh snapshot; the adapter must reconcile positions before resuming.
+
+### 7.5 What I deliberately did not add
+
+- **A position registry in the Solidity contract.** It would fix `reduceOnly` dollar-vol drift but adds state and a larger attack surface to a blueprint.
+- **A WebSocket stream, database, async framework, or queue.** REST polling at two seconds and JSONL were sufficient.
+- **Funding-payment, cross-margin, or queue-position simulation.** These need exchange state or a separate execution-research system.
+- **Magic threshold tuning to improve paper PnL.** The friction hurdle stayed at `2 * fee_bps + spread_bps`.
+- **A compatibility shim for malformed payloads or the removed `position_side` field.** Both fail closed or are gone.
+- **Clamping a backward clock forward.** Backdated events fail closed instead of being silently rewritten.
+- **External head-hash anchoring.** It is the right operational mitigation for tail truncation, but it is a deployment step.
+
+---
+
 ## Reproduction
 
 ```bash
@@ -269,4 +362,4 @@ What it could not prove: an edge or profitability (six trades from an arbitrary 
 /usr/bin/python3.12 test_fault_injection.py
 ```
 
-Artifacts: `live_run/` (v1 historical baseline) and `live_run_v2/` (post-remediation run), each with `audit.jsonl`, `ticks.jsonl`, `state.json`, `live_run_summary.json`, and `run.log`. The implementation log in `docs/06_IMPLEMENTATION_LOG.md` records the order of work, including the aborted 30-second probe attempt and the corrective commit.
+Artifacts: `live_run/` (v1 historical baseline), `live_run_v2/` (first post-remediation run), and `live_run_v3/` (second-round remediation run), each with `audit.jsonl`, `ticks.jsonl`, `state.json`, `live_run_summary.json`, and `run.log`. The implementation log in `docs/06_IMPLEMENTATION_LOG.md` records the order of work, including the aborted 30-second probe attempt and the corrective commits.

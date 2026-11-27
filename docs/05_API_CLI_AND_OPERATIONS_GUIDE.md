@@ -97,7 +97,7 @@ core.on_fill(
     side="long",  # execution side: long = buy, short = sell; inferred from the in-flight order when omitted
     is_close=True,  # False for an opening/increasing fill
     counts_for_canary=True,  # True only for a completed trade
-    released_unrealized_pnl=None,  # explicit mark release for partial exits; None releases the full mark on a final close
+    released_unrealized_pnl=None,  # explicit mark release for partial exits; None releases the full mark only on a single-position final close
 )
 
 # 4. One-Way Cold Vault Sweep (withdraw profits without triggering false drawdown/Canary)
@@ -128,7 +128,7 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
 | `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
 
-The HTTP handler always supplies `time.time()` to `SidecarEngine.handle(route, body, now=...)`. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, and `/cancel` rejections are audited under their own `*_rejected` events.
+The HTTP handler always supplies `time.time()` to `SidecarEngine.handle(route, body, now=...)`. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
 
 ---
 
@@ -157,7 +157,7 @@ python3 cli.py forensics audit.jsonl
 ## 6. Live Public-Data Paper Runner (`hyperliquid_paper.py`)
 
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v2
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v3
 ```
 
 The runner uses only `POST https://api.hyperliquid.xyz/info` with public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`. It never signs a request, never reads an API key, and never calls an order endpoint.

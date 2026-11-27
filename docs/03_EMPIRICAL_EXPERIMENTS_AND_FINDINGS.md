@@ -2,7 +2,7 @@
 
 Every architectural claim in this repository was tested numerically—and several intuitive assumptions were revised or rejected when the numbers contradicted them. Below is the complete record of the empirical studies conducted during development.
 
-> **Executable vs. historical.** Experiments 3, 11, and 12 are reproducible from this repository: `pipeline_demo.py` runs the closed-loop out-of-sample replay, and `hyperliquid_paper.py` runs the live public-data paper session. Experiments 1, 2, and 4–10 are historical design-study summaries. Their numbers are retained as design rationale, but the Monte Carlo harnesses that produced them are not part of this repository. Treat those tables as context, not as evidence you can rerun from the current tree. The verification suites in `run_all.py` cover the implemented invariants and failure paths directly.
+> **Executable vs. historical.** Experiments 3, 11, 12, and 13 are reproducible from this repository: `pipeline_demo.py` runs the closed-loop out-of-sample replay, and `hyperliquid_paper.py` runs the live public-data paper session. Experiments 1, 2, and 4–10 are historical design-study summaries. Their numbers are retained as design rationale, but the Monte Carlo harnesses that produced them are not part of this repository. Treat those tables as context, not as evidence you can rerun from the current tree. The verification suites in `run_all.py` cover the implemented invariants and failure paths directly.
 
 ---
 
@@ -212,3 +212,40 @@ The probe was the same 5-minute momentum signal used in Experiment 11: enter whe
 | Forensics | SHA-256 chain verified; modified fill detected at line 147 |
 
 **Key Finding:** The structural cap bound every entry at 30%; `S_price` was about 19 at the approved size, so it was not binding. The fourth exit walked seven displayed levels, which is direct evidence that the fill-depth telemetry is backed by committed data rather than an assertion. The independent broker ledger matched the core sleeve to the cent, so `recon_halts=0` is now a genuine cross-check rather than a read-back of the core's own ledger. All six round trips lost money after fees: gross PnL was −$3.10 and fees were $17.98, so taker costs dominated the probe's small gross moves. The window contained no crash, no stale telemetry, no Canary event, and no reconciliation halt; those paths are covered by the deterministic fault-injection drill, not by this session. The run cannot establish profitability, tail resilience, or fill realism beyond displayed depth, and `sigma_eff` was dominated by the 3% volatility floor.
+
+---
+
+## Experiment 13 — Second-Round Remediation Live Public-Data Paper Session (Hyperliquid BTC, 15 Minutes)
+
+**Date:** 2026-11-27, 16:38:31–16:53:31 local time (13:08:31–13:23:31 UTC).
+**Data:** Public, unauthenticated Hyperliquid `info` endpoint. 130 closed daily candles seeded volatility through `/seed_returns`; the live L2 book was polled every 2 seconds; funding and open interest were refreshed every 10 seconds.
+**Execution model:** Displayed-L2 VWAP on the tick after the decision, 5 bps taker fee per side, long entry and short exit at asks, short entry and long exit at bids. Exits walk by target quantity; partial exits stay pending across ticks. An independent paper-broker cash ledger supplies confirmed equity. Normal exits measure slippage against the decision-tick mid; only exits delayed past `stale_action_sec` refresh to the current book. No mid-price fills. No private keys or real orders.
+
+The probe was the same 5-minute momentum signal used in Experiments 11 and 12: enter when the move exceeds `2 * fee_bps + spread_bps`. It is a plumbing exercise, not a claimed edge.
+
+| Result | Value |
+| :--- | :--- |
+| Book ticks / valid books / audit events | 451 / 450 / 470 |
+| Trade evaluations | 8 (4 entries, 4 reduce-only exits) |
+| Entry `S_price` | 19.11–19.14, median 19.13 (minimum 10.0) |
+| Entry `S_struct` | 0.30 on all four (cap 0.30) |
+| `S_struct` on decisions | n=8, median 0.15, max 0.30 |
+| `sigma_eff` | 3.462%–3.501% daily, median 3.483% |
+| Seeded `sigma_fast` / `sigma_slow` | 0.981% / 1.713% |
+| Spread | median 0.162654 bps, p95 0.163128 bps, max 2.445486 bps |
+| Book latency | median 431.99 ms, p95 567.20 ms, max 909.03 ms |
+| Context latency | median 648.53 ms, p95 981.30 ms, max 1234.76 ms |
+| Stress multiplier | 1.154–1.167, median 1.161 |
+| Requested → approved notional | $39,983.81 → $11,995.13 (70.0% shaved) |
+| Trades | 4, 0 wins, gross −$0.77, fees $11.99, net −$12.76 |
+| Mean trade return | −0.1064% |
+| Max drawdown | 0.1291% |
+| Final equity / floor | $9,987.24 / $8,000.00 |
+| Broker cash / core sleeve / gap | $9,987.23791104 / $9,987.23791104 / $0.00 |
+| HTTP requests / retries / reconnects | 533 / 0 / 0 |
+| Entry `levels_consumed` | 1, 1, 1, 2 |
+| Exit `levels_consumed` | 1, 1, 1, 2 |
+| `exit_slippage_bps` | −0.894825, −0.732702, −1.383497, +1.021480 |
+| Forensics | SHA-256 chain verified; head `d06101128d97...`; tampered copy detected at line 217 |
+
+**Key Finding:** The structural cap again bound every entry at 30%; `S_price` was about 19 at the approved size, so it was not binding. The four exit-slippage values vary with actual next-tick price movement and are no longer the flat half-spread `0.081 bps` that the v2 run showed after the stale-exit fix accidentally refreshed every exit to the current mid. Two trades walked two displayed levels on both entry and exit, which is direct evidence that `levels_consumed` is backed by committed telemetry. `summary.risk.s_struct_on_decisions.n` equals `forensics.total_evaluations` at 8, so the end-of-run decision is included in both. The independent broker ledger matched the core sleeve to the cent, so `recon_halts=0` is a genuine cross-check. All four round trips lost money after fees: gross PnL was −$0.77 and fees were $11.99, so taker costs dominated the probe's small gross moves. The window contained no crash, no stale telemetry, no Canary event, and no reconciliation halt; those paths are covered by the deterministic fault-injection drill, not by this session. The run cannot establish profitability, tail resilience, or fill realism beyond displayed depth, and `sigma_eff` was dominated by the 3% volatility floor.

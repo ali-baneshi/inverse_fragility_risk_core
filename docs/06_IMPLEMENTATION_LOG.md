@@ -737,3 +737,26 @@ Non-claims:
 
 - The window was calm and flat most of the time. It did not contain a tail crash, a funding flip, a network outage, or a frozen book. Those paths are covered only by the deterministic drills.
 - Paper fills assume displayed L2 depth is executable, ignore queue position and hidden liquidity, and do not simulate funding payments or cross-margin liquidation.
+
+## 25. Second-Round Audit Phase 6 — Audit Report, Experiment 13, and Documentation Reconciliation
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 25 |
+| Local time | 2026-11-27T17:00:57+0330 |
+| UTC time | 2026-11-27T13:30:57Z |
+| Checkpoint | `docs(audit): record second-round remediation and live v3` |
+
+Actions:
+
+- Added Section 7 to `LIVE_AUDIT_REPORT.md` with a fourteen-row defect-to-fix-to-test table, the exact verification matrix, the live v3 metrics, the four observed `exit_slippage_bps` values, SHA-256 hashes, remaining structural limits, and rejected additions. Sections 1–6 remain intact.
+- Added Experiment 13 to `docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md` and updated the executable-versus-historical note to include it.
+- Updated `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md` for the explicit multi-position unrealized release and the exact two-regime price-capacity solution.
+- Updated `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md` for the `released_unrealized_pnl` contract, HTTP method and body-size enforcement, `rejected_events`, and the v3 artifact path.
+- Updated `README.md` for the `/seed_returns` route, method and body handling, the decision-mid exit rule, and the v1/v2/v3 artifact history.
+
+Checks:
+
+- `git log --oneline f962194..HEAD` -> `186a7d3`, `4f08fbd`, `7748ead`, `fd31a00`, `96629e9`, `3fa43d4`, `d33f32c`, `764c48a`, `332f651`, `28029bc`, `b183c67`, `8ae8145`, plus this documentation commit.
+- `rg -n "position_side"` -> only historical log/report entries and the renamed tick key `open_position_side`.
+- `git status --porcelain` -> clean after the documentation commit.
