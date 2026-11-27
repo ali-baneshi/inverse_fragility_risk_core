@@ -51,7 +51,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
    - **One-Way Cold Vault Sweep** (`suggest_vault_sweep` / `record_capital_flow`) separates external withdrawals from trading PnL.
 4. **Tamper-Evident Audit Trail & On-Chain Blueprint:**
    - `sidecar.py` writes a `SHA-256` hash-chained `audit.jsonl` verifiable by `forensics.py`.
-   - `ExAnteRiskGuard.sol` provides a minimal Solidity blueprint for keeping strategy alpha 100% private off-chain while making survival limits and the 48h Timelock cryptographically unbypassable on-chain.
+   - `ExAnteRiskGuard.sol` provides a minimal Solidity blueprint for keeping strategy alpha private off-chain while demonstrating on-chain survival limits and a 48h Timelock. It currently checks venue and asset exposure only, uses operator-supplied equity and volatility, and does not transfer vault funds; see the production caveats in `docs/02`.
 
 ---
 
@@ -76,7 +76,7 @@ python3 cli.py eval --state state.json \
   --snapshot '{"total_equity": 10000, "positions": [], "asset_daily_returns": {"BTC": 0.04}}' \
   --intent '{"strategy_id": "trend_A", "asset": "BTC", "venue": "binance", "collateral": "USDC", "side": "long", "desired_notional": 8000}'
 
-# 4. Verify audit log integrity and operator discipline
+# 4. Verify a Sidecar audit log (CLI eval updates state only; it does not write audit.jsonl)
 python3 cli.py forensics audit.jsonl
 ```
 

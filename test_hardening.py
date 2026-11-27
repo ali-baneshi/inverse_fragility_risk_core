@@ -10,6 +10,7 @@ from pathlib import Path
 from forensics import analyze_audit_log
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import SidecarEngine
+from xray import run_xray
 
 
 def _fresh_core() -> RiskCore:
@@ -194,6 +195,20 @@ def test_invalid_config_and_restart_are_fail_closed() -> None:
     assert decision.action == "REJECT" and decision.reason == "STALE_TELEMETRY_LEASE_EXPIRED"
 
 
+def test_xray_rejects_non_finite_and_invalid_parameters() -> None:
+    for returns, ruin_dd, trials in (
+        ([0.01, 0.02, float("nan"), 0.03, 0.04], 0.25, 1),
+        ([0.01, 0.02, 0.03, 0.04, 0.05], 0.0, 1),
+        ([0.01, 0.02, 0.03, 0.04, 0.05], 0.25, 0),
+    ):
+        try:
+            run_xray("invalid", returns, ruin_dd=ruin_dd, num_trials=trials)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid X-Ray input was accepted")
+
+
 def test_forensics_rejects_unhashed_and_malformed_records() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         audit_path = Path(tmp) / "audit.jsonl"
@@ -325,6 +340,7 @@ def run_hardening_tests() -> None:
     test_all_loosening_fields_are_timelocked()
     test_duplicate_sleeve_and_invalid_intent()
     test_invalid_config_and_restart_are_fail_closed()
+    test_xray_rejects_non_finite_and_invalid_parameters()
     test_forensics_rejects_unhashed_and_malformed_records()
     test_sidecar_stress_passthrough_and_fill_audit()
     test_sidecar_refuses_tampered_audit_and_rejected_inputs()

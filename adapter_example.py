@@ -20,6 +20,9 @@ class GuardedExchange:
     Drop-in wrapper around any CCXT-style exchange client (`fetch_balance`, `fetch_positions`, `create_order`).
     Zero strategy rewrites: intercepts orders Ex-Ante, resizes/blocks safely, cleans up In-Flight on errors,
     and feeds realized slippage directly into RiskCore's Reality-Gap brake.
+
+    This example assumes `create_order` returns a complete fill. Production adapters must handle
+    partial fills, order-status polling, cancel/replace, and reconciliation before calling `on_fill`.
     """
 
     def __init__(

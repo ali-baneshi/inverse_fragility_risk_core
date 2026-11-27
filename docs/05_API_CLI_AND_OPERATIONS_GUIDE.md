@@ -141,6 +141,8 @@ python3 cli.py eval --state state.json \
 python3 cli.py forensics audit.jsonl
 ```
 
+`cli.py eval` is a one-shot state transition: it writes the updated state JSON but does not create an `audit.jsonl`. Use `sidecar.py` for hash-chained audited runs. The `forensics` command analyzes a log produced by the sidecar or another writer that follows the same hash-chain format.
+
 ---
 
 ## 6. Operational Runbook & Known Boundaries
@@ -151,7 +153,9 @@ python3 cli.py forensics audit.jsonl
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.
 - **Sleeve Registration:** `register_sleeve` rejects an existing strategy ID. It never resets an existing floor, Canary state, or vault high-water mark.
 - **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the last accepted snapshot. The adapter should use local receive time for the lease and record exchange timestamps separately.
+- **CLI Audit Boundary:** `cli.py eval` is intentionally non-audited. It is useful for deterministic checks and state transitions, but it is not a substitute for the sidecar's append-only audit trail.
 - **Known Boundaries:**
   - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.
   - Under `Cross-Margin` accounts hosting multiple virtual sleeves, monitor exchange-level liquidation distance in addition to per-sleeve `S_price`.
+  - `adapter_example.py` assumes `create_order` returns a complete fill. Production adapters must model partial fills, order-status polling, cancellation, and reconciliation.
   - In `sidecar.py`, bind strictly to `127.0.0.1` (localhost) unless placed behind authenticated TLS/mTLS.

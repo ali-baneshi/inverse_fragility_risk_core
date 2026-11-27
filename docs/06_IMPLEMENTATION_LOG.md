@@ -162,3 +162,29 @@ Checks:
 - The strict-JSON change initially exposed an `Infinity` serialization failure in the reference bot's reduce-only decision audit. The failure was diagnosed, non-finite values were converted to explicit strings, and the full suite was rerun successfully.
 
 Next step: validate X-Ray inputs and fix the Python 3.14 CLI help failure, then commit that checkpoint.
+
+## 7. X-Ray and CLI Compatibility
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 7 |
+| Local time | 2026-11-27T11:55:13+03:30 |
+| UTC time | 2026-11-27T08:25:13Z |
+| Checkpoint | `fix(xray): validate inputs and support Python 3.14 CLI` |
+
+Actions:
+
+- Added validation to `run_xray` for non-empty names, numeric return sequences, finite returns, `ruin_dd` in `(0, 1)`, and a positive integer `num_trials`.
+- Replaced the literal `%` in the CLI `--column` help string so Python 3.14 `argparse` no longer treats it as a format directive.
+- Passed `market_stress_mult` from the CLI snapshot JSON into `RiskCore.on_snapshot`.
+- Added X-Ray invalid-input regressions to `test_hardening.py`.
+- Corrected the README CLI quickstart: `cli.py eval` updates state only and does not create an audit log; audited runs use the sidecar.
+- Documented the demo-specific `max_s_struct=0.90`, the adapter example's complete-fill assumption, and the Solidity blueprint's actual scope.
+
+Checks:
+
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- `python3 run_all.py` (Python 3.14.7) -> all eight suites passed.
+- `/usr/bin/python3.12 pipeline_demo.py` -> reproduced the documented headline results.
+
+Next step: add the Hyperliquid public-data paper runner and its synthetic-book tests.

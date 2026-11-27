@@ -97,6 +97,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
             positions=positions,
             asset_daily_returns=snap.get("asset_daily_returns"),
             sleeve_unrealized_pnl=snap.get("sleeve_unrealized_pnl"),
+            market_stress_mult=snap.get("market_stress_mult", 1.0),
         )
 
     intent_data = json.loads(args.intent)
@@ -111,7 +112,7 @@ def main() -> None:
 
     p_x = sub.add_parser("xray", help="Run Pre-Flight X-Ray on a CSV of trade returns")
     p_x.add_argument("csv", help="Path to CSV file")
-    p_x.add_argument("--column", default="return", help="Return column name (decimal, e.g. 0.02 = +2%)")
+    p_x.add_argument("--column", default="return", help="Return column name (decimal, e.g. 0.02 means +2 percent)")
     p_x.add_argument("--ruin-dd", type=float, default=0.25, help="Personal ruin drawdown boundary (e.g. 0.25)")
     p_x.add_argument("--trials", type=int, default=1, help="Number of backtest trials tested before picking this one")
     p_x.add_argument("--out", help="Optional JSON path to save derived RiskCore plan")

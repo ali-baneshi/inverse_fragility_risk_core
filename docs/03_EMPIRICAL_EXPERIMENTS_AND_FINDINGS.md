@@ -48,6 +48,8 @@ Implemented in `pipeline_demo.py`. `xray.py` inspects backtest returns + user's 
 
 **Key Finding:** Discovering live that an overfit scalper was illusory cost only **`$256`** (`-2.6%`) instead of **`$4,046`** (`-40.5%`).
 
+The deployment bridge uses `max_s_struct=0.90` for these single-strategy demonstrations so the price-survival constraint is visible. That is a demo-specific setting, not the recommended multi-asset or multi-venue structural cap; production portfolios should use the default `0.30` unless the fault-domain inventory justifies otherwise.
+
 ---
 
 ## Experiment 4 — Convex + Concave Pairing, Whipsaw Hell & The Blind Rebalance Trap

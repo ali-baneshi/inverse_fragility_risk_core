@@ -80,6 +80,24 @@ def run_xray(
       4. True empirical Left-of-Kelly sizing (respects fat tails directly, no Gaussian illusion)
       5. Bootstrap Ruin Probability at 1.0x vs Safe Left-of-Kelly
     """
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name must be a non-empty string")
+    if isinstance(trade_returns, (str, bytes)):
+        raise ValueError("trade_returns must be a sequence of numbers")
+    try:
+        trade_returns = list(trade_returns)
+    except TypeError as exc:
+        raise ValueError("trade_returns must be a sequence of numbers") from exc
+    for value in trade_returns:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise ValueError("trade_returns must contain only finite numbers")
+    if isinstance(ruin_dd, bool) or not isinstance(ruin_dd, (int, float)) or not math.isfinite(float(ruin_dd)):
+        raise ValueError("ruin_dd must be a finite number")
+    if not 0.0 < float(ruin_dd) < 1.0:
+        raise ValueError("ruin_dd must be in (0, 1)")
+    if isinstance(num_trials, bool) or not isinstance(num_trials, int) or num_trials < 1:
+        raise ValueError("num_trials must be a positive integer")
+
     n = len(trade_returns)
     if n < 5:
         raise ValueError("Need at least 5 trade returns for X-Ray.")
