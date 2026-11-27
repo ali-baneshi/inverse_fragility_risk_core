@@ -93,8 +93,10 @@ core.on_fill(
     expected_price=95000.0,
     actual_price=95050.0,
     asset="BTC",
-    side="long",  # order side; inferred from the in-flight order when omitted
-    position_side="long",  # exposure side; both sides are required for priced exits without an order ID
+    side="long",  # execution side: long = buy, short = sell; inferred from the in-flight order when omitted
+    is_close=True,  # False for an opening/increasing fill
+    counts_for_canary=True,  # True only for a completed trade
+    released_unrealized_pnl=None,  # explicit mark release for partial exits; None releases the full mark on a final close
 )
 
 # 4. One-Way Cold Vault Sweep (withdraw profits without triggering false drawdown/Canary)
@@ -117,12 +119,15 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | :--- | :--- | :--- |
 | `GET /health` | — | Equity, all sleeve states, `suggested_vault_sweeps`, `in_flight_count`, `recon_mismatch`, active `cfg`. |
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
-| `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. |
+| `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. The server clock is the lease timestamp. |
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
-| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "position_side": "long"}` | `{"ok": true}`. |
+| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}`. |
 | `POST /cancel` | `{"order_id": "..."}` | Releases `In-Flight` reservation. |
 | `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. |
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
+| `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
+
+The HTTP handler always supplies `time.time()` to `SidecarEngine.handle(route, body, now=...)`. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, and `/cancel` rejections are audited under their own `*_rejected` events.
 
 ---
 
@@ -144,7 +149,7 @@ python3 cli.py eval --state state.json \
 python3 cli.py forensics audit.jsonl
 ```
 
-`cli.py eval` is a one-shot state transition: it writes the updated state JSON but does not create an `audit.jsonl`. Use `sidecar.py` for hash-chained audited runs. The `forensics` command analyzes a log produced by the sidecar or another writer that follows the same hash-chain format.
+`cli.py eval` is a one-shot state transition: it writes the updated state JSON atomically but does not create an `audit.jsonl`, and it cannot hold an in-flight reservation across separate CLI invocations. Use `sidecar.py` when concurrent callers need reservation semantics or a hash-chained audit trail. The `forensics` command analyzes a log produced by the sidecar or another writer that follows the same hash-chain format.
 
 ---
 
@@ -179,7 +184,7 @@ Limitations of this runner: it does not simulate funding payments, queue positio
 - **Audit Integrity:** `SidecarEngine` verifies the existing `audit.jsonl` chain before appending. A tampered or structurally invalid log causes startup to fail closed. `forensics.py` requires `hash` and `prev_hash` on every non-empty record and reports missing hashes or malformed JSON as tampering.
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.
 - **Sleeve Registration:** `register_sleeve` rejects an existing strategy ID. It never resets an existing floor, Canary state, or vault high-water mark.
-- **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the last accepted snapshot. The adapter should use local receive time for the lease and record exchange timestamps separately.
+- **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the core's monotonic high-water mark. The sidecar uses server time for HTTP requests; in-process adapters should pass monotonic local receive time and record exchange timestamps separately. Canary elapsed time and pending-config activation advance only with confirmed snapshots.
 - **CLI Audit Boundary:** `cli.py eval` is intentionally non-audited. It is useful for deterministic checks and state transitions, but it is not a substitute for the sidecar's append-only audit trail.
 - **Known Boundaries:**
   - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.

@@ -119,6 +119,12 @@ contract ExAnteRiskGuard {
     /// @notice Ex-Ante Survival Gate called by off-chain bot before routing a trade.
     ///         In a full Vault/Safe Guard, `totalEquity`, `sigmaBps`, and `oracleTs` are read directly
     ///         from tamper-resistant on-chain oracles (Chainlink/Pyth + TWAP) and post-tx balance delta is verified.
+    /// @dev Blueprint limitation: aggregate dollar-vol is bookkept, not per-position entry sigma.
+    ///      An entry adds `notional * entrySigma / BPS`, while a reduceOnly call subtracts
+    ///      `notional * currentSigma / BPS`. If volatility changes between entry and exit, the
+    ///      aggregate can remain inflated or be zeroed prematurely. A production guard needs a
+    ///      position registry keyed by venue/asset (or signed exposure deltas) so reductions use
+    ///      the same sigma that was added at entry.
     function checkAndRecordTrade(
         address venue,
         bytes32 asset,
@@ -138,6 +144,7 @@ contract ExAnteRiskGuard {
         if (reduceOnly) {
             venueExposure[venue] = venueExposure[venue] > notional ? venueExposure[venue] - notional : 0;
             assetExposure[asset] = assetExposure[asset] > notional ? assetExposure[asset] - notional : 0;
+            // dVol uses the current oracleSigmaBps, not the entry sigma. See the NatSpec above.
             if (isLong) {
                 totalLongDollarVol = totalLongDollarVol > dVol ? totalLongDollarVol - dVol : 0;
             } else {

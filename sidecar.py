@@ -35,7 +35,13 @@ def _json_safe(value: Any) -> Any:
 class SidecarEngine:
     """Thread-safe wrapper around RiskCore with atomic state persistence and append-only audit log."""
 
-    def __init__(self, state_path: Path, audit_path: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        state_path: Path,
+        audit_path: Optional[Path] = None,
+        *,
+        config: Optional[RiskConfig] = None,
+    ) -> None:
         self.lock = threading.Lock()
         self.state_path = state_path
         self.audit_path = audit_path
@@ -43,7 +49,7 @@ class SidecarEngine:
         if state_path.exists():
             self.core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
         else:
-            self.core = RiskCore()
+            self.core = RiskCore(config) if config is not None else RiskCore()
 
     def _recover_last_hash(self) -> str:
         if not self.audit_path or not self.audit_path.exists():
@@ -74,12 +80,58 @@ class SidecarEngine:
         with open(self.audit_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
 
-    def handle(self, route: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
-        now = float(body.get("now", time.time()))
+    def _reject(
+        self,
+        event: str,
+        payload: Dict[str, Any],
+        *,
+        fail_closed: bool = False,
+    ) -> Tuple[int, Dict[str, Any]]:
+        if fail_closed:
+            self.core.recon_mismatch = True
+        self._audit(event, payload)
+        return 400, {"error": payload.get("error", "rejected")}
+
+    def reject_malformed(self, route: str, error: str) -> Tuple[int, Dict[str, Any]]:
+        """Audit a request whose JSON body could not be parsed."""
+        event = route.strip("/").replace("/", "_") + "_rejected"
+        with self.lock:
+            return self._reject(
+                event,
+                {"error": error},
+                fail_closed=route in ("/snapshot", "/fill"),
+            )
+
+    def handle(
+        self,
+        route: str,
+        body: Dict[str, Any],
+        *,
+        now: Optional[float] = None,
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Dispatch one request.
+
+        ``now`` is the server clock.  HTTP handlers always pass
+        ``time.time()``; deterministic offline callers may pass an explicit
+        value.  A ``now`` or ``timestamp`` field inside the request body is
+        never used as a clock authority.
+        """
+        if now is None:
+            now = time.time()
+        try:
+            now = float(now)
+            if not math.isfinite(now):
+                raise ValueError("server clock must be finite")
+        except (TypeError, ValueError):
+            return 400, {"error": "invalid server clock"}
+        if not isinstance(body, dict):
+            return self.reject_malformed(route, "request body must be a JSON object")
+
         with self.lock:
             if route == "/health":
                 return 200, {
                     "status": "ok",
+                    "server_time": now,
                     "total_equity": self.core.total_equity,
                     "sleeves": {k: asdict(v) for k, v in self.core.sleeves.items()},
                     "suggested_vault_sweeps": {
@@ -93,91 +145,145 @@ class SidecarEngine:
                 }
 
             if route == "/capital_flow":
-                sid = body["strategy_id"]
-                delta = float(body["delta_amount"])
-                is_sweep = bool(body.get("is_vault_sweep", False))
-                self.core.record_capital_flow(sid, delta, is_vault_sweep=is_sweep)
+                try:
+                    sid = body["strategy_id"]
+                    delta = float(body["delta_amount"])
+                    is_sweep = body.get("is_vault_sweep", False)
+                    if not isinstance(is_sweep, bool):
+                        raise ValueError("is_vault_sweep must be a boolean")
+                    self.core.record_capital_flow(sid, delta, is_vault_sweep=is_sweep)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "capital_flow_rejected",
+                        {"strategy_id": body.get("strategy_id"), "error": str(exc)},
+                    )
                 self._persist_atomic()
-                self._audit("capital_flow", {"strategy_id": sid, "delta_amount": delta, "is_vault_sweep": is_sweep})
-                return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid]) if sid in self.core.sleeves else None}
+                self._audit(
+                    "capital_flow",
+                    {"strategy_id": sid, "delta_amount": delta, "is_vault_sweep": is_sweep},
+                )
+                return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
             if route == "/register_sleeve":
-                sid = body["strategy_id"]
-                eq = float(body["equity"])
                 try:
+                    sid = body["strategy_id"]
+                    eq = float(body["equity"])
                     self.core.register_sleeve(sid, eq)
-                except ValueError as exc:
-                    self._audit("register_sleeve_rejected", {"strategy_id": sid, "error": str(exc)})
-                    raise
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "register_sleeve_rejected",
+                        {"strategy_id": body.get("strategy_id"), "error": str(exc)},
+                    )
                 self._persist_atomic()
                 self._audit("register_sleeve", {"strategy_id": sid, "equity": eq})
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
-            if route == "/snapshot":
-                positions = [
-                    Position(**{**p, "risk_roots": tuple(p.get("risk_roots", ()))})
-                    for p in body.get("positions", [])
-                ]
-                timestamp = float(body.get("timestamp", now))
-                stress_mult = float(body.get("market_stress_mult", 1.0))
+            if route == "/seed_returns":
                 try:
+                    asset = body["asset"]
+                    returns = body["returns"]
+                    self.core.observe_returns(asset, returns)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "seed_returns_rejected",
+                        {"asset": body.get("asset"), "error": str(exc)},
+                    )
+                self._persist_atomic()
+                self._audit(
+                    "seed_returns",
+                    {
+                        "asset": asset,
+                        "n_returns": len(returns),
+                        "sigma_fast": self.core.vols[asset].sigma_fast,
+                        "sigma_slow": self.core.vols[asset].sigma_slow,
+                    },
+                )
+                return 200, {
+                    "ok": True,
+                    "sigma_fast": self.core.vols[asset].sigma_fast,
+                    "sigma_slow": self.core.vols[asset].sigma_slow,
+                }
+
+            if route == "/snapshot":
+                try:
+                    raw_positions = body.get("positions", [])
+                    if not isinstance(raw_positions, list):
+                        raise ValueError("positions must be a list")
+                    positions = []
+                    for raw_position in raw_positions:
+                        if not isinstance(raw_position, dict):
+                            raise ValueError("each position must be an object")
+                        roots = raw_position.get("risk_roots", ())
+                        if not isinstance(roots, (list, tuple)):
+                            raise ValueError("position.risk_roots must be a list")
+                        positions.append(
+                            Position(**{**raw_position, "risk_roots": tuple(roots)})
+                        )
                     self.core.on_snapshot(
-                        timestamp=timestamp,
+                        timestamp=now,
                         confirmed_total_equity=float(body["total_equity"]),
                         positions=positions,
                         asset_daily_returns=body.get("asset_daily_returns"),
                         sleeve_unrealized_pnl=body.get("sleeve_unrealized_pnl"),
-                        market_stress_mult=stress_mult,
+                        market_stress_mult=float(body.get("market_stress_mult", 1.0)),
                     )
-                except ValueError as exc:
-                    self._audit("snapshot_rejected", {
-                        "error": str(exc),
-                        "n_positions": len(positions),
-                    })
-                    raise
+                except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "snapshot_rejected",
+                        {
+                            "error": str(exc),
+                            "n_positions": len(raw_positions) if isinstance(raw_positions, list) else None,
+                        },
+                        fail_closed=True,
+                    )
                 self._persist_atomic()
-                self._audit("snapshot", {
-                    "timestamp": timestamp,
-                    "total_equity": self.core.total_equity,
-                    "n_positions": len(positions),
-                    "recon_mismatch": self.core.recon_mismatch,
-                    "market_stress_mult": self.core.market_stress_mult,
-                })
+                self._audit(
+                    "snapshot",
+                    {
+                        "timestamp": now,
+                        "total_equity": self.core.total_equity,
+                        "n_positions": len(positions),
+                        "recon_mismatch": self.core.recon_mismatch,
+                        "market_stress_mult": self.core.market_stress_mult,
+                    },
+                )
                 return 200, {"ok": True, "recon_mismatch": self.core.recon_mismatch}
 
             if route == "/evaluate":
-                raw_i = dict(body["intent"])
-                if "risk_roots" in raw_i:
-                    raw_i["risk_roots"] = tuple(raw_i["risk_roots"])
-                intent = TradeIntent(**raw_i)
+                try:
+                    raw_i = dict(body["intent"])
+                    if "risk_roots" in raw_i:
+                        raw_i["risk_roots"] = tuple(raw_i["risk_roots"])
+                    intent = TradeIntent(**raw_i)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject("evaluate_rejected", {"error": str(exc)})
                 dec = self.core.evaluate(intent, now=now)
                 self._persist_atomic()
                 self._audit("evaluate", {"intent": asdict(intent), "decision": asdict(dec)})
                 return 200, asdict(dec)
 
             if route == "/fill":
-                order_id = body.get("order_id")
-                strategy_id = body["strategy_id"]
-                realized_pnl = float(body["realized_pnl"])
-                raw_return = float(body["raw_return"])
-                fill_ts = float(body.get("timestamp", now))
-                expected_price = body.get("expected_price")
-                actual_price = body.get("actual_price")
-                expected_price = float(expected_price) if expected_price is not None else None
-                actual_price = float(actual_price) if actual_price is not None else None
-                asset = body.get("asset")
-                side = body.get("side")
-                is_close = body.get("is_close", True)
-                counts_for_canary = body.get("counts_for_canary", True)
-                released = body.get("released_unrealized_pnl")
-                released = float(released) if released is not None else None
                 try:
+                    order_id = body.get("order_id")
+                    strategy_id = body["strategy_id"]
+                    realized_pnl = float(body["realized_pnl"])
+                    raw_return = float(body["raw_return"])
+                    expected_price = body.get("expected_price")
+                    actual_price = body.get("actual_price")
+                    expected_price = float(expected_price) if expected_price is not None else None
+                    actual_price = float(actual_price) if actual_price is not None else None
+                    asset = body.get("asset")
+                    side = body.get("side")
+                    is_close = body.get("is_close", True)
+                    counts_for_canary = body.get("counts_for_canary", True)
+                    released = body.get("released_unrealized_pnl")
+                    released = float(released) if released is not None else None
                     self.core.on_fill(
                         order_id=order_id,
                         strategy_id=strategy_id,
                         realized_pnl=realized_pnl,
                         raw_return=raw_return,
-                        timestamp=fill_ts,
+                        timestamp=now,
                         expected_price=expected_price,
                         actual_price=actual_price,
                         asset=asset,
@@ -186,43 +292,60 @@ class SidecarEngine:
                         counts_for_canary=counts_for_canary,
                         released_unrealized_pnl=released,
                     )
-                except ValueError as exc:
-                    self._audit("fill_rejected", {
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "fill_rejected",
+                        {
+                            "order_id": body.get("order_id"),
+                            "strategy_id": body.get("strategy_id"),
+                            "error": str(exc),
+                        },
+                        fail_closed=True,
+                    )
+                self._persist_atomic()
+                self._audit(
+                    "fill",
+                    {
                         "order_id": order_id,
                         "strategy_id": strategy_id,
-                        "error": str(exc),
-                    })
-                    raise
-                self._persist_atomic()
-                self._audit("fill", {
-                    "order_id": order_id,
-                    "strategy_id": strategy_id,
-                    "realized_pnl": realized_pnl,
-                    "raw_return": raw_return,
-                    "timestamp": fill_ts,
-                    "expected_price": expected_price,
-                    "actual_price": actual_price,
-                    "asset": asset,
-                    "side": side,
-                    "is_close": is_close,
-                    "counts_for_canary": counts_for_canary,
-                    "released_unrealized_pnl": released,
-                    "in_canary": self.core.sleeves[strategy_id].in_canary
-                    if strategy_id in self.core.sleeves else None,
-                })
+                        "realized_pnl": realized_pnl,
+                        "raw_return": raw_return,
+                        "timestamp": now,
+                        "expected_price": expected_price,
+                        "actual_price": actual_price,
+                        "asset": asset,
+                        "side": side,
+                        "is_close": is_close,
+                        "counts_for_canary": counts_for_canary,
+                        "released_unrealized_pnl": released,
+                        "in_canary": self.core.sleeves[strategy_id].in_canary
+                        if strategy_id in self.core.sleeves else None,
+                    },
+                )
                 return 200, {"ok": True}
 
             if route == "/cancel":
-                oid = body["order_id"]
-                self.core.on_cancel(oid)
+                try:
+                    oid = body["order_id"]
+                    self.core.on_cancel(oid)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject("cancel_rejected", {"error": str(exc)})
                 self._persist_atomic()
                 self._audit("cancel", {"order_id": oid})
                 return 200, {"ok": True}
 
             if route == "/config":
-                updates = body.get("updates", {})
-                new_cfg = replace(self.core.cfg, **updates)
-                status = self.core.request_config_update(new_cfg, now=now)
+                try:
+                    updates = body.get("updates", {})
+                    if not isinstance(updates, dict):
+                        raise ValueError("updates must be an object")
+                    new_cfg = replace(self.core.cfg, **updates)
+                    status = self.core.request_config_update(new_cfg, now=now)
+                except (TypeError, ValueError) as exc:
+                    return self._reject(
+                        "config_rejected",
+                        {"updates": body.get("updates"), "error": str(exc)},
+                    )
                 self._persist_atomic()
                 self._audit("config", {"updates": updates, "status": status})
                 return 200, {"status": status, "active_cfg": asdict(self.core.cfg)}
@@ -241,7 +364,10 @@ def make_handler(engine: SidecarEngine):
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
-            code, res = engine.handle(self.path, {})
+            try:
+                code, res = engine.handle(self.path, {}, now=time.time())
+            except Exception as exc:
+                code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)
 
         def do_POST(self) -> None:
@@ -249,9 +375,13 @@ def make_handler(engine: SidecarEngine):
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 body = json.loads(raw.decode("utf-8"))
-                code, res = engine.handle(self.path, body)
-            except Exception as exc:
-                code, res = 400, {"error": str(exc)}
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                code, res = engine.reject_malformed(self.path, f"invalid JSON body: {exc}")
+            else:
+                try:
+                    code, res = engine.handle(self.path, body, now=time.time())
+                except Exception as exc:
+                    code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)
 
         def log_message(self, fmt: str, *args: Any) -> None:

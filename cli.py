@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
+import tempfile
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -15,6 +17,21 @@ from forensics import analyze_audit_log, print_report
 from pipeline_demo import derive_deployment_plan
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from xray import run_xray
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write state through a same-directory temp file and atomic replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
 
 
 def _load_returns_from_csv(path: str, column: str) -> List[float]:
@@ -79,11 +96,17 @@ def cmd_init(args: argparse.Namespace) -> None:
             core.sleeves[sid].in_canary = True
             core.sleeves[sid].canary_entered_at = now
 
-    Path(args.state).write_text(core.dump_state(), encoding="utf-8")
+    _atomic_write(Path(args.state), core.dump_state())
     print(f"Initialized RiskCore state at {args.state} with {len(core.sleeves)} sleeve(s).")
 
 
 def cmd_eval(args: argparse.Namespace) -> None:
+    """Evaluate one intent against persisted state.
+
+    This is a one-shot process: it cannot hold an in-flight reservation across
+    separate CLI invocations.  Use ``sidecar.py`` when concurrent callers need
+    reservation semantics.
+    """
     state_path = Path(args.state)
     core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
     now = args.now if args.now is not None else time.time()
@@ -102,7 +125,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
     intent_data = json.loads(args.intent)
     dec = core.evaluate(TradeIntent(**intent_data), now=now)
-    state_path.write_text(core.dump_state(), encoding="utf-8")
+    _atomic_write(state_path, core.dump_state())
     print(json.dumps(asdict(dec), indent=2))
 
 

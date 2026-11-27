@@ -421,3 +421,40 @@ Checks:
 - `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
 
 Next step: harden the HTTP sidecar clock authority and fail-closed route validation.
+
+## 15. Post-Audit Remediation Phase 2 — Sidecar Clock Authority, CLI Atomicity, Reference Bot, Contract Note
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 15 |
+| Local time | 2026-11-27T14:12:16+03:30 |
+| UTC time | 2026-11-27T10:42:16Z |
+| Checkpoint | `fix(sidecar): enforce server clock and audited fail-closed routes` |
+
+Discovery:
+
+- The HTTP sidecar read `now` from the request body, so a remote caller could backdate the Ulysses Timelock or fast-forward the Canary time gate.
+- `/snapshot`, `/fill`, `/register_sleeve`, `/capital_flow`, and `/config` parsed payloads before their `try/except` blocks. A malformed `float(...)` or `Position(**p)` could raise past the rejection audit and return an unstructured error.
+- `/capital_flow` rejections were not audited.
+- `cli.py` wrote state directly, so a crash during a write could truncate the file.
+- `reference_bot.py` mutated `engine.core.cfg` directly, called `core.on_snapshot` outside the audit trail, and used `/cancel` to clear filled entries.
+- The Solidity `reduceOnly` branch subtracts dollar-vol at the current oracle sigma rather than the entry sigma, so volatility changes can drift aggregate exposure.
+
+Actions:
+
+- Added `SidecarEngine.handle(route, body, *, now=None)`. The HTTP handler always passes `time.time()`; body `now` and `timestamp` fields are ignored for clock purposes. Deterministic offline callers can pass an explicit `now`.
+- Added one fail-closed boundary per state-mutating route. Malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, leave prior accounting untouched, write `snapshot_rejected` or `fill_rejected`, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, and `/cancel` write their own `*_rejected` records. Unparseable JSON is audited through `reject_malformed`.
+- Added `/seed_returns` so adapters can seed volatility through the audited sidecar without fabricating snapshots.
+- Added an optional `config` constructor argument to `SidecarEngine` for new state files.
+- Made `cli.py` state writes atomic with a same-directory temp file, `fsync`, and `os.replace`. Documented that one-shot `eval` cannot hold cross-process in-flight reservations.
+- Reworked `reference_bot.py` to construct the engine with its config, route snapshots through `/snapshot`, pass explicit `now` to every sidecar call, and release entry reservations through `/fill` with `is_close=False` / `counts_for_canary=False`. Trend exits now release the marked unrealized PnL and split the round-trip fee across entry and exit.
+- Documented the Solidity `reduceOnly` dollar-vol drift in the contract NatSpec and `docs/02` as a blueprint limitation. Fixing it requires a position registry or signed exposure deltas, which the blueprint deliberately omits.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED`, including sidecar clock-authority, malformed-route, capital-flow rejection, config-without-snapshot, and audited seed-returns regressions.
+- `/usr/bin/python3.12 reference_bot.py` -> completed; 685 audit events, chain verified, net realized PnL `$+1,535.47`.
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- CLI `init` + `eval` smoke test in a fresh temp directory -> state written atomically, no `.tmp` residue.
+
+Next step: fix the paper runner's exit sizing, independent ledger, stale-action handling, frozen-book detection, context telemetry, and HTTP hygiene.
