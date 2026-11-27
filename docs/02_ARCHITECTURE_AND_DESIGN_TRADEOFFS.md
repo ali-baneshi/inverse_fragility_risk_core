@@ -82,6 +82,8 @@ $$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot 
 | **5. NaN / Inf Poisoning** | Indicator divide-by-zero passes `NaN` notional; IEEE-754 comparisons evaluate `False`, bypassing gates! | **Finiteness Guard:** Explicitly checks `math.isfinite` and `> 0` on all numeric inputs (`INVALID_INTENT_INPUT`). |
 | **6. Operator Tilt & External Withdrawals** | Panicked operator loosens rules at 3 AM; or withdrawing profits triggers false drawdown/Canary. | **Ulysses Timelock** (0s tighten, 24–48h loosen) + **`record_capital_flow`** (rescales `Floor`/`EMA` cleanly on deposits and one-way Vault Sweeps). |
 
+The input boundary is deliberately fail-closed. Configurations, intents, snapshots, positions, and fills are checked for finite values, valid ranges, known sleeves, valid sides, positive horizons, and consistent order identifiers. A malformed snapshot or fill sets `recon_mismatch=True`, leaves the last confirmed accounting state untouched, and raises an error at the Python boundary; the HTTP sidecar converts that error to a `400` response. Duplicate or already-settled order IDs are rejected rather than applying PnL twice. Priced fills require an order side so that only adverse slippage can trigger the Reality-Gap Canary. A snapshot timestamp that moves backwards and a new-risk evaluation whose clock is earlier than the last snapshot are both rejected; `reduce_only` exits remain available after intent validation.
+
 ---
 
 ## 5. Verifiable Proof-of-Risk & On-Chain Enforcement

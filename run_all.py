@@ -49,11 +49,12 @@ def main() -> None:
     _run_script([py, "demo_scenarios.py"], "12 Hardened Production Scenarios")
     _run_script([py, "adapter_example.py"], "GuardedExchange Adapter Checks")
     _run_script([py, "test_invariants.py"], "5,000-Step Adversarial Fuzzer")
+    _run_script([py, "test_hardening.py"], "Core Hardening Regressions")
     _run_script([py, "xray.py"], "Pre-Flight X-Ray Diagnostics")
     _run_script([py, "cli.py", "xray", "sample_trades.csv", "--trials", "5"], "CLI X-Ray on sample_trades.csv")
     _run_script([py, "reference_bot.py"], "1-Year Dual-Sleeve Reference Bot")
     _check_sidecar_hash_chain()
-    print("\nALL 7 VERIFICATION SUITES PASSED CLEANLY.")
+    print("\nALL 8 VERIFICATION SUITES PASSED CLEANLY.")
 
 
 if __name__ == "__main__":

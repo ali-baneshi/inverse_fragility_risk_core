@@ -9,6 +9,28 @@ from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 
+def _require_finite(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite number")
+    return number
+
+
+def _require_text(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value
+
+
+def _validate_risk_roots(risk_roots: Any) -> None:
+    if not isinstance(risk_roots, (tuple, list)):
+        raise ValueError("risk_roots must be a tuple or list of strings")
+    for root in risk_roots:
+        _require_text(root, "risk_root")
+
+
 @dataclass(frozen=True)
 class RiskConfig:
     min_s_price: float = 10.0           # Min sigmas of adverse move to survival Floor
@@ -24,6 +46,52 @@ class RiskConfig:
     canary_unlock_sec: float = 86400.0  # Minimum elapsed wall time in Canary before unlock
     max_slippage_vol_mult: float = 0.5  # Slippage > 0.5 * daily sigma triggers Reality-Gap Canary
     config_timelock_sec: float = 86400.0  # Ulysses lock for loosening any safety threshold
+
+    def __post_init__(self) -> None:
+        numeric_fields = (
+            "min_s_price",
+            "max_s_struct",
+            "initial_floor_ratio",
+            "vol_floor",
+            "hedge_alpha",
+            "lease_ttl_sec",
+            "max_recon_drift",
+            "canary_ratio",
+            "canary_unlock_ret",
+            "canary_unlock_sec",
+            "max_slippage_vol_mult",
+            "config_timelock_sec",
+        )
+        for name in numeric_fields:
+            _require_finite(getattr(self, name), name)
+        if not isinstance(self.canary_unlock_trades, int) or isinstance(self.canary_unlock_trades, bool):
+            raise ValueError("canary_unlock_trades must be an integer")
+        if self.canary_unlock_trades < 0:
+            raise ValueError("canary_unlock_trades must be non-negative")
+        if self.min_s_price <= 0.0:
+            raise ValueError("min_s_price must be positive")
+        if not 0.0 < self.max_s_struct <= 1.0:
+            raise ValueError("max_s_struct must be in (0, 1]")
+        if not 0.0 < self.initial_floor_ratio <= 1.0:
+            raise ValueError("initial_floor_ratio must be in (0, 1]")
+        if self.vol_floor <= 0.0:
+            raise ValueError("vol_floor must be positive")
+        if not 0.0 <= self.hedge_alpha <= 1.0:
+            raise ValueError("hedge_alpha must be in [0, 1]")
+        if self.lease_ttl_sec <= 0.0:
+            raise ValueError("lease_ttl_sec must be positive")
+        if not 0.0 <= self.max_recon_drift <= 1.0:
+            raise ValueError("max_recon_drift must be in [0, 1]")
+        if not 0.0 < self.canary_ratio <= 1.0:
+            raise ValueError("canary_ratio must be in (0, 1]")
+        if self.canary_unlock_ret < 0.0:
+            raise ValueError("canary_unlock_ret must be non-negative")
+        if self.canary_unlock_sec < 0.0:
+            raise ValueError("canary_unlock_sec must be non-negative")
+        if self.max_slippage_vol_mult < 0.0:
+            raise ValueError("max_slippage_vol_mult must be non-negative")
+        if self.config_timelock_sec <= 0.0:
+            raise ValueError("config_timelock_sec must be positive")
 
 
 @dataclass(frozen=True)
@@ -106,6 +174,12 @@ class RiskCore:
         self.pending_cfg_activates_at: float = 0.0
 
     def register_sleeve(self, strategy_id: str, allocated_equity: float) -> None:
+        _require_text(strategy_id, "strategy_id")
+        allocated_equity = _require_finite(allocated_equity, "allocated_equity")
+        if allocated_equity <= 0.0:
+            raise ValueError("allocated_equity must be positive")
+        if strategy_id in self.sleeves:
+            raise ValueError(f"Sleeve already registered: {strategy_id}")
         self.sleeves[strategy_id] = SleeveState(
             equity=allocated_equity,
             ema_equity=allocated_equity,
@@ -145,12 +219,23 @@ class RiskCore:
 
     def request_config_update(self, new_cfg: RiskConfig, now: float) -> str:
         """Ulysses Timelock: tightening applies immediately; loosening waits config_timelock_sec."""
+        if not isinstance(new_cfg, RiskConfig):
+            raise ValueError("new_cfg must be a RiskConfig")
+        now = _require_finite(now, "now")
         is_loosening = (
             new_cfg.min_s_price < self.cfg.min_s_price
             or new_cfg.max_s_struct > self.cfg.max_s_struct
+            or new_cfg.initial_floor_ratio < self.cfg.initial_floor_ratio
             or new_cfg.vol_floor < self.cfg.vol_floor
+            or new_cfg.hedge_alpha > self.cfg.hedge_alpha
             or new_cfg.lease_ttl_sec > self.cfg.lease_ttl_sec
+            or new_cfg.max_recon_drift > self.cfg.max_recon_drift
             or new_cfg.canary_ratio > self.cfg.canary_ratio
+            or new_cfg.canary_unlock_ret < self.cfg.canary_unlock_ret
+            or new_cfg.canary_unlock_trades < self.cfg.canary_unlock_trades
+            or new_cfg.canary_unlock_sec < self.cfg.canary_unlock_sec
+            or new_cfg.max_slippage_vol_mult > self.cfg.max_slippage_vol_mult
+            or new_cfg.config_timelock_sec < self.cfg.config_timelock_sec
         )
         if not is_loosening:
             self.cfg = new_cfg
@@ -164,6 +249,44 @@ class RiskCore:
         if self.pending_cfg is not None and now >= self.pending_cfg_activates_at:
             self.cfg = self.pending_cfg
             self.pending_cfg = None
+
+    def _validate_intent(self, intent: TradeIntent) -> None:
+        if not isinstance(intent, TradeIntent):
+            raise ValueError("intent must be a TradeIntent")
+        _require_text(intent.strategy_id, "strategy_id")
+        _require_text(intent.asset, "asset")
+        _require_text(intent.venue, "venue")
+        _require_text(intent.collateral, "collateral")
+        if intent.side not in ("long", "short"):
+            raise ValueError("side must be 'long' or 'short'")
+        if _require_finite(intent.desired_notional, "desired_notional") <= 0.0:
+            raise ValueError("desired_notional must be positive")
+        if _require_finite(intent.horizon_days, "horizon_days") <= 0.0:
+            raise ValueError("horizon_days must be positive")
+        if not isinstance(intent.reduce_only, bool):
+            raise ValueError("reduce_only must be a boolean")
+        _validate_risk_roots(intent.risk_roots)
+
+    def _validate_position(self, position: Position) -> None:
+        if not isinstance(position, Position):
+            raise ValueError("positions must contain Position objects")
+        _require_text(position.strategy_id, "position.strategy_id")
+        _require_text(position.asset, "position.asset")
+        _require_text(position.venue, "position.venue")
+        _require_text(position.collateral, "position.collateral")
+        if position.strategy_id not in self.sleeves:
+            raise ValueError(f"Position references unknown sleeve: {position.strategy_id}")
+        if position.side not in ("long", "short"):
+            raise ValueError("position.side must be 'long' or 'short'")
+        if _require_finite(position.notional, "position.notional") < 0.0:
+            raise ValueError("position.notional must be non-negative")
+        if _require_finite(position.horizon_days, "position.horizon_days") <= 0.0:
+            raise ValueError("position.horizon_days must be positive")
+        _validate_risk_roots(position.risk_roots)
+
+    def _fail_closed(self, message: str) -> None:
+        self.recon_mismatch = True
+        raise ValueError(message)
 
     def sigma_eff(self, asset: str, horizon_days: float = 1.0) -> float:
         v = self.vols.get(asset)
@@ -180,15 +303,42 @@ class RiskCore:
         market_stress_mult: float = 1.0,
     ) -> None:
         """Ingest confirmed account state & market returns (renews Dead-Man's Lease)."""
-        if not math.isfinite(confirmed_total_equity) or confirmed_total_equity < 0:
-            self.recon_mismatch = True
-            return
+        try:
+            timestamp = _require_finite(timestamp, "timestamp")
+            confirmed_total_equity = _require_finite(confirmed_total_equity, "confirmed_total_equity")
+            if confirmed_total_equity < 0.0:
+                raise ValueError("confirmed_total_equity must be non-negative")
+            if self.last_snapshot_ts is not None and timestamp < self.last_snapshot_ts:
+                raise ValueError("snapshot timestamp moved backwards")
+            if not isinstance(positions, (list, tuple)):
+                raise ValueError("positions must be a list or tuple")
+            for position in positions:
+                self._validate_position(position)
+            if asset_daily_returns is not None:
+                if not isinstance(asset_daily_returns, dict):
+                    raise ValueError("asset_daily_returns must be a dictionary")
+                for asset, ret in asset_daily_returns.items():
+                    _require_text(asset, "asset_daily_returns key")
+                    _require_finite(ret, f"asset_daily_returns[{asset}]")
+            if sleeve_unrealized_pnl is not None:
+                if not isinstance(sleeve_unrealized_pnl, dict):
+                    raise ValueError("sleeve_unrealized_pnl must be a dictionary")
+                for sid, upnl in sleeve_unrealized_pnl.items():
+                    _require_text(sid, "sleeve_unrealized_pnl key")
+                    if sid not in self.sleeves:
+                        raise ValueError(f"Unrealized PnL references unknown sleeve: {sid}")
+                    _require_finite(upnl, f"sleeve_unrealized_pnl[{sid}]")
+            market_stress_mult = _require_finite(market_stress_mult, "market_stress_mult")
+            if market_stress_mult < 1.0:
+                raise ValueError("market_stress_mult must be >= 1.0")
+        except ValueError as exc:
+            self._fail_closed(f"Invalid snapshot: {exc}")
+
         self._maybe_activate_pending_config(timestamp)
         self.last_snapshot_ts = timestamp
         self.total_equity = confirmed_total_equity
         self.positions = list(positions)
-        if math.isfinite(market_stress_mult) and market_stress_mult >= 1.0:
-            self.market_stress_mult = market_stress_mult
+        self.market_stress_mult = market_stress_mult
 
         if asset_daily_returns:
             for asset, ret in asset_daily_returns.items():
@@ -230,20 +380,66 @@ class RiskCore:
         expected_price: Optional[float] = None,
         actual_price: Optional[float] = None,
         asset: Optional[str] = None,
+        side: Optional[str] = None,
     ) -> None:
         """Release in-flight reservation, update realized sleeve ledger, check Canary/Reality Gap."""
-        if order_id and order_id in self.in_flight:
+        try:
+            _require_text(strategy_id, "strategy_id")
+            if strategy_id not in self.sleeves:
+                raise ValueError(f"Fill references unknown sleeve: {strategy_id}")
+            realized_pnl = _require_finite(realized_pnl, "realized_pnl")
+            raw_return = _require_finite(raw_return, "raw_return")
+            timestamp = _require_finite(timestamp, "timestamp")
+            if asset is not None:
+                _require_text(asset, "asset")
+
+            in_flight_position: Optional[Position] = None
+            if order_id is not None:
+                _require_text(order_id, "order_id")
+                in_flight_position = self.in_flight.get(order_id)
+                if in_flight_position is None:
+                    raise ValueError(f"Unknown or already-settled order_id: {order_id}")
+                if in_flight_position.strategy_id != strategy_id:
+                    raise ValueError("Fill strategy_id does not match the in-flight order")
+                if asset is not None and in_flight_position.asset != asset:
+                    raise ValueError("Fill asset does not match the in-flight order")
+
+            inferred_side = in_flight_position.side if in_flight_position is not None else None
+            if side is not None:
+                if side not in ("long", "short"):
+                    raise ValueError("side must be 'long' or 'short'")
+                if inferred_side is not None and side != inferred_side:
+                    raise ValueError("Fill side does not match the in-flight order")
+            else:
+                side = inferred_side
+            if asset is None and in_flight_position is not None:
+                asset = in_flight_position.asset
+
+            if (expected_price is None) != (actual_price is None):
+                raise ValueError("expected_price and actual_price must be provided together")
+            if expected_price is not None:
+                expected_price = _require_finite(expected_price, "expected_price")
+                actual_price = _require_finite(actual_price, "actual_price")
+                if expected_price <= 0.0 or actual_price <= 0.0:
+                    raise ValueError("expected_price and actual_price must be positive")
+                if side is None:
+                    raise ValueError("side is required for priced fills without an in-flight order")
+        except ValueError as exc:
+            self._fail_closed(f"Invalid fill: {exc}")
+
+        if order_id is not None:
             del self.in_flight[order_id]
 
-        s = self.sleeves.get(strategy_id)
-        if not s:
-            return
+        s = self.sleeves[strategy_id]
 
         s.equity = max(0.0, s.equity + realized_pnl)
         self.total_equity = sum(sl.equity + sl.unrealized_pnl for sl in self.sleeves.values())
 
-        if expected_price and actual_price and expected_price > 0:
-            slip = abs(actual_price - expected_price) / expected_price
+        if expected_price is not None and actual_price is not None and side is not None:
+            if side == "long":
+                slip = max(0.0, actual_price - expected_price) / expected_price
+            else:
+                slip = max(0.0, expected_price - actual_price) / expected_price
             ref_vol = self.sigma_eff(asset, 1.0) if asset else self.cfg.vol_floor
             if slip > self.cfg.max_slippage_vol_mult * ref_vol:
                 self._enter_canary(s, timestamp)
@@ -334,21 +530,24 @@ class RiskCore:
 
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:
         """Ex-Ante survival gate: always allows reduce-only exits; gates all new risk."""
-        self._maybe_activate_pending_config(now)
-
-        # Input sanity guard: never let NaN/inf/non-positive values poison risk math!
-        if (
-            not math.isfinite(intent.desired_notional)
-            or intent.desired_notional <= 0.0
-            or not math.isfinite(intent.horizon_days)
-            or intent.horizon_days <= 0.0
-            or intent.side not in ("long", "short")
-        ):
+        try:
+            self._validate_intent(intent)
+        except ValueError:
             return Decision("REJECT", 0.0, 0.0, 0.0, "INVALID_INTENT_INPUT")
 
         # Rule 0: Never block closing/reducing an existing position (anti-trap invariant)
         if intent.reduce_only:
             return Decision("ALLOW", round(intent.desired_notional, 2), float("inf"), 0.0, "REDUCE_ONLY_ALWAYS_ALLOWED")
+
+        try:
+            now = _require_finite(now, "now")
+        except ValueError:
+            return Decision("REJECT", 0.0, 0.0, 0.0, "INVALID_CLOCK")
+
+        self._maybe_activate_pending_config(now)
+
+        if self.last_snapshot_ts is not None and now < self.last_snapshot_ts:
+            return Decision("REJECT", 0.0, 0.0, 0.0, "CLOCK_SKEW_DETECTED")
 
         if self.last_snapshot_ts is None or (now - self.last_snapshot_ts) > self.cfg.lease_ttl_sec:
             return Decision("REJECT", 0.0, 0.0, 0.0, "STALE_TELEMETRY_LEASE_EXPIRED")
@@ -413,17 +612,54 @@ class RiskCore:
             "pending_cfg": asdict(self.pending_cfg) if self.pending_cfg else None,
             "pending_cfg_activates_at": self.pending_cfg_activates_at,
         }
-        return json.dumps(payload)
+        return json.dumps(payload, allow_nan=False)
 
     @classmethod
     def load_state(cls, raw_json: str) -> "RiskCore":
         """Restore state safely: last_snapshot_ts stays None (Fail-Closed until live snapshot arrives)."""
         data = json.loads(raw_json)
         core = cls(RiskConfig(**data["cfg"]))
-        core.sleeves = {k: SleeveState(**v) for k, v in data["sleeves"].items()}
-        core.vols = {k: VolState(**v) for k, v in data["vols"].items()}
+        sleeves: Dict[str, SleeveState] = {}
+        for strategy_id, raw_sleeve in data["sleeves"].items():
+            _require_text(strategy_id, "state sleeve key")
+            sleeve = SleeveState(**raw_sleeve)
+            for name in (
+                "equity",
+                "ema_equity",
+                "floor",
+                "unrealized_pnl",
+                "canary_cum_ret",
+                "canary_entered_at",
+                "vault_hwm",
+                "vault_swept_total",
+            ):
+                _require_finite(getattr(sleeve, name), f"sleeve.{name}")
+            if not isinstance(sleeve.canary_trades, int) or isinstance(sleeve.canary_trades, bool):
+                raise ValueError("sleeve.canary_trades must be an integer")
+            if sleeve.canary_trades < 0:
+                raise ValueError("sleeve.canary_trades must be non-negative")
+            if not isinstance(sleeve.in_canary, bool):
+                raise ValueError("sleeve.in_canary must be a boolean")
+            if sleeve.equity < 0.0 or sleeve.ema_equity < 0.0 or sleeve.floor < 0.0:
+                raise ValueError("sleeve equity, EMA, and floor must be non-negative")
+            if sleeve.vault_hwm < 0.0 or sleeve.vault_swept_total < 0.0:
+                raise ValueError("sleeve vault values must be non-negative")
+            sleeves[strategy_id] = sleeve
+        vols: Dict[str, VolState] = {}
+        for asset, raw_vol in data["vols"].items():
+            _require_text(asset, "state volatility key")
+            vol = VolState(**raw_vol)
+            _require_finite(vol.sigma_fast, "vol.sigma_fast")
+            _require_finite(vol.sigma_slow, "vol.sigma_slow")
+            if vol.sigma_fast < 0.0 or vol.sigma_slow < 0.0:
+                raise ValueError("volatility values must be non-negative")
+            vols[asset] = vol
+        core.sleeves = sleeves
+        core.vols = vols
         core.total_equity = sum(s.equity for s in core.sleeves.values())
         if data.get("pending_cfg"):
             core.pending_cfg = RiskConfig(**data["pending_cfg"])
-            core.pending_cfg_activates_at = data["pending_cfg_activates_at"]
+            core.pending_cfg_activates_at = _require_finite(
+                data["pending_cfg_activates_at"], "pending_cfg_activates_at"
+            )
         return core

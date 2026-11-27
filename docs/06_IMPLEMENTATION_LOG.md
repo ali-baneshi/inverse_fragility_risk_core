@@ -97,3 +97,37 @@ The following checkpoints are planned and will be recorded here as they complete
 6. `docs(audit): add live paper report and evidence`
 
 Each checkpoint will include the related code, tests, documentation, and the log update in the same unsigned commit. If a later check finds a defect, a new corrective commit will be added rather than rewriting history.
+
+## 5. Core Boundary Hardening
+
+| Field | Value |
+| :--- | :--- |
+| Sequence | 5 |
+| Local time | 2026-11-27T11:46:29+03:30 |
+| UTC time | 2026-11-27T08:16:29Z |
+| Checkpoint | `fix(core): fail closed on malformed snapshots and fills` |
+
+Actions:
+
+- Added finite and range validation to `RiskConfig`, including rejection of NaN values, invalid ratios, negative unlock parameters, and a non-positive timelock.
+- Added intent validation for identifiers, sides, notional, horizon, `reduce_only` type, and `risk_roots`.
+- Added snapshot validation for timestamps, confirmed equity, positions, unknown sleeves, returns, sleeve unrealized PnL, and market stress. Invalid snapshots set `recon_mismatch` without replacing the last confirmed state.
+- Added fill validation for finite PnL and raw return, known sleeves, order identity, matching strategy and asset, positive prices, and side consistency.
+- Made fills idempotent: an unknown or already-settled `order_id` fails closed instead of applying PnL twice.
+- Made slippage side-aware: favorable moves no longer trigger the Reality-Gap Canary; adverse long and short fills are measured in the correct direction.
+- Added `INVALID_CLOCK` and `CLOCK_SKEW_DETECTED` rejection reasons while preserving unconditional reduce-only exits after intent validation.
+- Completed the Ulysses loosening predicate for all safety fields.
+- Rejected duplicate sleeve registration so existing floor, Canary, and vault state cannot be reset.
+- Added strict JSON serialization for state and validation of restored sleeve and volatility state.
+- Updated `adapter_example.py` and `demo_scenarios.py` to pass the fill side.
+- Added `test_hardening.py` and wired it into `run_all.py` as an eighth suite.
+- Updated `README.md`, `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, and `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md` for the new boundary behavior.
+
+Checks:
+
+- `/usr/bin/python3.12 test_hardening.py` -> `CORE HARDENING REGRESSIONS PASSED.`
+- `python3 test_hardening.py` (Python 3.14.7) -> `CORE HARDENING REGRESSIONS PASSED.`
+- `/usr/bin/python3.12 run_all.py` -> all eight suites passed.
+- Direct probes confirmed malformed snapshots are rejected, duplicate fills do not double-apply PnL, favorable long slippage does not enter Canary, `max_recon_drift` loosening is timelocked, and clock skew blocks new risk.
+
+Next step: harden the sidecar and audit chain, then commit that checkpoint.

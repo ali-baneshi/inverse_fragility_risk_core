@@ -57,11 +57,11 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 
 ## Quickstart (Zero External Dependencies — Python 3.10+)
 
-### 1. Run the Complete 7-Suite Verification Runner
+### 1. Run the Complete 8-Suite Verification Runner
 ```bash
 python3 run_all.py
 ```
-Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 5,000-step adversarial invariant fuzzer, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, and Sidecar `SHA-256` tamper-detection tests.
+Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 5,000-step adversarial invariant fuzzer, focused core hardening regressions, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, and Sidecar `SHA-256` tamper-detection tests.
 
 ### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
 ```bash

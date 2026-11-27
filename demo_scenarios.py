@@ -66,7 +66,7 @@ def run_demos() -> None:
 
     # 8. Reality-Gap slippage brake + Time-gated Canary unlock
     core.on_fill(None, "trend_A", realized_pnl=-10.0, raw_return=-0.01, timestamp=t + 85,
-                 expected_price=100.0, actual_price=103.0, asset="BTC")
+                 expected_price=100.0, actual_price=103.0, asset="BTC", side="long")
     assert core.sleeves["trend_A"].in_canary is True
     for i in range(15):
         core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90 + i * 30)

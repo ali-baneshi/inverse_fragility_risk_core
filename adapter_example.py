@@ -105,6 +105,7 @@ class GuardedExchange:
             expected_price=expected_price,
             actual_price=float(fill["fill_price"]),
             asset=asset,
+            side=side,
         )
         return {"decision": decision, "fill": fill}
 
