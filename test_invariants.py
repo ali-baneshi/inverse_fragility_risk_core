@@ -500,6 +500,15 @@ class _Fuzzer:
             if dec.action in ("ALLOW", "RESIZE"):
                 assert dec.s_price >= self.core.cfg.min_s_price - 0.05, f"S_price breached: {dec}"
             if dec.action == "CANARY":
+                sleeve = self.core.sleeves[sid]
+                eff_eq = sleeve.equity + min(0.0, sleeve.unrealized_pnl)
+                canary_used = sum(
+                    p.notional for p in pre_active if p.strategy_id == sid
+                )
+                assert (
+                    canary_used + dec.approved_notional
+                    <= max(0.0, eff_eq) * self.core.cfg.canary_ratio + 1e-6
+                ), f"Canary exposure stacked beyond sleeve cap: {dec}"
                 self.counts["canary"] += 1
             if dec.reason == "CAPPED_BY_S_PRICE":
                 self.counts["s_price_binding"] += 1

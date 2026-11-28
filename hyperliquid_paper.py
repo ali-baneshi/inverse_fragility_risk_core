@@ -26,28 +26,11 @@ from forensics import analyze_audit_log, print_report
 from json_utils import json_safe as _json_safe
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from risk_core import Position
-from sidecar import SidecarEngine
+from sidecar import LocalMonotonicClock, SidecarEngine
 
 
 INFO_URL = "https://api.hyperliquid.xyz/info"
 _INFO_PARTS = urlsplit(INFO_URL)
-
-
-class LocalMonotonicClock:
-    """Local receive-time source immune to NTP wall-clock step-backs.
-
-    Anchored once at startup to wall time and advanced only by
-    ``time.monotonic()``.  Exchange timestamps stay separate; ``RiskCore``
-    still rejects genuine out-of-order exchange data.
-    """
-
-    def __init__(self, wall: Any = time.time, monotonic: Any = time.monotonic) -> None:
-        self._wall_t0 = wall()
-        self._mono_t0 = monotonic()
-        self._monotonic = monotonic
-
-    def __call__(self) -> float:
-        return self._wall_t0 + (self._monotonic() - self._mono_t0)
 
 
 def _local_iso(ts: float) -> str:
@@ -394,7 +377,7 @@ class HyperliquidPublicClient:
         )
 
     def fetch_daily_candles(self, coin: str, days: int = 130) -> Tuple[List[Dict[str, Any]], float]:
-        now_ms = int(time.time() * 1000)
+        now_ms = int(self.clock() * 1000)
         data, latency_ms = self._post(
             {
                 "type": "candleSnapshot",
@@ -815,6 +798,29 @@ def _apply_exit(
     return None, trade, fill_info
 
 
+def _exit_reference(
+    pending_action: Optional[Dict[str, Any]],
+    book: BookSnapshot,
+    stale_action_sec: float,
+) -> Tuple[float, float, Optional[float]]:
+    """Return the exit reference mid, stale delay, and outage gap.
+
+    A normal next-tick exit keeps the decision-tick mid so genuine
+    decision-to-execution price movement remains visible.  Only an exit
+    delayed beyond the stale-action threshold refreshes to the current book.
+    """
+    if pending_action is None or pending_action.get("kind") != "exit":
+        return book.mid, 0.0, None
+    age = max(0.0, book.received_at - float(pending_action["decision_ts"]))
+    if age <= stale_action_sec:
+        return float(pending_action["decision_mid"]), 0.0, None
+    prior_mid = float(pending_action["decision_mid"])
+    outage_gap_bps = (
+        (book.mid / prior_mid - 1.0) * 10_000.0 if prior_mid > 0.0 else None
+    )
+    return book.mid, age, outage_gap_bps
+
+
 def _tamper_test(audit_path: Path) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         tampered_path = Path(tmp) / "audit_tampered.jsonl"
@@ -948,6 +954,23 @@ class PaperSession:
 
     def _tick(self, ticks_file: Any) -> None:
         self.tick_index += 1
+        context_error: Optional[str] = None
+        context_latency_ms: Optional[float] = None
+        context_now = self.clock()
+        if (
+            self.last_context is None
+            or context_now - self.last_context_at >= self.cfg.context_sec
+        ):
+            try:
+                self.last_context = self.client.fetch_context(self.cfg.coin)
+                self.last_context_at = self.last_context.received_at
+                context_latency_ms = self.last_context.latency_ms
+            except Exception as exc:
+                context_error = f"{type(exc).__name__}: {exc}"
+                self.context_errors += 1
+                if self.last_context is None:
+                    raise RuntimeError(f"initial market context failed: {exc}") from exc
+
         try:
             book = self.client.fetch_book(self.cfg.coin)
         except Exception as exc:
@@ -998,18 +1021,6 @@ class PaperSession:
 
         self.history.append((book.received_at, book.mid))
 
-        context_error: Optional[str] = None
-        context_latency_ms: Optional[float] = None
-        if self.last_context is None or book.received_at - self.last_context_at >= self.cfg.context_sec:
-            try:
-                self.last_context = self.client.fetch_context(self.cfg.coin)
-                self.last_context_at = book.received_at
-                context_latency_ms = self.last_context.latency_ms
-            except Exception as exc:
-                context_error = f"{type(exc).__name__}: {exc}"
-                self.context_errors += 1
-                if self.last_context is None:
-                    raise RuntimeError(f"initial market context failed: {exc}") from exc
         context_age = (
             book.received_at - self.last_context_at if self.last_context is not None else None
         )
@@ -1095,12 +1106,8 @@ class PaperSession:
                         )
                 self.pending_action = None
             else:
-                stale_delay = age if age > self.cfg.stale_action_sec else 0.0
-                # Normal exits measure decision-to-execution slippage against
-                # the decision-tick mid.  Only a genuinely delayed exit after
-                # an outage refreshes its reference and records the delay.
-                decision_mid = (
-                    book.mid if stale_delay > 0.0 else self.pending_action["decision_mid"]
+                decision_mid, stale_delay, outage_gap_bps = _exit_reference(
+                    self.pending_action, book, self.cfg.stale_action_sec
                 )
                 if self.broker.position is not None:
                     exit_side = (
@@ -1136,6 +1143,8 @@ class PaperSession:
                         "stale_delay_sec": round(stale_delay, 3),
                         "decision_mid": decision_mid,
                     }
+                    if outage_gap_bps is not None:
+                        action_record["outage_gap_bps"] = round(outage_gap_bps, 6)
                     remaining, trade, fill_info = _apply_exit(
                         self.engine,
                         self.broker,
@@ -1298,6 +1307,9 @@ class PaperSession:
                 )
                 if code != 200:
                     raise RuntimeError(f"end-of-run evaluation rejected: {decision}")
+                decision_mid, stale_delay, outage_gap_bps = _exit_reference(
+                    self.pending_action, final_book, self.cfg.stale_action_sec
+                )
                 action_record = {
                     "kind": "exit",
                     "action": decision["action"],
@@ -1307,13 +1319,16 @@ class PaperSession:
                     "approved_notional": decision["approved_notional"],
                     "exit_reason": "END_OF_RUN",
                     "attempt": attempt,
-                    "decision_mid": final_book.mid,
+                    "decision_mid": decision_mid,
+                    "stale_delay_sec": round(stale_delay, 3),
                 }
+                if outage_gap_bps is not None:
+                    action_record["outage_gap_bps"] = round(outage_gap_bps, 6)
                 remaining, trade, fill_info = _apply_exit(
                     self.engine,
                     self.broker,
                     final_book,
-                    final_book.mid,
+                    decision_mid,
                     self.cfg.coin,
                     self.cfg.strategy_id,
                     self.cfg.fee_bps / 10_000.0,
@@ -1666,7 +1681,7 @@ def main() -> None:
     parser.add_argument("--max-retries", type=int, default=3)
     parser.add_argument("--backoff-base-sec", type=float, default=0.5)
     parser.add_argument("--backoff-max-sec", type=float, default=8.0)
-    parser.add_argument("--out-dir", default="live_run_v4")
+    parser.add_argument("--out-dir", default="artifacts/live_latest")
     args = parser.parse_args()
     run_paper_session(args)
 

@@ -9,9 +9,10 @@ import subprocess
 import sys
 import threading
 import tempfile
-from dataclasses import replace
+from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from adapter_example import GuardedExchange, _MockExchange
 from forensics import analyze_audit_log
@@ -34,7 +35,7 @@ from hyperliquid_paper import (
     simulate_market_fill_by_qty,
 )
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
-from reference_bot import run_reference_bot
+from reference_bot import _position_return, run_reference_bot
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import MAX_BODY_BYTES, SidecarEngine, make_handler
 from xray import run_xray
@@ -643,6 +644,19 @@ def test_market_stress_rejects_non_finite_and_invalid_bounds() -> None:
             pass
         else:
             raise AssertionError(f"Invalid max_mult was accepted: {bad_max!r}")
+    for bad in (
+        CryptoMarketTelemetry(-1.0, 0.2, 2.0, 0.10),
+        CryptoMarketTelemetry(1.0, -0.2, 2.0, 0.10),
+        CryptoMarketTelemetry(1.0, 0.2, 0.0, 0.10),
+        CryptoMarketTelemetry(1.0, 0.2, -1.0, 0.10),
+        CryptoMarketTelemetry(1.0, 0.2, 2.0, -0.10),
+    ):
+        try:
+            compute_crypto_stress_mult(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Negative telemetry was accepted: {bad}")
 
 
 def test_adapter_rejects_invalid_expected_price_without_reservation() -> None:
@@ -1966,6 +1980,330 @@ def test_paper_seed_volatility_rejects_non_finite() -> None:
             raise AssertionError(f"seeded volatility from non-finite candles: {candles}")
 
 
+def test_canary_capacity_is_total_sleeve_exposure() -> None:
+    core = RiskCore(
+        RiskConfig(
+            min_s_price=10.0,
+            max_s_struct=1.0,
+            vol_floor=0.04,
+            canary_ratio=0.05,
+        )
+    )
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    core.sleeves["A"].in_canary = True
+    core.sleeves["A"].canary_entered_at = 1000.0
+
+    first = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), now=1001.0
+    )
+    assert first.action == "CANARY" and first.approved_notional == 500.0
+    second_same_asset = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), now=1002.0
+    )
+    assert second_same_asset.action == "REJECT"
+    assert second_same_asset.reason == "CANARY_PROBATION_EXHAUSTED"
+    assert second_same_asset.order_id is None
+    second_distinct = core.evaluate(
+        TradeIntent("A", "ETH", "other", "DAI", "short", 1000.0), now=1003.0
+    )
+    assert second_distinct.action == "REJECT"
+    assert second_distinct.order_id is None
+    assert sum(position.notional for position in core.in_flight.values()) == 500.0
+
+
+def test_sidecar_monotonic_clock_and_audit_hash_order() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        wall = [1_000_000.0]
+        mono = [500.0]
+        clock = LocalMonotonicClock(wall=lambda: wall[0], monotonic=lambda: mono[0])
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path, clock=clock)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []})
+        first_snapshot = engine.core.last_snapshot_ts
+
+        wall[0] -= 5.0
+        mono[0] += 2.0
+        code, _ = engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []})
+        assert code == 200
+        assert engine.core.last_snapshot_ts == first_snapshot + 2.0
+        assert engine.core.recon_mismatch is False
+
+        before_hash = engine.last_audit_hash
+        with patch("builtins.open", side_effect=OSError("disk full")):
+            try:
+                engine._audit("write_failure", {"value": 1})
+            except OSError:
+                pass
+            else:
+                raise AssertionError("simulated audit write failure was ignored")
+        assert engine.last_audit_hash == before_hash
+
+
+def test_sidecar_http_clock_survives_wall_step_back() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        wall = [1_000_000.0]
+        mono = [500.0]
+        clock = LocalMonotonicClock(wall=lambda: wall[0], monotonic=lambda: mono[0])
+        engine = SidecarEngine(
+            Path(tmp) / "state.json", Path(tmp) / "audit.jsonl", clock=clock
+        )
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+
+        def snapshot() -> tuple[int, dict]:
+            body = json.dumps({"total_equity": 10000.0, "positions": []}).encode("utf-8")
+            connection = http.client.HTTPConnection(host, port, timeout=3.0)
+            connection.request(
+                "POST",
+                "/snapshot",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+            )
+            response = connection.getresponse()
+            payload = json.loads(response.read() or b"{}")
+            status = response.status
+            connection.close()
+            return status, payload
+
+        try:
+            assert snapshot()[0] == 200
+            first = engine.core.last_snapshot_ts
+            wall[0] -= 5.0
+            mono[0] += 2.0
+            assert snapshot()[0] == 200
+            assert engine.core.last_snapshot_ts == first + 2.0
+            assert engine.core.recon_mismatch is False
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+
+def test_forensics_reports_clock_skew_rejects() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
+        code, decision = engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 100.0,
+                }
+            },
+            now=999.0,
+        )
+        assert code == 200 and decision["reason"] == "CLOCK_SKEW_DETECTED"
+        report = analyze_audit_log(audit_path)
+        assert report.clock_skew_rejects == 1
+
+
+def test_adapter_multistrategy_upnl_and_reduce_only_release() -> None:
+    class MultiStrategyExchange:
+        def __init__(self) -> None:
+            self.positions = [
+                {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "side": "long",
+                    "notional": 1000.0,
+                    "unrealized_pnl": -100.0,
+                },
+                {
+                    "strategy_id": "B",
+                    "asset": "ETH",
+                    "side": "short",
+                    "notional": 500.0,
+                    "unrealized_pnl": 40.0,
+                },
+            ]
+
+        def fetch_total_equity(self) -> float:
+            return 10000.0
+
+        def fetch_positions(self) -> list[dict[str, object]]:
+            return list(self.positions)
+
+        def create_order(
+            self,
+            asset: str,
+            side: str,
+            qty: float,
+            expected_price: float,
+            reduce_only: bool,
+        ) -> dict[str, object]:
+            return {
+                "fill_price": expected_price,
+                "realized_pnl": 0.0,
+                "raw_return": 0.0,
+                "released_unrealized_pnl": -100.0,
+            }
+
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 6000.0)
+    core.register_sleeve("B", 4000.0)
+    exchange = MultiStrategyExchange()
+    guarded = GuardedExchange(exchange, core, strategy_id="A", venue="venue", collateral="USDC")
+    guarded.sync_snapshot({"BTC": 0.04, "ETH": 0.04}, now=1000.0)
+    assert core.sleeves["A"].unrealized_pnl == -100.0
+    assert core.sleeves["B"].unrealized_pnl == 40.0
+
+    guarded.create_order(
+        "BTC",
+        "short",
+        desired_notional=1000.0,
+        expected_price=100.0,
+        reduce_only=True,
+        now=1001.0,
+    )
+    assert core.sleeves["A"].unrealized_pnl == 0.0
+
+
+def test_reference_bot_linear_short_pnl() -> None:
+    assert abs(_position_return("short", 100.0, 50.0) - 0.5) < 1e-12
+    assert abs(_position_return("short", 100.0, 200.0) + 1.0) < 1e-12
+    assert abs(_position_return("long", 100.0, 150.0) - 0.5) < 1e-12
+
+
+def test_cli_init_now_is_deterministic() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        plan_path = Path(tmp) / "plan.json"
+        state_path = Path(tmp) / "state.json"
+        plan_path.write_text(
+            json.dumps(
+                {
+                    "deploy": True,
+                    "start_in_canary": True,
+                    "config": asdict(RiskConfig()),
+                }
+            ),
+            encoding="utf-8",
+        )
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve().parent / "cli.py"),
+                "init",
+                "--state",
+                str(state_path),
+                "--sleeve",
+                "A:10000",
+                "--plan",
+                str(plan_path),
+                "--now",
+                "1234.5",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert completed.returncode == 0, completed.stderr
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        assert state["sleeves"]["A"]["canary_entered_at"] == 1234.5
+
+
+def test_paper_context_refresh_precedes_book() -> None:
+    class ContextFirstClient:
+        def __init__(self, clock: _FakeClock) -> None:
+            self.clock = clock
+            self.calls: list[str] = []
+
+        def fetch_context(self, coin: str) -> MarketContext:
+            self.calls.append("context")
+            self.clock.now += 30.0
+            return MarketContext(
+                coin=coin,
+                received_at=self.clock(),
+                mark_px=100.0,
+                mid_px=100.0,
+                funding_hourly=0.0,
+                abs_funding_annual=0.0,
+                open_interest=1.0,
+                day_notional_volume=1.0,
+                oi_to_volume=1.0,
+                stress_mult=1.0,
+                latency_ms=1.0,
+            )
+
+        def fetch_book(self, coin: str) -> BookSnapshot:
+            self.calls.append("book")
+            self.clock.now += 1.0
+            return _paper_book(
+                self.clock(), 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),)
+            )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = ContextFirstClient(clock)
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, context_sec=10.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+            session._tick(ticks_file)
+        assert client.calls == ["context", "book"]
+        assert session.last_context_at == 1030.0
+        assert session.ticks[-1]["context_age_sec"] == 1.0
+
+
+def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> None:
+    def run_case(decision_ts: float, final_mid: float, stale_action_sec: float) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = _FakeClock(1000.0)
+            client = _ScriptedBookClient(clock, [final_mid])
+            engine, broker = _paper_engine(tmp)
+            entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+            _open_short(engine, broker, entry_book)
+            session = PaperSession(
+                engine,
+                client,
+                _paper_config(tmp, stale_action_sec=stale_action_sec),
+                Path(tmp) / "ticks.jsonl",
+                clock=clock,
+                sleep=clock.sleep,
+            )
+            session.broker = broker
+            session.pending_action = {
+                "kind": "exit",
+                "exit_reason": "PENDING",
+                "decision_mid": 100.0,
+                "decision_ts": decision_ts,
+            }
+            clock.now = 1001.0
+            with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+                session._close_at_end(ticks_file)
+            assert session.error is None
+            return session.ticks[-1]["action"]
+
+    normal = run_case(1000.0, 110.0, 5.0)
+    assert normal["decision_mid"] == 100.0
+    assert normal["stale_delay_sec"] == 0.0
+    assert "outage_gap_bps" not in normal
+
+    stale = run_case(900.0, 110.0, 5.0)
+    assert stale["decision_mid"] == 110.0
+    assert stale["stale_delay_sec"] > 5.0
+    assert stale["outage_gap_bps"] > 900.0
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -2025,6 +2363,15 @@ def run_hardening_tests() -> None:
     test_paper_quantity_weighted_exit_slippage()
     test_paper_local_clock_survives_wall_clock_step_back()
     test_paper_seed_volatility_rejects_non_finite()
+    test_canary_capacity_is_total_sleeve_exposure()
+    test_sidecar_monotonic_clock_and_audit_hash_order()
+    test_sidecar_http_clock_survives_wall_step_back()
+    test_forensics_reports_clock_skew_rejects()
+    test_adapter_multistrategy_upnl_and_reduce_only_release()
+    test_reference_bot_linear_short_pnl()
+    test_cli_init_now_is_deterministic()
+    test_paper_context_refresh_precedes_book()
+    test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

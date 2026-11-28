@@ -717,7 +717,11 @@ class RiskCore:
             self._check_floor_breach(s, self.last_snapshot_ts)
 
         if s.in_canary:
-            approved = min(intent.desired_notional, max(0.0, eff_eq) * self.cfg.canary_ratio, cap_struct)
+            used_canary = sum(p.notional for p in sleeve_active)
+            remaining_canary = max(
+                0.0, max(0.0, eff_eq) * self.cfg.canary_ratio - used_canary
+            )
+            approved = min(intent.desired_notional, remaining_canary, cap_struct)
             if approved <= 1e-6:
                 return Decision(
                     "REJECT", 0.0, 0.0,

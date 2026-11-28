@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log
@@ -34,6 +34,26 @@ POST_ROUTES = {
 }
 
 
+class LocalMonotonicClock:
+    """Local receive-time source immune to NTP wall-clock step-backs.
+
+    The clock is anchored once to wall time and then advances only with the
+    monotonic clock.  Exchange timestamps remain a separate authority.
+    """
+
+    def __init__(
+        self,
+        wall: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._wall_t0 = wall()
+        self._mono_t0 = monotonic()
+        self._monotonic = monotonic
+
+    def __call__(self) -> float:
+        return self._wall_t0 + (self._monotonic() - self._mono_t0)
+
+
 class SidecarEngine:
     """Thread-safe wrapper around RiskCore with atomic state persistence and append-only audit log."""
 
@@ -43,10 +63,12 @@ class SidecarEngine:
         audit_path: Optional[Path] = None,
         *,
         config: Optional[RiskConfig] = None,
+        clock: Optional[Callable[[], float]] = None,
     ) -> None:
         self.lock = threading.Lock()
         self.state_path = state_path
         self.audit_path = audit_path
+        self.clock = clock if clock is not None else LocalMonotonicClock()
         self.last_audit_hash = self._recover_last_hash()
         if state_path.exists():
             self.core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
@@ -83,17 +105,17 @@ class SidecarEngine:
         if not self.audit_path:
             return
         body = _json_safe(
-            {"ts": round(time.time(), 3), "event": event, **payload, "prev_hash": self.last_audit_hash}
+            {"ts": round(self.clock(), 3), "event": event, **payload, "prev_hash": self.last_audit_hash}
         )
         canonical = json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         body["hash"] = digest
-        self.last_audit_hash = digest
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.audit_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
+        self.last_audit_hash = digest
 
     def _reject(
         self,
@@ -126,13 +148,13 @@ class SidecarEngine:
     ) -> Tuple[int, Dict[str, Any]]:
         """Dispatch one request.
 
-        ``now`` is the server clock.  HTTP handlers always pass
-        ``time.time()``; deterministic offline callers may pass an explicit
+        ``now`` is the server clock.  HTTP handlers use the engine's local
+        monotonic clock; deterministic offline callers may pass an explicit
         value.  A ``now`` or ``timestamp`` field inside the request body is
         never used as a clock authority.
         """
         if now is None:
-            now = time.time()
+            now = self.clock()
         if isinstance(now, bool):
             return 400, {"error": "invalid server clock"}
         try:
@@ -393,7 +415,7 @@ def make_handler(engine: SidecarEngine):
                 self._send(404, {"error": f"Unknown route: {path}"})
                 return
             try:
-                code, res = engine.handle(path, {}, now=time.time())
+                code, res = engine.handle(path, {}, now=engine.clock())
             except Exception as exc:
                 code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)
@@ -426,7 +448,7 @@ def make_handler(engine: SidecarEngine):
                 code, res = engine.reject_malformed(path, f"invalid JSON body: {exc}")
             else:
                 try:
-                    code, res = engine.handle(path, body, now=time.time())
+                    code, res = engine.handle(path, body, now=engine.clock())
                 except Exception as exc:
                     code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)

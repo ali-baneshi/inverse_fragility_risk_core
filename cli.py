@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 import tempfile
@@ -98,7 +99,10 @@ def cmd_init(args: argparse.Namespace) -> None:
         start_canary = bool(pdata.get("start_in_canary", False))
 
     core = RiskCore(cfg)
-    now = time.time()
+    now = args.now if args.now is not None else time.time()
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(float(now)):
+        raise ValueError("--now must be a finite number")
+    now = float(now)
     for spec in args.sleeve:
         sid, eq_str = spec.split(":", 1)
         core.register_sleeve(sid, float(eq_str))
@@ -171,6 +175,7 @@ def main() -> None:
     p_i.add_argument("--state", required=True, help="Path to state JSON file")
     p_i.add_argument("--sleeve", action="append", required=True, help="Sleeve spec id:equity (repeatable)")
     p_i.add_argument("--plan", help="Optional plan JSON produced by `xray --out`")
+    p_i.add_argument("--now", type=float, help="Optional Unix timestamp override for deterministic initialization")
     p_i.set_defaults(func=cmd_init)
 
     p_e = sub.add_parser("eval", help="Evaluate a TradeIntent JSON against persisted RiskCore state")

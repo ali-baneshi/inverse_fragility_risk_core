@@ -48,6 +48,7 @@ class ForensicsReport:
     head_hash: str
     tamper_line: Optional[int] = None
     rejected_events: int = 0
+    clock_skew_rejects: int = 0
 
 
 def analyze_audit_log(audit_path: Path) -> ForensicsReport:
@@ -64,6 +65,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     loosen_attempts = 0
     tighten_count = 0
     rejected_events = 0
+    clock_skew_rejects = 0
     expected_prev = "0" * 64
     chain_valid = True
     tamper_line: Optional[int] = None
@@ -140,6 +142,8 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     recon_halts += 1
                 elif rsn == "STALE_TELEMETRY_LEASE_EXPIRED":
                     stale_rejects += 1
+                elif rsn == "CLOCK_SKEW_DETECTED":
+                    clock_skew_rejects += 1
                 elif act == "CANARY":
                     canary_triggers += 1
 
@@ -175,6 +179,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         head_hash=expected_prev,
         tamper_line=tamper_line,
         rejected_events=rejected_events,
+        clock_skew_rejects=clock_skew_rejects,
     )
 
 
@@ -187,7 +192,12 @@ def print_report(rep: ForensicsReport) -> None:
     print(f"Top Gate Reasons        : {rep.reasons}")
     print(f"Notional Requested/Appr : ${rep.total_desired_notional:,.2f} -> ${rep.total_approved_notional:,.2f} ({rep.risk_shaved_pct:.1f}% risk shaved)")
     print(f"Net Realized PnL        : ${rep.realized_pnl_total:+,.2f}")
-    print(f"Infra / Health Alerts   : stale_rejects={rep.stale_rejects}, recon_halts={rep.recon_halts}, canary_evals={rep.canary_triggers}")
+    print(
+        "Infra / Health Alerts   : "
+        f"stale_rejects={rep.stale_rejects}, recon_halts={rep.recon_halts}, "
+        f"clock_skew_rejects={rep.clock_skew_rejects}, "
+        f"canary_evals={rep.canary_triggers}"
+    )
     print(f"Rejected Requests       : {rep.rejected_events}")
     print(f"Operator Discipline     : loosen_attempts(timelocked)={rep.config_loosen_attempts}, tighten_applied={rep.config_tighten_count}")
 

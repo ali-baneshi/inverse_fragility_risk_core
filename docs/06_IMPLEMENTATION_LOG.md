@@ -923,3 +923,28 @@ Final verification matrix:
 - `git diff v0.2.0..HEAD -- risk_core.py sidecar.py forensics.py xray.py` -> empty.
 - `git diff 9201e65..HEAD -- live_run live_run_v2 live_run_v3` -> empty.
 - `git tag -l` -> `v0.2.0` at `db5c258`.
+
+---
+
+## 31. Post-Audit Phase 1 — Core, Sidecar, Forensics & Adapter Fixes (prepare `v0.2.1`)
+
+| Field | Value |
+| Local time | 2026-11-28T12:00:00+0330 |
+| UTC time | 2026-11-28T08:30:00Z |
+| Checkpoint | `fix(core): close canary stacking and boundary defects for v0.2.1` |
+
+Findings and fixes (root cause first):
+
+- **Canary stacking loophole (`risk_core.evaluate`).** The Canary branch capped each order by `eff_eq * canary_ratio` but never subtracted already-committed exposure, and `S_price` is bypassed in Canary, so a dying sleeve could stack many concurrent orders up to a multiple of `canary_ratio`. Fix: `used_canary = sum(p.notional for p in sleeve_active)`; `remaining_canary = max(0, eff_eq*canary_ratio - used_canary)`; `approved = min(desired, remaining_canary, cap_struct)`. Single-position behaviour is unchanged.
+- **Sidecar NTP wall-clock vulnerability (`sidecar.py`).** HTTP handlers passed raw `time.time()`; an NTP step-back made `/snapshot`/`/fill` fail with `timestamp moved backwards` and set `recon_mismatch`. Fix: shared `LocalMonotonicClock` (wall-anchored + `time.monotonic`), injected into `SidecarEngine` and used by `handle()`/`make_handler`; explicit `now=` remains injectable for deterministic tests.
+- **Audit hash advanced before disk write (`sidecar._audit`).** `last_audit_hash` was updated before the file write/fsync, so an `OSError` could desync the chain. Fix: write + flush + `os.fsync` first, then set `last_audit_hash`; also `mkdir(parents=True)` and `fsync` the append.
+- **`clock_skew_rejects` not surfaced (`forensics.py`).** `CLOCK_SKEW_DETECTED` rejections were invisible. Fix: added `ForensicsReport.clock_skew_rejects`, counted and printed.
+- **Negative telemetry accepted (`market_stress.py`).** Negative `oi_to_spot_ratio`/`abs_funding_annual`/`liq_wall_dist_pct` and non-positive `spread_vs_normal` passed. Fix: raise `ValueError`.
+- **Multi-strategy uPnL attribution (`adapter_example.py`).** `sync_snapshot` summed all positions' uPnL into one sleeve and dropped `released_unrealized_pnl` on reduce-only fills. Fix: group by `strategy_id`, pass `released_unrealized_pnl` on closes.
+- **Inverse short PnL (`reference_bot.py`).** Shorts used the Coin-M `(entry/price - 1)` formula. Fix: linear `(entry - price)/entry` for both mark and realized.
+- **`cli.py init` non-determinism.** Added `--now` (validated finite) so historical replays can stamp `canary_entered_at` deterministically.
+- **Paper runner staleness & end-of-run exit (`hyperliquid_paper.py`).** `fetch_context()` now runs before `fetch_book()` so a slow context fetch cannot leave a stale book; `last_context_at` is stamped from `last_context.received_at`; `fetch_daily_candles` uses `self.clock()`. Added `_exit_reference()` so normal exits keep the decision-tick mid (genuine slippage visible) while only stale delayed exits refresh to `book.mid` and record `outage_gap_bps`; `_close_at_end` reuses it.
+
+Regressions added to `test_hardening.py`: Canary total-exposure cap; sidecar monotonic clock + audit-hash write order; HTTP sidecar survives wall step-back; forensics `clock_skew_rejects`; adapter multi-strategy uPnL + reduce-only release; linear short PnL; `cli init --now`; paper context-before-book; paper end-of-run decision-mid + outage gap. `test_invariants.py` asserts the Canary total-exposure cap inside the 5,000-step fuzzer.
+
+Verification: `python3 test_hardening.py` (passed), `python3 test_invariants.py` (5,000 steps, zero violations), `python3 test_fault_injection.py` (7 drills), `python3 run_all.py` (all 10 suites), `python3 pipeline_demo.py` (baseline unchanged). Reference bot: Trend active $5,534.67, Carry active $5,337.24, total $11,446.65; audit head `bd5cdcee0f7c…`; `clock_skew_rejects=0`.

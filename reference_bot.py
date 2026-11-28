@@ -14,6 +14,13 @@ from risk_core import RiskConfig
 from sidecar import SidecarEngine
 
 
+def _position_return(side: str, entry_price: float, price: float) -> float:
+    """Linear USD return for a long or short position."""
+    if side == "long":
+        return price / entry_price - 1.0
+    return (entry_price - price) / entry_price
+
+
 def generate_multi_regime_feed(n_days: int = 365, seed: int = 2026) -> List[Tuple[float, float, CryptoMarketTelemetry]]:
     """Generates (price, daily_funding_rate, market_telemetry) across Bull, Chop, Crash & Recovery."""
     rng = random.Random(seed)
@@ -89,7 +96,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
             trend_upnl = 0.0
             if trend_pos:
                 t_side, t_not, t_entry = trend_pos
-                t_ret = (price / t_entry - 1.0) if t_side == "long" else (t_entry / price - 1.0)
+                t_ret = _position_return(t_side, t_entry, price)
                 trend_upnl = t_not * t_ret
                 active_positions.append({
                     "strategy_id": "trend_convex", "asset": "BTC", "venue": "binance",
@@ -144,7 +151,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             },
                             now=now + 1,
                         )
-                        gross_r = (price / t_entry - 1.0) if t_side == "long" else (t_entry / price - 1.0)
+                        gross_r = _position_return(t_side, t_entry, price)
                         net_r = gross_r - taker_fee_rt
                         engine.handle(
                             "/fill",

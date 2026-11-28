@@ -40,6 +40,14 @@ def compute_crypto_stress_mult(t: CryptoMarketTelemetry, max_mult: float = 3.0) 
     max_mult = _finite(max_mult, "max_mult")
     if max_mult < 1.0:
         raise ValueError("max_mult must be >= 1.0")
+    if oi_to_spot_ratio < 0.0:
+        raise ValueError("oi_to_spot_ratio must be non-negative")
+    if abs_funding_annual < 0.0:
+        raise ValueError("abs_funding_annual must be non-negative")
+    if spread_vs_normal <= 0.0:
+        raise ValueError("spread_vs_normal must be positive")
+    if liq_wall_dist_pct < 0.0:
+        raise ValueError("liq_wall_dist_pct must be non-negative")
 
     # Each component maps calmly into [0.0, 1.0]
     s_oi = min(1.0, max(0.0, (oi_to_spot_ratio - 0.8) / 1.2))

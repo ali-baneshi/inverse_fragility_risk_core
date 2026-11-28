@@ -55,13 +55,18 @@ class GuardedExchange:
             )
             for p in raw_positions
         ]
-        upnl = sum(float(p.get("unrealized_pnl", 0.0)) for p in raw_positions)
+        upnl_by_strategy: Dict[str, float] = {self.strategy_id: 0.0}
+        for raw_position in raw_positions:
+            sid = raw_position.get("strategy_id", self.strategy_id)
+            upnl_by_strategy[sid] = upnl_by_strategy.get(sid, 0.0) + float(
+                raw_position.get("unrealized_pnl", 0.0)
+            )
         self.core.on_snapshot(
             timestamp=ts,
             confirmed_total_equity=equity,
             positions=positions,
             asset_daily_returns=asset_daily_returns,
-            sleeve_unrealized_pnl={self.strategy_id: upnl},
+            sleeve_unrealized_pnl=upnl_by_strategy,
         )
 
     def create_order(
@@ -120,6 +125,9 @@ class GuardedExchange:
             side=side,
             is_close=reduce_only,
             counts_for_canary=reduce_only,
+            released_unrealized_pnl=(
+                fill.get("released_unrealized_pnl") if reduce_only else None
+            ),
         )
         return {"decision": decision, "fill": fill}
 
