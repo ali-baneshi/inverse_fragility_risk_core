@@ -24,6 +24,11 @@ def _require_text(value: Any, name: str) -> str:
     return value
 
 
+def _reject_json_constant(value: str) -> Any:
+    """``json.loads`` hook: RFC 8259 has no NaN/Infinity literals."""
+    raise ValueError(f"non-finite JSON constant is not allowed: {value}")
+
+
 def _validate_risk_roots(risk_roots: Any) -> None:
     if not isinstance(risk_roots, (tuple, list)):
         raise ValueError("risk_roots must be a tuple or list of strings")
@@ -356,7 +361,13 @@ class RiskCore:
             raise ValueError("returns must be a list or tuple")
         if not returns:
             raise ValueError("returns must be non-empty")
-        for daily_return in returns:
+        # Validate the whole batch before touching state: a rejected seed must
+        # never leave the core with a partially updated volatility estimate.
+        validated = [
+            _require_finite(daily_return, f"returns[{index}]")
+            for index, daily_return in enumerate(returns)
+        ]
+        for daily_return in validated:
             self._observe_return(asset, daily_return)
 
     def on_snapshot(
@@ -783,6 +794,7 @@ class RiskCore:
             "pending_cfg": asdict(self.pending_cfg) if self.pending_cfg else None,
             "pending_cfg_activates_at": self.pending_cfg_activates_at,
             "clock_high_water": self.clock_high_water,
+            "recon_mismatch": self.recon_mismatch,
         }
         return json.dumps(payload, allow_nan=False)
 
@@ -790,7 +802,7 @@ class RiskCore:
     def load_state(cls, raw_json: str) -> "RiskCore":
         """Restore state safely: last_snapshot_ts stays None (Fail-Closed until live snapshot arrives)."""
         try:
-            data = json.loads(raw_json)
+            data = json.loads(raw_json, parse_constant=_reject_json_constant)
         except json.JSONDecodeError as exc:
             raise ValueError(f"state is not valid JSON: {exc}") from exc
         if not isinstance(data, dict):
@@ -798,6 +810,9 @@ class RiskCore:
         for key in ("cfg", "sleeves", "vols"):
             if not isinstance(data.get(key), dict):
                 raise ValueError(f"state.{key} must be a JSON object")
+        recon_mismatch = data.get("recon_mismatch", False)
+        if not isinstance(recon_mismatch, bool):
+            raise ValueError("state.recon_mismatch must be a boolean")
         pending_cfg = data.get("pending_cfg")
         if pending_cfg is not None:
             if not isinstance(pending_cfg, dict):
@@ -847,6 +862,7 @@ class RiskCore:
                 vols[asset] = vol
             core.sleeves = sleeves
             core.vols = vols
+            core.recon_mismatch = recon_mismatch
             clock_high_water = data.get("clock_high_water")
             if clock_high_water is not None:
                 core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")

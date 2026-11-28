@@ -76,6 +76,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     sizing_approved = 0.0
     rejected_notional = 0.0
     last_canary: Dict[str, bool] = {}
+    canary_observed: set[str] = set()
     expected_prev = "0" * 64
     chain_valid = True
     tamper_line: Optional[int] = None
@@ -140,6 +141,11 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 dec = rec.get("decision")
                 act = dec.get("action") if isinstance(dec, dict) else None
                 rsn = dec.get("reason") if isinstance(dec, dict) else None
+                if act == "CANARY" and isinstance(intent, dict):
+                    eval_sid = intent.get("strategy_id")
+                    if isinstance(eval_sid, str):
+                        canary_observed.add(eval_sid)
+                        last_canary[eval_sid] = True
                 if isinstance(act, str):
                     actions[act] += 1
                 if isinstance(rsn, str):
@@ -173,9 +179,21 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 sid = rec.get("strategy_id")
                 in_canary = rec.get("in_canary")
                 if isinstance(sid, str) and isinstance(in_canary, bool):
-                    if in_canary and last_canary.get(sid) is False:
+                    previous = last_canary.get(sid)
+                    # A sleeve registered in this log starts outside Canary, so
+                    # the first fill that flips it counts as an entry.  Without
+                    # a register event (log started mid-life) a fill is only an
+                    # entry if no earlier CANARY evaluation already showed the
+                    # sleeve inside probation.
+                    if in_canary and (previous is False or (previous is None and sid not in canary_observed)):
                         canary_fill_entries += 1
                     last_canary[sid] = in_canary
+
+            elif ev == "register_sleeve":
+                sid = rec.get("strategy_id")
+                if isinstance(sid, str):
+                    last_canary[sid] = False
+                    canary_observed.discard(sid)
 
             elif ev == "config":
                 raw_status = rec.get("status")

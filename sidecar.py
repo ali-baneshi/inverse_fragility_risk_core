@@ -152,10 +152,32 @@ class SidecarEngine:
         payload: Dict[str, Any],
         *,
         fail_closed: bool = False,
+        pre_state: Optional[str] = None,
     ) -> Tuple[int, Dict[str, Any]]:
+        """Reject a request, restoring any partially mutated core state.
+
+        A route that captured ``pre_state`` before mutating passes it here so a
+        mid-mutation ``ValueError`` cannot leave half-applied state behind.  A
+        fail-closed rejection then persists the halt flag: the audit entry is
+        written first, and the state file is replaced afterwards.  If either
+        write fails the in-memory core stays halted and the caller receives a
+        clean HTTP 500 instead of an unhandled exception.
+        """
+        if pre_state is not None:
+            self.core = RiskCore.load_state(pre_state)
         if fail_closed:
             self.core.recon_mismatch = True
-        self._audit(event, payload)
+        try:
+            self._audit(event, payload)
+        except Exception as exc:
+            self.core.recon_mismatch = True
+            return 500, {"error": f"reject audit failed: {exc}"}
+        if fail_closed:
+            try:
+                self._persist_atomic()
+            except Exception as exc:
+                self.core.recon_mismatch = True
+                return 500, {"error": f"reject persist failed: {exc}"}
         return 400, {"error": payload.get("error", "rejected")}
 
     def reject_malformed(self, route: str, error: str) -> Tuple[int, Dict[str, Any]]:
@@ -213,6 +235,7 @@ class SidecarEngine:
                 }
 
             if route == "/capital_flow":
+                pre_state: Optional[str] = None
                 try:
                     sid = body["strategy_id"]
                     delta = body["delta_amount"]
@@ -225,6 +248,7 @@ class SidecarEngine:
                     return self._reject(
                         "capital_flow_rejected",
                         {"strategy_id": body.get("strategy_id"), "error": str(exc)},
+                        pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state,
@@ -236,6 +260,7 @@ class SidecarEngine:
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
             if route == "/register_sleeve":
+                pre_state = None
                 try:
                     sid = body["strategy_id"]
                     eq = body["equity"]
@@ -245,6 +270,7 @@ class SidecarEngine:
                     return self._reject(
                         "register_sleeve_rejected",
                         {"strategy_id": body.get("strategy_id"), "error": str(exc)},
+                        pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state, "register_sleeve", {"strategy_id": sid, "equity": eq}
@@ -254,6 +280,7 @@ class SidecarEngine:
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
             if route == "/seed_returns":
+                pre_state = None
                 try:
                     asset = body["asset"]
                     returns = body["returns"]
@@ -263,6 +290,7 @@ class SidecarEngine:
                     return self._reject(
                         "seed_returns_rejected",
                         {"asset": body.get("asset"), "error": str(exc)},
+                        pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state,
@@ -283,6 +311,7 @@ class SidecarEngine:
                 }
 
             if route == "/snapshot":
+                pre_state = None
                 try:
                     raw_positions = body.get("positions", [])
                     if not isinstance(raw_positions, list):
@@ -314,6 +343,7 @@ class SidecarEngine:
                             "n_positions": len(raw_positions) if isinstance(raw_positions, list) else None,
                         },
                         fail_closed=True,
+                        pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state,
@@ -357,6 +387,7 @@ class SidecarEngine:
                 return 200, asdict(dec)
 
             if route == "/fill":
+                pre_state = None
                 try:
                     order_id = body.get("order_id")
                     strategy_id = body["strategy_id"]
@@ -393,6 +424,7 @@ class SidecarEngine:
                             "error": str(exc),
                         },
                         fail_closed=True,
+                        pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state,
@@ -419,18 +451,22 @@ class SidecarEngine:
                 return 200, {"ok": True}
 
             if route == "/cancel":
+                pre_state = None
                 try:
                     oid = body["order_id"]
                     pre_state = self.core.dump_state()
                     self.core.on_cancel(oid)
                 except (KeyError, TypeError, ValueError) as exc:
-                    return self._reject("cancel_rejected", {"error": str(exc)})
+                    return self._reject(
+                        "cancel_rejected", {"error": str(exc)}, pre_state=pre_state
+                    )
                 code, error = self._commit(pre_state, "cancel", {"order_id": oid})
                 if code != 200:
                     return code, error
                 return 200, {"ok": True}
 
             if route == "/config":
+                pre_state = None
                 try:
                     updates = body.get("updates", {})
                     if not isinstance(updates, dict):
@@ -442,6 +478,7 @@ class SidecarEngine:
                     return self._reject(
                         "config_rejected",
                         {"updates": body.get("updates"), "error": str(exc)},
+                        pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state, "config", {"updates": updates, "status": status}

@@ -2823,6 +2823,232 @@ def test_cli_init_rejects_malformed_plan_and_sleeve() -> None:
         assert "id:equity" in bad_sleeve.stderr
 
 
+def test_seed_returns_is_atomic_and_sidecar_restores_pre_state() -> None:
+    core = _fresh_core()
+    core.observe_returns("BTC", [0.05, 0.08])
+    before = asdict(core.vols["BTC"])
+    for bad in ([0.05, 0.08, float("nan")], [0.05, True], [0.05, "bad"]):
+        try:
+            core.observe_returns("BTC", bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"observe_returns accepted {bad!r}")
+        assert asdict(core.vols["BTC"]) == before
+
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        code, _ = engine.handle(
+            "/seed_returns", {"asset": "BTC", "returns": [0.05, 0.08]}, now=1000.5
+        )
+        assert code == 200
+        before_state = engine.core.dump_state()
+        for bad in ([0.05, 0.08, float("nan")], [0.05, True]):
+            code, payload = engine.handle(
+                "/seed_returns", {"asset": "BTC", "returns": bad}, now=1001.0
+            )
+            assert code == 400, payload
+            assert engine.core.dump_state() == before_state
+        with open(audit_path, "r", encoding="utf-8") as handle:
+            events = [json.loads(line)["event"] for line in handle if line.strip()]
+        assert events.count("seed_returns_rejected") == 2
+        assert analyze_audit_log(audit_path).chain_valid is True
+
+
+def test_recon_mismatch_roundtrip_legacy_and_strict_state_json() -> None:
+    core = _fresh_core()
+    core.recon_mismatch = True
+    raw = core.dump_state()
+    assert json.loads(raw)["recon_mismatch"] is True
+    assert RiskCore.load_state(raw).recon_mismatch is True
+
+    legacy = json.loads(raw)
+    legacy.pop("recon_mismatch")
+    assert RiskCore.load_state(json.dumps(legacy)).recon_mismatch is False
+
+    for bad_value in (1, "true", None):
+        bad = {**json.loads(raw), "recon_mismatch": bad_value}
+        try:
+            RiskCore.load_state(json.dumps(bad))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"load_state accepted recon_mismatch={bad_value!r}")
+
+    with_nan = raw[:-1] + ', "extra": NaN}'
+    try:
+        RiskCore.load_state(with_nan)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("load_state accepted a bare NaN JSON constant")
+
+
+def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        code, payload = engine.handle(
+            "/snapshot", {"total_equity": -5.0, "positions": []}, now=1002.0
+        )
+        assert code == 400, payload
+        assert engine.core.recon_mismatch is True
+
+        restarted = SidecarEngine(state_path, audit_path)
+        assert restarted.core.recon_mismatch is True
+        code, payload = restarted.handle(
+            "/snapshot", {"total_equity": 10000.0, "positions": []}, now=1003.0
+        )
+        assert code == 200, payload
+        assert restarted.core.recon_mismatch is False
+        assert SidecarEngine(state_path, audit_path).core.recon_mismatch is False
+
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        code, _ = engine.handle(
+            "/fill",
+            {"strategy_id": "A", "realized_pnl": float("nan"), "raw_return": 0.0},
+            now=1002.0,
+        )
+        assert code == 400
+        assert SidecarEngine(state_path, audit_path).core.recon_mismatch is True
+
+
+def test_reject_malformed_audit_io_failure_returns_500() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        with patch.object(engine, "_audit", side_effect=OSError("disk full")):
+            code, payload = engine.reject_malformed("/snapshot", "bad json")
+        assert code == 500, payload
+        assert "error" in payload
+        assert engine.core.recon_mismatch is True
+        assert analyze_audit_log(audit_path).chain_valid is True
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        try:
+            with patch.object(engine, "_audit", side_effect=OSError("disk full")):
+                connection = http.client.HTTPConnection(host, port, timeout=3.0)
+                raw = b"{not json"
+                connection.putrequest("POST", "/snapshot", skip_accept_encoding=True)
+                connection.putheader("Content-Length", str(len(raw)))
+                connection.endheaders()
+                connection.send(raw)
+                response = connection.getresponse()
+                body = json.loads(response.read() or b"{}")
+                status = response.status
+                connection.close()
+            assert status == 500, body
+            assert "error" in body
+            connection = http.client.HTTPConnection(host, port, timeout=3.0)
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            assert response.status == 200
+            response.read()
+            connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+
+def _canary_engine(tmp: str) -> tuple[SidecarEngine, Path]:
+    audit_path = Path(tmp) / "audit.jsonl"
+    engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+    engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+    engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+    return engine, audit_path
+
+
+def test_forensics_counts_first_fill_canary_entry() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, audit_path = _canary_engine(tmp)
+        code, payload = engine.handle(
+            "/fill",
+            {
+                "strategy_id": "A",
+                "realized_pnl": 0.0,
+                "raw_return": 0.0,
+                "is_close": False,
+                "counts_for_canary": False,
+                "expected_price": 100.0,
+                "actual_price": 140.0,
+                "asset": "BTC",
+                "side": "long",
+            },
+            now=1002.0,
+        )
+        assert code == 200, payload
+        assert engine.core.sleeves["A"].in_canary is True
+        assert analyze_audit_log(audit_path).canary_fill_entries == 1
+
+        # A second fill while already in Canary is not a new entry.
+        engine.handle(
+            "/fill",
+            {
+                "strategy_id": "A",
+                "realized_pnl": 0.0,
+                "raw_return": 0.0,
+                "is_close": False,
+                "counts_for_canary": False,
+            },
+            now=1003.0,
+        )
+        assert analyze_audit_log(audit_path).canary_fill_entries == 1
+
+
+def test_forensics_does_not_count_preexisting_canary_fill() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, audit_path = _canary_engine(tmp)
+        engine.core.sleeves["A"].in_canary = True
+        code, payload = engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 10.0,
+                }
+            },
+            now=1002.0,
+        )
+        assert code == 200, payload
+        assert payload["action"] == "CANARY"
+        engine.handle(
+            "/fill",
+            {
+                "strategy_id": "A",
+                "realized_pnl": 0.0,
+                "raw_return": 0.0,
+                "is_close": False,
+                "counts_for_canary": False,
+            },
+            now=1003.0,
+        )
+        report = analyze_audit_log(audit_path)
+        assert report.canary_triggers == 1
+        assert report.canary_fill_entries == 0
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -2907,6 +3133,12 @@ def run_hardening_tests() -> None:
     test_adapter_partial_close_does_not_count_for_canary()
     test_cli_eval_rejects_non_finite_now_and_json()
     test_cli_init_rejects_malformed_plan_and_sleeve()
+    test_seed_returns_is_atomic_and_sidecar_restores_pre_state()
+    test_recon_mismatch_roundtrip_legacy_and_strict_state_json()
+    test_malformed_snapshot_fill_persists_halt_across_restart()
+    test_reject_malformed_audit_io_failure_returns_500()
+    test_forensics_counts_first_fill_canary_entry()
+    test_forensics_does_not_count_preexisting_canary_fill()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

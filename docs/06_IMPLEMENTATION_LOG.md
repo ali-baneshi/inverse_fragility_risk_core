@@ -1184,3 +1184,26 @@ Fresh public read-only runs after the `v0.2.2` freeze:
 - **Retention.** Raw `artifacts/live_latest/`, `research/data/*.json`, `research/results/*.jsonl`, `research/results/*_state.json`, and `__pycache__` were purged after verification. Tracked tree: 785,217 bytes across 38 files (under 1 MB).
 
 Verification: `python3 run_all.py` passed all 11 suites; `python3 pipeline_demo.py` (Honest Trend raw `$134,729` / protected `$64,578`; Tail-Bomb blocked; Overfit cold-start Canary); `python3 test_invariants.py` 5,000 steps with zero violations; `python3 test_fault_injection.py` passed 8 drills; `python3 research/test_research.py` passed; `python3 test_hygiene.py` passed; `~/.foundry/bin/forge test` passed 15/15. CLI smoke: `xray --out` on `sample_trades.csv` and a negative-edge CSV (strict JSON with `"Infinity"`), `init --now 1234.5`, `eval --reduce-only` with `0.001` dust (`ALLOW 0.001`).
+
+---
+
+## 41. Post-Audit v0.2.3 Phase 1 — Core, Sidecar and Forensics Hardening
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T10:05:00+0330 |
+| UTC time | 2026-11-28T06:35:00Z |
+| Checkpoint | `fix(core): harden return seeding, recon persistence, and forensics fill-1 canary for v0.2.3` |
+
+Findings and fixes:
+
+- **Non-atomic seed returns.** `RiskCore.observe_returns` applied each element of a batch before validating the next, so `[0.05, 0.08, NaN]` raised `ValueError` after already moving `sigma_fast`/`sigma_slow`. The batch is now validated into a finite list first and applied only if every element passes. `SidecarEngine.handle("/seed_returns", ...)` also restores the captured `pre_state` on rejection.
+- **Partial mutation on every rejected mutating route.** `_reject` now accepts the route's `pre_state` and restores the core before auditing, so a mid-mutation `ValueError` cannot leave half-applied state. Fail-closed rejections (`/snapshot`, `/fill`, malformed bodies) persist the halt flag after the audit append.
+- **Halt flag lost on restart.** `RiskCore.dump_state` now serializes `recon_mismatch`; `load_state` restores it, accepts legacy state without the field as `False`, and rejects non-boolean values. A malformed `/snapshot` or `/fill` therefore keeps the sidecar halted across a restart until a reconciled snapshot clears it.
+- **Strict state JSON.** `RiskCore.load_state` passes a `parse_constant` hook that rejects bare `NaN`/`Infinity`/`-Infinity` tokens.
+- **Reject-path I/O safety.** `_reject` returns a clean HTTP 500 JSON payload if the audit append or halt persist fails, keeps `recon_mismatch=True` in memory, and `do_POST` no longer lets `reject_malformed` crash the handler thread.
+- **Forensics first-fill Canary.** `analyze_audit_log` initializes `last_canary[sid]=False` on `register_sleeve` and counts a fill as an entry when it flips a registered sleeve into Canary, including the very first fill after registration. Consecutive fills inside Canary do not double-count, and a sleeve already shown in Canary by an earlier `CANARY` evaluation is not falsely counted.
+
+Regressions added to `test_hardening.py`: `test_seed_returns_is_atomic_and_sidecar_restores_pre_state`, `test_recon_mismatch_roundtrip_legacy_and_strict_state_json`, `test_malformed_snapshot_fill_persists_halt_across_restart`, `test_reject_malformed_audit_io_failure_returns_500`, `test_forensics_counts_first_fill_canary_entry`, `test_forensics_does_not_count_preexisting_canary_fill`.
+
+Verification: `python3 test_hardening.py`, `python3 test_invariants.py` (5,000 steps, zero violations), `python3 test_fault_injection.py` (8 drills), and `python3 run_all.py` (11 suites) all passed. Core re-frozen as `v0.2.3`.
