@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import tempfile
+import time
 import uuid
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3049,6 +3050,312 @@ def test_forensics_does_not_count_preexisting_canary_fill() -> None:
         assert report.canary_fill_entries == 0
 
 
+def test_paper_volatility_returns_only_new_observation() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(86_400.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        assert (
+            session._observe_market_volatility(
+                _paper_book(86_400.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+            )
+            is None
+        )
+        rollover_book = _paper_book(
+            172_800.0, 120.0, 120.1, ((120.0, 10.0),), ((120.1, 10.0),)
+        )
+        observed = session._observe_market_volatility(rollover_book)
+        assert observed is not None
+        _snapshot(engine, broker, rollover_book, "BTC", "A", 1.0, 1.0, 172_800.0, observed)
+        sigma_fast = engine.core.vols["BTC"].sigma_fast
+        sigma_slow = engine.core.vols["BTC"].sigma_slow
+        for step in range(1, 11):
+            calm = _paper_book(
+                172_800.0 + 2.0 * step, 120.0, 120.1, ((120.0, 10.0),), ((120.1, 10.0),)
+            )
+            assert session._observe_market_volatility(calm) is None
+            _snapshot(
+                engine, broker, calm, "BTC", "A", 1.0, 1.0, calm.received_at, None
+            )
+        assert engine.core.vols["BTC"].sigma_fast == sigma_fast
+        assert engine.core.vols["BTC"].sigma_slow == sigma_slow
+        assert session.latest_daily_return == observed
+
+
+def test_paper_volatility_detects_upside_shock_under_stress() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(86_400.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        engine.core.market_stress_mult = 2.5
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        base = _paper_book(86_400.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        assert session._observe_market_volatility(base) is None
+        rally = _paper_book(86_410.0, 110.0, 110.1, ((110.0, 10.0),), ((110.1, 10.0),))
+        up_shock = session._observe_market_volatility(rally)
+        assert up_shock is not None
+        assert abs(up_shock - (rally.mid / base.mid - 1.0)) < 1e-12
+
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(86_400.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        engine.core.market_stress_mult = 2.5
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        base = _paper_book(86_400.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        assert session._observe_market_volatility(base) is None
+        crash = _paper_book(86_410.0, 90.0, 90.1, ((90.0, 10.0),), ((90.1, 10.0),))
+        down_shock = session._observe_market_volatility(crash)
+        assert down_shock is not None
+        assert abs(down_shock - (1.0 - crash.mid / base.mid)) < 1e-12
+
+
+def test_paper_partial_exit_final_fill_reports_full_trade_raw_return() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        code, _ = engine.handle(
+            "/fill",
+            {
+                "strategy_id": "A",
+                "realized_pnl": 0.25,
+                "raw_return": 0.0,
+                "is_close": False,
+                "counts_for_canary": False,
+            },
+            now=1001.5,
+        )
+        assert code == 200
+        broker.apply_funding(0.25)
+        position = broker.position
+        assert position is not None
+        initial_notional = position.initial_notional
+
+        thin_book = _paper_book(1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 3.0),))
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, thin_book, thin_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is not None and trade is None and fill_info["partial"] is True
+        deep_book = _paper_book(1003.0, 99.0, 99.1, ((99.0, 10.0),), ((99.0, 10.0),))
+        remaining, trade, fill_info = _apply_exit(
+            engine, broker, deep_book, deep_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
+        )
+        assert remaining is None and trade is not None
+        assert trade["partial_exit_fills"] == 2
+
+        with open(Path(tmp) / "audit.jsonl", "r", encoding="utf-8") as handle:
+            fills = [json.loads(line) for line in handle if line.strip()]
+        fills = [rec for rec in fills if rec["event"] == "fill" and rec["is_close"]]
+        assert len(fills) == 2
+        assert fills[0]["raw_return"] == 0.0
+        expected = trade["net_pnl"] / initial_notional
+        assert abs(fills[-1]["raw_return"] - expected) < 1e-6
+        assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
+
+
+def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(3500.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker = broker
+        session.last_context = MarketContext(
+            coin="BTC",
+            received_at=3500.0,
+            mark_px=100.0,
+            mid_px=100.0,
+            funding_hourly=0.0001,
+            abs_funding_annual=0.0,
+            open_interest=1.0,
+            day_notional_volume=1.0,
+            oi_to_volume=1.0,
+            stress_mult=1.0,
+            latency_ms=1.0,
+        )
+        session.last_context_at = 3500.0
+        first_book = _paper_book(3500.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        assert session._apply_hourly_funding(first_book) == 0.0
+        cash_before = broker.cash
+        funding_before = broker.funding_total
+        position_funding_before = broker.position.funding_cashflow
+        second_book = _paper_book(3700.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        real_handle = engine.handle
+
+        def failing_handle(route: str, body: dict, *, now: float | None = None):
+            if route == "/fill":
+                return 500, {"error": "simulated fill failure"}
+            return real_handle(route, body, now=now)
+
+        with patch.object(engine, "handle", side_effect=failing_handle):
+            try:
+                session._apply_hourly_funding(second_book)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("funding fill failure was not surfaced")
+        assert broker.cash == cash_before
+        assert broker.funding_total == funding_before
+        assert broker.position.funding_cashflow == position_funding_before
+        assert session.funding_fills == 0
+
+
+def test_paper_public_client_rejects_nonfinite_json() -> None:
+    class _Response:
+        status = 200
+
+        def read(self) -> bytes:
+            return b'{"status": NaN}'
+
+        def getheader(self, name: str) -> None:
+            return None
+
+    class _Connection:
+        def request(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        def getresponse(self) -> _Response:
+            return _Response()
+
+        def close(self) -> None:
+            return None
+
+    client = HyperliquidPublicClient(timeout_sec=1.0, max_retries=0)
+    with patch.object(client, "_connection", return_value=_Connection()):
+        try:
+            client._post({"type": "status"})
+        except RuntimeError as exc:
+            assert "invalid JSON" in str(exc)
+        else:
+            raise AssertionError("client accepted a bare NaN JSON response")
+
+
+class _SummaryClient:
+    """Offline stand-in for the public client used by run_paper_session."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.request_count = 3
+        self.retry_count = 0
+        self.reconnect_count = 0
+        self.last_latency_ms = 1.0
+
+    def fetch_status(self) -> dict:
+        return {"status": "ok", "specialStatuses": []}
+
+    def fetch_daily_candles(self, coin: str, days: int = 130):
+        candles = []
+        for index in range(days + 2):
+            candles.append(
+                {
+                    "t": index * 86_400_000,
+                    "T": (index + 1) * 86_400_000,
+                    "o": "100.0",
+                    "c": "101.0",
+                    "h": "102.0",
+                    "l": "99.0",
+                    "v": "1.0",
+                    "n": 10,
+                }
+            )
+        return candles, 1.0
+
+    def fetch_context(self, coin: str) -> MarketContext:
+        now = time.time()
+        return MarketContext(
+            coin=coin,
+            received_at=now,
+            mark_px=100.0,
+            mid_px=100.0,
+            funding_hourly=0.0,
+            abs_funding_annual=0.0,
+            open_interest=1.0,
+            day_notional_volume=1.0,
+            oi_to_volume=1.0,
+            stress_mult=1.0,
+            latency_ms=1.0,
+        )
+
+    def fetch_book(self, coin: str) -> BookSnapshot:
+        now = time.time()
+        return BookSnapshot(
+            coin=coin,
+            exchange_time_ms=int(now * 1000),
+            received_at=now,
+            bid=99.95,
+            ask=100.05,
+            mid=100.0,
+            spread_bps=10.0,
+            bids=((99.95, 10.0),),
+            asks=((100.05, 10.0),),
+            latency_ms=1.0,
+        )
+
+
+def test_paper_summary_includes_canary_fill_entries() -> None:
+    import argparse
+    import hyperliquid_paper
+
+    with tempfile.TemporaryDirectory() as tmp:
+        args = argparse.Namespace(
+            coin="BTC",
+            strategy_id="A",
+            equity=10000.0,
+            duration=0.3,
+            poll_sec=0.05,
+            context_sec=100.0,
+            lookback_sec=1.0,
+            max_hold_sec=100.0,
+            fee_bps=5.0,
+            horizon_days=1.0,
+            seed_days=30,
+            timeout_sec=1.0,
+            stale_action_sec=10.0,
+            book_freshness_sec=5.0,
+            context_stale_sec=60.0,
+            max_retries=0,
+            backoff_base_sec=0.01,
+            backoff_max_sec=0.02,
+            out_dir=str(Path(tmp) / "run"),
+            clean=True,
+        )
+        with patch.object(hyperliquid_paper, "HyperliquidPublicClient", _SummaryClient):
+            summary = hyperliquid_paper.run_paper_session(args)
+        assert "canary_fill_entries" in summary["risk"]
+        assert summary["risk"]["canary_fill_entries"] == summary["forensics"]["canary_fill_entries"]
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -3139,6 +3446,12 @@ def run_hardening_tests() -> None:
     test_reject_malformed_audit_io_failure_returns_500()
     test_forensics_counts_first_fill_canary_entry()
     test_forensics_does_not_count_preexisting_canary_fill()
+    test_paper_volatility_returns_only_new_observation()
+    test_paper_volatility_detects_upside_shock_under_stress()
+    test_paper_partial_exit_final_fill_reports_full_trade_raw_return()
+    test_paper_funding_fill_failure_leaves_broker_ledger_untouched()
+    test_paper_public_client_rejects_nonfinite_json()
+    test_paper_summary_includes_canary_fill_entries()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

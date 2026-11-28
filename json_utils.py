@@ -19,3 +19,8 @@ def json_safe(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [json_safe(item) for item in value]
     return value
+
+
+def reject_nonfinite_constant(value: str) -> Any:
+    """``json.loads`` hook: RFC 8259 has no NaN/Infinity literals."""
+    raise ValueError(f"non-finite JSON constant is not allowed: {value}")

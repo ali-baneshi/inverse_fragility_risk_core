@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log, print_report
 from json_utils import json_safe as _json_safe
+from json_utils import reject_nonfinite_constant as _reject_nonfinite_json
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from risk_core import Position
 from sidecar import LocalMonotonicClock, SidecarEngine
@@ -247,8 +248,10 @@ class HyperliquidPublicClient:
                     self._close()
                     raise RuntimeError(f"HTTP {status}: {raw[:200]!r}")
                 try:
-                    data = json.loads(raw.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    data = json.loads(
+                        raw.decode("utf-8"), parse_constant=_reject_nonfinite_json
+                    )
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                     self._close()
                     if attempt < self.max_retries:
                         self.retry_count += 1
@@ -726,11 +729,23 @@ def _apply_exit(
     )
     exit_fee = fill_notional * fee_rate
     net_pnl = gross_pnl - exit_fee
-    # The entry fee was realized when the position opened. Allocate it pro rata so
-    # the return reported to the Canary ledger is net of the full round trip.
-    entry_fee_alloc = position.initial_fee * filled_qty / max(position.initial_qty, 1e-12)
-    raw_return = (net_pnl - entry_fee_alloc) / max(filled_qty * position.entry_price, 1e-12)
     is_final = (qty_before - filled_qty) <= 1e-12
+    if is_final:
+        # The Canary ledger must judge the whole trade, not the last slice.
+        # Include every prior partial slice, the full entry fee, every exit
+        # fee, and accrued funding.
+        prospective_total_net = (
+            position.gross_pnl
+            + gross_pnl
+            - position.initial_fee
+            - (position.exit_fee + exit_fee)
+            + position.funding_cashflow
+        )
+        raw_return = prospective_total_net / max(position.initial_notional, 1e-12)
+    else:
+        # Non-final slices never count for Canary; the audit records 0.0 so a
+        # fragment cannot be mistaken for a completed trade.
+        raw_return = 0.0
     _, marked_unrealized = broker.mark(book.mid)
     released = (
         marked_unrealized
@@ -960,6 +975,7 @@ class PaperSession:
         self.last_utc_day: Optional[int] = None
         self.day_open_mid: Optional[float] = None
         self.intraday_peak_mid: Optional[float] = None
+        self.intraday_trough_mid: Optional[float] = None
         self.last_shock_ts = 0.0
         self.latest_daily_return: Optional[float] = None
         self.last_funding_hour: Optional[int] = None
@@ -974,18 +990,22 @@ class PaperSession:
         ticks_file.flush()
 
     def _observe_market_volatility(self, book: BookSnapshot) -> Optional[float]:
-        """Feed at most one realized observation per tick.
+        """Return a new volatility observation, or ``None`` on a calm tick.
 
         A UTC-day rollover uses the prior day's open-to-current move.  Inside a
-        day, a peak-to-current shock is observed at most once per hour and only
-        when it exceeds the current daily volatility estimate.  This avoids
-        treating every two-second noise tick as a daily observation.
+        day, a symmetric peak-or-trough-to-current shock is observed at most
+        once per hour and only when it exceeds the *un-stressed* daily
+        volatility estimate.  Returning ``None`` on calm ticks keeps the
+        caller from replaying one stale return into ``/snapshot`` every two
+        seconds, which would collapse ``sigma_fast``/``sigma_slow`` onto that
+        single number.
         """
         utc_day = int(book.received_at // 86_400.0)
         if self.last_utc_day is None:
             self.last_utc_day = utc_day
             self.day_open_mid = book.mid
             self.intraday_peak_mid = book.mid
+            self.intraday_trough_mid = book.mid
             return None
 
         candidate: Optional[float] = None
@@ -995,15 +1015,32 @@ class PaperSession:
             self.last_utc_day = utc_day
             self.day_open_mid = book.mid
             self.intraday_peak_mid = book.mid
+            self.intraday_trough_mid = book.mid
         else:
             if self.intraday_peak_mid is None or self.intraday_peak_mid <= 0.0:
                 self.intraday_peak_mid = book.mid
+            if self.intraday_trough_mid is None or self.intraday_trough_mid <= 0.0:
+                self.intraday_trough_mid = book.mid
             self.intraday_peak_mid = max(self.intraday_peak_mid, book.mid)
-            shock = abs(book.mid / self.intraday_peak_mid - 1.0)
-            current_sigma = max(
-                self.engine.core.sigma_eff(self.cfg.coin, 1.0),
-                self.engine.core.cfg.vol_floor,
-            )
+            self.intraday_trough_mid = min(self.intraday_trough_mid, book.mid)
+            down_shock = abs(book.mid / self.intraday_peak_mid - 1.0)
+            up_shock = abs(book.mid / self.intraday_trough_mid - 1.0)
+            shock = max(down_shock, up_shock)
+            vol_state = self.engine.core.vols.get(self.cfg.coin)
+            if vol_state is not None:
+                current_sigma = max(
+                    vol_state.sigma_fast,
+                    vol_state.sigma_slow,
+                    self.engine.core.cfg.vol_floor,
+                )
+            else:
+                # No seeded estimate yet: strip the stress multiplier so a
+                # stressed market does not make shock detection harder.
+                current_sigma = max(
+                    self.engine.core.sigma_eff(self.cfg.coin, 1.0)
+                    / max(self.engine.core.market_stress_mult, 1.0),
+                    self.engine.core.cfg.vol_floor,
+                )
             if (
                 shock >= current_sigma
                 and book.received_at - self.last_shock_ts >= 3600.0
@@ -1011,10 +1048,11 @@ class PaperSession:
                 candidate = shock
                 self.last_shock_ts = book.received_at
                 self.intraday_peak_mid = book.mid
+                self.intraday_trough_mid = book.mid
 
         if candidate is not None and math.isfinite(candidate):
             self.latest_daily_return = float(candidate)
-        return self.latest_daily_return
+        return candidate
 
     def _apply_hourly_funding(self, book: BookSnapshot) -> float:
         """Apply one signed funding cashflow per crossed UTC hour."""
@@ -1041,7 +1079,8 @@ class PaperSession:
                 amount = -signed_notional * rate
                 if not math.isfinite(amount):
                     raise ValueError("funding cashflow must be finite")
-                self.broker.apply_funding(amount)
+                # Core first: a rejected /fill must leave the broker ledger
+                # untouched so the two ledgers cannot diverge.
                 code, payload = self.engine.handle(
                     "/fill",
                     {
@@ -1055,6 +1094,7 @@ class PaperSession:
                 )
                 if code != 200:
                     raise RuntimeError(f"funding fill rejected: {payload}")
+                self.broker.apply_funding(amount)
                 total += amount
                 self.funding_cashflow += amount
                 self.funding_fills += 1
@@ -1775,6 +1815,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
             "stale_book_ticks": session.stale_book_ticks,
             "pending_expired": session.pending_expired,
             "canary_events": report.canary_triggers,
+            "canary_fill_entries": report.canary_fill_entries,
             "stale_rejects": report.stale_rejects,
             "recon_halts": report.recon_halts,
             "final_sleeve_equity": round(sleeve.equity, 8),

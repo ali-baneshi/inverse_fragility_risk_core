@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from forensics import analyze_audit_log
 from hyperliquid_paper import (
@@ -491,6 +492,91 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
     assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
 
 
+def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
+    """A rejected funding /fill must not move broker cash or funding totals."""
+    engine = _engine(tmp)
+    broker = PaperBroker(cash=10000.0)
+    book = _book(1001.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+    entry = engine.handle(
+        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1001.0
+    )[1]
+    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
+    position = _apply_entry(
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0
+    )
+    assert position is not None
+    _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
+
+    class _NoClient:
+        def fetch_book(self, coin: str) -> BookSnapshot:
+            raise AssertionError("funding drill must not fetch a live book")
+
+        def fetch_context(self, coin: str) -> MarketContext:
+            raise AssertionError("funding drill must not fetch live context")
+
+    session = PaperSession(
+        engine,
+        _NoClient(),
+        PaperConfig(
+            coin="BTC",
+            strategy_id="A",
+            equity=10000.0,
+            duration=10.0,
+            poll_sec=1.0,
+            context_sec=100.0,
+            lookback_sec=1.0,
+            max_hold_sec=100.0,
+            fee_bps=0.0,
+            horizon_days=1.0,
+            stale_action_sec=1.0,
+            book_freshness_sec=5.0,
+            context_stale_sec=100.0,
+            out_dir=Path(tmp),
+        ),
+        Path(tmp) / "ticks.jsonl",
+        clock=lambda: 3700.0,
+    )
+    session.broker = broker
+    session.last_context = MarketContext(
+        coin="BTC",
+        received_at=3500.0,
+        mark_px=100.0,
+        mid_px=100.0,
+        funding_hourly=0.0002,
+        abs_funding_annual=0.0,
+        open_interest=1.0,
+        day_notional_volume=1.0,
+        oi_to_volume=1.0,
+        stress_mult=1.0,
+        latency_ms=1.0,
+    )
+    session._apply_hourly_funding(book)
+    cash_before = broker.cash
+    funding_before = broker.funding_total
+    position_funding_before = broker.position.funding_cashflow
+    boundary_book = _book(3700.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+
+    real_handle = engine.handle
+
+    def failing_handle(route: str, body: dict, *, now: float | None = None):
+        if route == "/fill":
+            return 500, {"error": "simulated audit failure"}
+        return real_handle(route, body, now=now)
+
+    with patch.object(engine, "handle", side_effect=failing_handle):
+        try:
+            session._apply_hourly_funding(boundary_book)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("funding fill failure was not surfaced")
+    assert broker.cash == cash_before
+    assert broker.funding_total == funding_before
+    assert broker.position.funding_cashflow == position_funding_before
+    assert session.funding_fills == 0
+    assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
+
+
 def run_fault_injection_drills() -> None:
     drills = (
         drill_s_price_binding,
@@ -501,6 +587,7 @@ def run_fault_injection_drills() -> None:
         drill_frozen_book_lease,
         drill_forensics_chain,
         drill_funding_boundary_zero_gap,
+        drill_funding_fill_failure_preserves_broker_ledger,
     )
     for drill in drills:
         with tempfile.TemporaryDirectory() as tmp:
