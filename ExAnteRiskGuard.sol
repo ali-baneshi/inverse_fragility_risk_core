@@ -40,8 +40,10 @@ contract ExAnteRiskGuard {
     event ConfigLoosenQueued(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps, uint256 activatesAt);
     event ConfigLoosened(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps);
     event VaultSwept(address indexed coldVault, uint256 amount, uint256 newFloor);
+    event OperatorUpdated(address indexed previousOperator, address indexed newOperator);
 
     error Unauthorized();
+    error InvalidInput();
     error UnapprovedVenue();
     error StaleOracle();
     error StructuralBulkheadBreached();
@@ -89,6 +91,13 @@ contract ExAnteRiskGuard {
 
     function setVenueApproval(address venue, bool allowed) external onlyOwner {
         approvedVenue[venue] = allowed;
+    }
+
+    /// @notice Rotate the off-chain operator. The operator can never withdraw funds.
+    function setOperator(address newOperator) external onlyOwner {
+        if (newOperator == address(0)) revert InvalidInput();
+        emit OperatorUpdated(operator, newOperator);
+        operator = newOperator;
     }
 
     /// @notice Asymmetric Ulysses Timelock: tightening applies in 0s; loosening waits 48h.
@@ -155,6 +164,9 @@ contract ExAnteRiskGuard {
         uint256 oracleUpdatedAt
     ) external onlyOperator {
         if (!approvedVenue[venue]) revert UnapprovedVenue();
+        // Reject zero-notional spam and future oracle timestamps, which would
+        // otherwise underflow `oracleUpdatedAt + maxOracleAge` and bypass the lease.
+        if (notional == 0 || oracleUpdatedAt > block.timestamp) revert InvalidInput();
 
         uint256 effSigma = oracleSigmaBps > volFloorBps ? oracleSigmaBps : volFloorBps;
         uint256 dVol = (notional * effSigma) / BPS;

@@ -88,7 +88,14 @@ def replay_oos(
     for t, r in enumerate(oos_returns):
         now += 7200.0  # 1 trade every 2 hours
         eq_now = core.sleeves["strat"].equity
-        core.on_snapshot(now, eq_now, [], {"ASSET": abs(r)})
+        # Only yesterday's completed return is knowable before today's trade.
+        prior_return = abs(oos_returns[t - 1]) if t > 0 else None
+        core.on_snapshot(
+            now,
+            eq_now,
+            [],
+            {"ASSET": prior_return} if prior_return is not None else None,
+        )
         dec = core.evaluate(
             TradeIntent("strat", "ASSET", "venue_A", "USDC", "long", desired_notional=eq_now),
             now=now + 1.0,
@@ -125,7 +132,7 @@ def main() -> None:
     is_bomb = [-0.30 if rng.random() < 0.035 else rng.gauss(0.012, 0.003) for _ in range(250)]
     is_overfit = [rng.gauss(0.0018, 0.012) for _ in range(250)]
 
-    # Out-of-sample live reality (200 simulations each!)
+    # Out-of-sample live reality (100 simulations each)
     # 1. Honest Trend stays healthy, with a mid-flight volatility spike + slippage shock at t=100
     # 2. Smooth Tail-Bomb explodes twice in live market (-35% hits)
     # 3. Overfit Scalper had zero true edge in reality (-0.2% live slippage/fee bleed per trade!)

@@ -16,3 +16,7 @@ research/data/*.json
 research/results/*.jsonl
 research/results/*_state.json
 research/results/path_a_summary.json
+
+# Foundry build outputs (Solidity blueprint tests)
+out/
+cache/

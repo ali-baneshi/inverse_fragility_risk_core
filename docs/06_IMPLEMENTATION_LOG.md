@@ -1117,3 +1117,28 @@ Findings and fixes:
 Regressions added to `test_hardening.py`: ordered quantiles for `n = 1, 2, 3, 20, 100`, funding cashflow with zero broker/core gap, day-rollover volatility refresh, backwards end-of-run exchange time, unsorted L2 rejection, and non-finite session parameters. `test_fault_injection.py` gains `drill_funding_boundary_zero_gap`, which proves the ledger gap stays zero across a funding boundary.
 
 Verification: `python3 test_hardening.py` passed; `python3 test_fault_injection.py` passed all eight drills; `python3 run_all.py` passed all 11 suites.
+
+---
+
+## 38. Post-Audit Phase 4 — Adapters, Demo, CLI, and Solidity Guard
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T08:20:00+0330 |
+| UTC time | 2026-11-28T04:50:00Z |
+| Checkpoint | `fix(adapters): correct timestamps, CLI validation, and guard contract` |
+
+Findings and fixes:
+
+- **Adapter clock advance.** `GuardedExchange.create_order` sent the fill at `ts + 0.1`, advancing `clock_high_water` by 100 ms and rejecting two orders issued 10 ms apart. It now sends `timestamp=ts`. Added `is_final_close` (defaulting to `reduce_only`) so a partial close can pass `counts_for_canary=False` while still requiring an explicit released mark.
+- **Mock short slippage direction.** `_MockExchange.create_order` applied `1 + slippage` to both sides, making a short fill favorable. Shorts now fill at `expected_price * (1 - slippage_pct)`.
+- **Pipeline demo look-ahead.** The protected replay fed `abs(r)` (today's return) into `on_snapshot` before trading that step. It now passes `abs(oos_returns[t - 1])`, and `None` on the first step. The comment now matches the 100 simulation loops.
+- **Reference bot carry Canary semantics.** Daily carry accrual is now an opening-style fill (`is_close=False, counts_for_canary=False, raw_return=0.0`); the completed carry position reports its cumulative return once with `is_close=True, counts_for_canary=True`. Trend exit fees are charged on exit notional `t_not * (1 + gross_r)`.
+- **CLI validation.** `cmd_eval` validates `--now` exactly like `cmd_init`. `cmd_eval`/`cmd_init` parse JSON with a `parse_constant` hook that rejects bare `NaN`/`Infinity`. `cmd_init` validates that the plan is an object with an object `config` and that each `--sleeve` is `id:equity` with finite equity.
+- **Solidity guard.** `checkAndRecordTrade` rejects zero notional and future oracle timestamps (`InvalidInput`), which would otherwise underflow the lease comparison. Added `setOperator(address)` with a zero-address guard and `OperatorUpdated` event.
+
+Regressions added to `test_hardening.py`: consecutive adapter orders 10 ms apart with adverse short slippage, partial close not counting for Canary, CLI rejection of non-finite `--now` and raw `NaN` JSON, and CLI rejection of malformed plan/sleeve input. Added `foundry.toml` and `test/ExAnteRiskGuard.t.sol`; `~/.foundry/bin/forge test` passes 15 tests (the `forge` on `PATH` is an unrelated tool, so the Foundry binary is invoked by absolute path).
+
+Baseline note: removing the pipeline look-ahead leak changes the protected Honest Trend median from `$27,872` to `$64,578` (raw median stays `$134,729`). The Tail-Bomb remains blocked at `$10,000`; the Overfit Scalper remains in cold-start Canary at `$9,744`. `docs/03` Experiment 3 is updated in the Phase 5 documentation pass.
+
+Verification: `python3 test_hardening.py` passed; `python3 run_all.py` passed all 11 suites; `~/.foundry/bin/forge test` passed 15/15.

@@ -56,6 +56,25 @@ def _risk_roots_tuple(payload: dict, label: str) -> tuple[str, ...]:
     return tuple(roots)
 
 
+def _reject_nonfinite_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant is not allowed: {value}")
+
+
+def _strict_json_loads(text: str, label: str) -> object:
+    try:
+        return json.loads(text, parse_constant=_reject_nonfinite_constant)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{label} is not valid JSON: {exc}") from exc
+
+
+def _require_finite_now(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("--now must be a finite number")
+    if not math.isfinite(float(value)):
+        raise ValueError("--now must be a finite number")
+    return float(value)
+
+
 def cmd_xray(args: argparse.Namespace) -> None:
     rets = _load_returns_from_csv(args.csv, args.column)
     rep = run_xray(Path(args.csv).stem, rets, ruin_dd=args.ruin_dd, num_trials=args.trials)
@@ -91,7 +110,11 @@ def cmd_init(args: argparse.Namespace) -> None:
     cfg = RiskConfig()
     start_canary = False
     if args.plan:
-        pdata = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        pdata = _strict_json_loads(Path(args.plan).read_text(encoding="utf-8"), "plan")
+        if not isinstance(pdata, dict):
+            raise ValueError("plan must be a JSON object")
+        if not isinstance(pdata.get("config"), dict):
+            raise ValueError("plan.config must be a JSON object")
         if not pdata.get("deploy", False):
             print("REFUSED: Plan verdict is DANGEROUS (deploy=false).", file=sys.stderr)
             sys.exit(2)
@@ -99,13 +122,18 @@ def cmd_init(args: argparse.Namespace) -> None:
         start_canary = bool(pdata.get("start_in_canary", False))
 
     core = RiskCore(cfg)
-    now = args.now if args.now is not None else time.time()
-    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(float(now)):
-        raise ValueError("--now must be a finite number")
-    now = float(now)
+    now = _require_finite_now(args.now if args.now is not None else time.time())
     for spec in args.sleeve:
+        if ":" not in spec:
+            raise ValueError(f"sleeve spec must be 'id:equity', got {spec!r}")
         sid, eq_str = spec.split(":", 1)
-        core.register_sleeve(sid, float(eq_str))
+        try:
+            equity = float(eq_str)
+        except ValueError as exc:
+            raise ValueError(f"sleeve equity must be numeric, got {eq_str!r}") from exc
+        if not math.isfinite(equity):
+            raise ValueError("sleeve equity must be finite")
+        core.register_sleeve(sid, equity)
         if start_canary:
             core.sleeves[sid].in_canary = True
             core.sleeves[sid].canary_entered_at = now
@@ -123,10 +151,10 @@ def cmd_eval(args: argparse.Namespace) -> None:
     """
     state_path = Path(args.state)
     core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
-    now = args.now if args.now is not None else time.time()
+    now = _require_finite_now(args.now if args.now is not None else time.time())
 
     if args.snapshot:
-        snap = json.loads(args.snapshot)
+        snap = _strict_json_loads(args.snapshot, "snapshot")
         if not isinstance(snap, dict):
             raise ValueError("snapshot must be a JSON object")
         raw_positions = snap.get("positions", [])
@@ -148,7 +176,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
             market_stress_mult=snap.get("market_stress_mult", 1.0),
         )
 
-    intent_data = json.loads(args.intent)
+    intent_data = _strict_json_loads(args.intent, "intent")
     if not isinstance(intent_data, dict):
         raise ValueError("intent must be a JSON object")
     intent = TradeIntent(

@@ -83,6 +83,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
         prices: List[float] = []
         trend_pos = None  # (side, notional, entry_price)
         carry_notional = 0.0
+        carry_cum_ret = 0.0
         now = 0.0
 
         for day, (price, daily_fund, tel) in enumerate(feed):
@@ -153,11 +154,13 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                         )
                         gross_r = _position_return(t_side, t_entry, price)
                         net_r = gross_r - taker_fee_rt
+                        exit_notional = t_not * (1.0 + gross_r)
+                        exit_fee = exit_notional * taker_fee_rt / 2.0
                         engine.handle(
                             "/fill",
                             {
                                 "strategy_id": "trend_convex",
-                                "realized_pnl": t_not * (gross_r - taker_fee_rt / 2.0),
+                                "realized_pnl": t_not * gross_r - exit_fee,
                                 "raw_return": net_r,
                                 "released_unrealized_pnl": trend_upnl,
                                 "is_close": True,
@@ -210,14 +213,18 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                 # Realize daily carry (plus basis shock if crash day!)
                 basis_shock = -0.08 if day == 140 else 0.0
                 c_ret = daily_fund + basis_shock
+                carry_cum_ret += c_ret
+                # Daily accrual is not a completed trade: it must not advance
+                # Canary credits or the EMA.  The cumulative return is presented
+                # once, when the carry position actually closes.
                 engine.handle(
                     "/fill",
                     {
                         "strategy_id": "carry_concave",
                         "realized_pnl": carry_notional * c_ret,
-                        "raw_return": c_ret,
-                        "is_close": True,
-                        "counts_for_canary": True,
+                        "raw_return": 0.0,
+                        "is_close": False,
+                        "counts_for_canary": False,
                     },
                     now=now + 5,
                 )
@@ -245,12 +252,11 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                         {
                             "strategy_id": "carry_concave",
                             "realized_pnl": 0.0,
-                            "raw_return": 0.0,
+                            "raw_return": carry_cum_ret,
                             "is_close": True,
-                            # The day's carry PnL was already realized above; this
-                            # zero-PnL fill only closes the position, so it must not
-                            # step the Canary trade counter or the EMA a second time.
-                            "counts_for_canary": False,
+                            # The completed carry position reports its cumulative
+                            # return once so Canary advances on a finished trade.
+                            "counts_for_canary": True,
                             "released_unrealized_pnl": 0.0,
                             "side": "short",
                         },
@@ -259,6 +265,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                     if code != 200:
                         raise RuntimeError(f"carry exit fill rejected: {fill}")
                     carry_notional = 0.0
+                    carry_cum_ret = 0.0
             elif daily_fund * 365.0 > 0.15 and stress_mult < 1.8:
                 desired_c = engine.core.sleeves["carry_concave"].equity
                 _, dec = engine.handle(
@@ -274,6 +281,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                 )
                 if dec["action"] in ("ALLOW", "RESIZE", "CANARY") and dec["approved_notional"] > 0:
                     carry_notional = dec["approved_notional"]
+                    carry_cum_ret = 0.0
                     engine.handle(
                         "/fill",
                         {

@@ -1926,12 +1926,17 @@ def test_reference_bot_carry_exit_does_not_double_step_canary() -> None:
             rec for rec in records
             if rec["event"] == "fill" and rec.get("strategy_id") == "carry_concave"
         ]
-        daily = [rec for rec in carry if rec.get("is_close") and rec.get("realized_pnl") != 0.0]
-        zero_close = [rec for rec in carry if rec.get("is_close") and rec.get("realized_pnl") == 0.0]
+        daily = [rec for rec in carry if not rec.get("is_close") and rec.get("realized_pnl") != 0.0]
+        closes = [rec for rec in carry if rec.get("is_close")]
         assert daily, "scenario never realized daily carry"
-        assert zero_close, "scenario never exercised the carry exit path"
-        assert all(rec["counts_for_canary"] is True for rec in daily)
-        assert all(rec["counts_for_canary"] is False for rec in zero_close)
+        assert closes, "scenario never exercised the carry exit path"
+        assert all(rec["counts_for_canary"] is False for rec in daily)
+        assert all(rec["raw_return"] == 0.0 for rec in daily)
+        assert all(rec["counts_for_canary"] is True for rec in closes)
+        assert all(rec["realized_pnl"] == 0.0 for rec in closes)
+        assert any(rec["raw_return"] != 0.0 for rec in closes), (
+            "the completed carry trade must report its cumulative return"
+        )
 
 
 def test_paper_quantity_weighted_exit_slippage() -> None:
@@ -2650,6 +2655,174 @@ def test_paper_session_rejects_non_finite_parameters() -> None:
             raise AssertionError(f"{field}=NaN must be rejected")
 
 
+def test_adapter_consecutive_orders_and_adverse_short_slippage() -> None:
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    exchange = _MockExchange(equity=10000.0, slippage_pct=0.001)
+    guarded = GuardedExchange(
+        exchange, core, strategy_id="A", venue="venue", collateral="USDC"
+    )
+    guarded.sync_snapshot({"BTC": 0.04}, now=1000.0)
+    first = guarded.create_order("BTC", "long", 100.0, 100.0, now=1001.0)
+    second = guarded.create_order("BTC", "long", 100.0, 100.0, now=1001.01)
+    assert first["fill"]["fill_price"] == 100.1
+    assert second["fill"]["fill_price"] == 100.1
+    assert core.clock_high_water == 1001.01
+    short = guarded.create_order("BTC", "short", 100.0, 100.0, now=1001.02)
+    assert short["fill"]["fill_price"] == 99.9
+
+
+def test_adapter_partial_close_does_not_count_for_canary() -> None:
+    class PartialExchange:
+        def fetch_total_equity(self) -> float:
+            return 10000.0
+
+        def fetch_positions(self) -> list[dict[str, object]]:
+            return []
+
+        def create_order(
+            self,
+            asset: str,
+            side: str,
+            qty: float,
+            expected_price: float,
+            reduce_only: bool,
+        ) -> dict[str, object]:
+            return {
+                "fill_price": expected_price,
+                "realized_pnl": 0.0,
+                "raw_return": 0.0,
+                "released_unrealized_pnl": 0.0,
+            }
+
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    guarded = GuardedExchange(
+        PartialExchange(), core, strategy_id="A", venue="venue", collateral="USDC"
+    )
+    guarded.sync_snapshot({"BTC": 0.04}, now=1000.0)
+    guarded.create_order("BTC", "long", 100.0, 100.0, now=1001.0)
+    guarded.create_order(
+        "BTC", "short", 50.0, 100.0, reduce_only=True, is_final_close=False, now=1001.01
+    )
+    assert core.sleeves["A"].canary_trades == 0
+    try:
+        guarded.create_order(
+            "BTC", "long", 50.0, 100.0, is_final_close=True, now=1001.02
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("is_final_close without reduce_only must be rejected")
+
+
+def test_cli_eval_rejects_non_finite_now_and_json() -> None:
+    cli = str(Path(__file__).resolve().parent / "cli.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        init = subprocess.run(
+            [sys.executable, cli, "init", "--state", str(state_path), "--sleeve", "A:10000"],
+            capture_output=True,
+            text=True,
+        )
+        assert init.returncode == 0, init.stderr
+        intent = json.dumps(
+            {
+                "strategy_id": "A",
+                "asset": "BTC",
+                "venue": "v",
+                "collateral": "USDC",
+                "side": "long",
+                "desired_notional": 100.0,
+            }
+        )
+        bad_now = subprocess.run(
+            [
+                sys.executable,
+                cli,
+                "eval",
+                "--state",
+                str(state_path),
+                "--intent",
+                intent,
+                "--now",
+                "nan",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert bad_now.returncode != 0
+        assert "finite" in bad_now.stderr
+        raw_nan = intent.replace('"desired_notional": 100.0', '"desired_notional": NaN')
+        bad_json = subprocess.run(
+            [
+                sys.executable,
+                cli,
+                "eval",
+                "--state",
+                str(state_path),
+                "--intent",
+                raw_nan,
+                "--now",
+                "1234.0",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert bad_json.returncode != 0
+        assert "non-finite" in bad_json.stderr
+
+
+def test_cli_init_rejects_malformed_plan_and_sleeve() -> None:
+    cli = str(Path(__file__).resolve().parent / "cli.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        plan_path = Path(tmp) / "plan.json"
+        plan_path.write_text("[]", encoding="utf-8")
+        bad_plan = subprocess.run(
+            [
+                sys.executable,
+                cli,
+                "init",
+                "--state",
+                str(state_path),
+                "--sleeve",
+                "A:10000",
+                "--plan",
+                str(plan_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert bad_plan.returncode != 0
+        assert "plan must be a JSON object" in bad_plan.stderr
+        plan_path.write_text(json.dumps({"deploy": True, "config": []}), encoding="utf-8")
+        bad_config = subprocess.run(
+            [
+                sys.executable,
+                cli,
+                "init",
+                "--state",
+                str(state_path),
+                "--sleeve",
+                "A:10000",
+                "--plan",
+                str(plan_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert bad_config.returncode != 0
+        assert "plan.config" in bad_config.stderr
+        bad_sleeve = subprocess.run(
+            [sys.executable, cli, "init", "--state", str(state_path), "--sleeve", "A10000"],
+            capture_output=True,
+            text=True,
+        )
+        assert bad_sleeve.returncode != 0
+        assert "id:equity" in bad_sleeve.stderr
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -2730,6 +2903,10 @@ def run_hardening_tests() -> None:
     test_paper_end_of_run_rejects_backwards_exchange_time()
     test_paper_fetch_book_rejects_unsorted_levels()
     test_paper_session_rejects_non_finite_parameters()
+    test_adapter_consecutive_orders_and_adverse_short_slippage()
+    test_adapter_partial_close_does_not_count_for_canary()
+    test_cli_eval_rejects_non_finite_now_and_json()
+    test_cli_init_rejects_malformed_plan_and_sleeve()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

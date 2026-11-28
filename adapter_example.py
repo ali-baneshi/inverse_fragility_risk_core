@@ -77,9 +77,16 @@ class GuardedExchange:
         expected_price: float,
         horizon_days: float = 1.0,
         reduce_only: bool = False,
+        is_final_close: Optional[bool] = None,
         now: Optional[float] = None,
     ) -> Dict[str, Any]:
         ts = now if now is not None else time.time()
+        if is_final_close is None:
+            is_final_close = reduce_only
+        if not isinstance(is_final_close, bool):
+            raise ValueError("is_final_close must be a boolean")
+        if is_final_close and not reduce_only:
+            raise ValueError("is_final_close requires reduce_only")
         if (
             isinstance(expected_price, bool)
             or not isinstance(expected_price, (int, float))
@@ -118,13 +125,13 @@ class GuardedExchange:
             strategy_id=self.strategy_id,
             realized_pnl=float(fill.get("realized_pnl", 0.0)),
             raw_return=float(fill.get("raw_return", 0.0)),
-            timestamp=ts + 0.1,
+            timestamp=ts,
             expected_price=expected_price,
             actual_price=float(fill["fill_price"]),
             asset=asset,
             side=side,
             is_close=reduce_only,
-            counts_for_canary=reduce_only,
+            counts_for_canary=is_final_close,
             released_unrealized_pnl=(
                 fill.get("released_unrealized_pnl") if reduce_only else None
             ),
@@ -155,7 +162,10 @@ class _MockExchange:
         if self.fail_next:
             self.fail_next = False
             raise ConnectionError("Exchange 503 Service Unavailable")
-        fill_price = expected_price * (1.0 + self.slippage_pct)
+        if side == "long":
+            fill_price = expected_price * (1.0 + self.slippage_pct)
+        else:
+            fill_price = expected_price * (1.0 - self.slippage_pct)
         return {"asset": asset, "side": side, "qty": qty, "fill_price": fill_price, "realized_pnl": 0.0, "raw_return": 0.0}
 
 
