@@ -100,17 +100,18 @@ python3 pipeline_demo.py
 
 ### 5b. Path A — Real-Data Structural-Edge Research (Offline, Reproducible)
 ```bash
-python3 research/fetch_public_data.py --verify   # committed snapshot, SHA-256 manifest
-python3 research/strategy_research.py            # 5-stage study on real Hyperliquid data
+python3 research/fetch_public_data.py --clean    # fresh public snapshot + SHA-256 manifest
+python3 research/strategy_research.py --clean    # 5-stage study on real Hyperliquid data
 ```
-`research/` is separate from the frozen core and consumes it only through the `SidecarEngine` contract. The committed snapshot covers BTC, ETH, and SOL daily candles plus hourly funding from 2023-05-12. The current honest outcome is recorded in `research/results/path_a_summary.json`: no trend candidate passed the in-sample gates, and the carry candidate earned only a cold-start Canary plan under `LAB_OVERFIT_RISK`.
+`research/` is separate from the frozen core and consumes it only through the `SidecarEngine` contract. Raw datasets are git-ignored; only the compact, dated summary in `reports/path_a_summary.json` is tracked. The current honest outcome: no trend candidate passed the in-sample gates (the edge is entirely top-3-driven), and the carry candidate that passed IS produced zero holdout trades, so it is blocked for lack of out-of-sample evidence. `research/test_research.py` runs the full harness twice on a deterministic synthetic fixture, so `run_all.py` stays offline with no committed data files.
 
 ### 6. Live Public-Data Paper Session (Read-Only, No Keys)
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir live_run_v4
-python3 forensics.py live_run_v4/audit.jsonl
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean
+python3 forensics.py artifacts/live_latest/audit.jsonl
 ```
-`hyperliquid_paper.py` is a thin adapter edge for the public Hyperliquid `info` endpoint. It seeds volatility from recent daily candles, polls the live L2 book, computes the optional crypto stress multiplier from funding and open interest, and runs each decision through the real `SidecarEngine` / `RiskCore` / `Forensics` loop. Paper fills walk the displayed book, pay a taker fee on each side, and are executed on the next tick rather than at the decision mid. Normal exits measure slippage against the decision-tick mid; only exits delayed past `--stale-action-sec` refresh to the current book. An independent paper-broker cash ledger, updated only by fills, fees, and injected drift, supplies reconciliation equity; it is never read back from `RiskCore.sleeves`. Entry and exit `levels_consumed` are persisted on trades. `live_run/` is the historical v1 baseline; `live_run_v2/` and `live_run_v3/` are the earlier remediation runs; `live_run_v4/` is the 30-minute run against the frozen `v0.2.0` core. Receive time comes from a monotonic local clock so NTP step-backs cannot break a long session, and `exit_slippage_bps` is quantity-weighted across partial exits. No private keys, authenticated endpoints, or real orders are used. The included momentum probe exists to exercise the risk loop; it is not a claimed edge, and the run is not evidence of profitability or tail resilience.
+Raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, `run.log`) are git-ignored and purged after verification; the compact, dated summary is tracked in `reports/live_paper_summary.json`.
+`hyperliquid_paper.py` is a thin adapter edge for the public Hyperliquid `info` endpoint. It seeds volatility from recent daily candles, polls the live L2 book, computes the optional crypto stress multiplier from funding and open interest, and runs each decision through the real `SidecarEngine` / `RiskCore` / `Forensics` loop. Paper fills walk the displayed book, pay a taker fee on each side, and are executed on the next tick rather than at the decision mid. Normal exits measure slippage against the decision-tick mid; only exits delayed past `--stale-action-sec` refresh to the current book. An independent paper-broker cash ledger, updated only by fills, fees, and injected drift, supplies reconciliation equity; it is never read back from `RiskCore.sleeves`. Entry and exit `levels_consumed` are persisted on trades. Earlier v1–v4 runs against `v0.2.0` are retained only as compact metrics in `LIVE_AUDIT_REPORT.md`; the current live evidence is the fresh post-audit session against the frozen `v0.2.1` core, summarised in `reports/live_paper_summary.json`. Receive time comes from a monotonic local clock so NTP step-backs cannot break a long session, and `exit_slippage_bps` is quantity-weighted across partial exits. No private keys, authenticated endpoints, or real orders are used. The included momentum probe exists to exercise the risk loop; it is not a claimed edge, and the run is not evidence of profitability or tail resilience.
 
 ---
 
@@ -123,7 +124,7 @@ Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md
 - [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Monte Carlo results across the design studies, the Path A real-data study, and the live paper sessions, with an explicit label on which have executable code in this repository and which are historical design-study summaries.
 - [**04 — Research, Execution & DeFi Playbook**](docs/04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) — Forced-flow structural edges, dark-forest microstructure survival, 5-stage anti-self-deception research loop, and DeFi systemic risk checklist.
 - [**05 — API, CLI & Operations Guide**](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md) — Full module map, `RiskConfig` parameters, Python API, Sidecar HTTP schema, CLI commands, operational runbook, and boundaries.
-- [**Live Public-API Audit Report**](LIVE_AUDIT_REPORT.md) — Dated Hyperliquid BTC paper sessions (v1 baseline through v4 against frozen `v0.2.0`), ranked audit findings and tradeoffs, live metrics, SHA-256 chain verification, and explicit non-claims.
+- [**Live Public-API Audit Report**](LIVE_AUDIT_REPORT.md) — Dated Hyperliquid BTC paper sessions (v1–v4 against `v0.2.0`, plus the post-audit session against `v0.2.1`), ranked audit findings and tradeoffs, live metrics, SHA-256 chain verification, and explicit non-claims.
 - [**MANIFESTO.md**](MANIFESTO.md) — Condensed first-principles manifesto in Persian.
 
 ---

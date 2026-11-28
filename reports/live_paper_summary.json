@@ -1,0 +1,156 @@
+{
+  "generated_utc": "2026-11-28T03:20:30.703352+00:00",
+  "generated_local": "2026-11-28T06:50:30.703359+03:30",
+  "command": "python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean",
+  "run": {
+    "started_local": "2026-11-28T06:34:28.967281+03:30",
+    "started_utc": "2026-11-28T03:04:28.967281+00:00",
+    "ended_local": "2026-11-28T06:49:29.064795+03:30",
+    "ended_utc": "2026-11-28T03:19:29.064795+00:00",
+    "requested_duration_sec": 900.0,
+    "actual_duration_sec": 900.098,
+    "coin": "BTC",
+    "strategy_id": "paper_btc_momentum",
+    "venue": "hyperliquid",
+    "collateral": "USDC",
+    "endpoint": "https://api.hyperliquid.xyz/info",
+    "public_read_only": true,
+    "private_keys_used": false,
+    "real_orders_placed": false,
+    "error": null
+  },
+  "core_freeze": "v0.2.1",
+  "metrics": {
+    "ticks": 450,
+    "valid_books": 450,
+    "audit_events": 460,
+    "evaluations": 4,
+    "s_struct_on_decisions_n": 4,
+    "evals_match": true,
+    "sigma_eff": {
+      "n": 450,
+      "min": 0.03,
+      "median": 0.03,
+      "p95": 0.03,
+      "max": 0.03,
+      "mean": 0.03
+    },
+    "s_price_on_decisions": {
+      "n": 2,
+      "min": 22.18,
+      "median": 22.2,
+      "p95": 22.18,
+      "max": 22.22,
+      "mean": 22.2
+    },
+    "s_struct_on_decisions": {
+      "n": 4,
+      "min": 0.0,
+      "median": 0.15,
+      "p95": 0.3,
+      "max": 0.3,
+      "mean": 0.15
+    },
+    "spread_bps": {
+      "n": 450,
+      "min": 0.166676,
+      "median": 0.166789,
+      "p95": 0.166879,
+      "max": 1.500738,
+      "mean": 0.176426
+    },
+    "book_latency_ms": {
+      "n": 450,
+      "min": 340.44,
+      "median": 427.5115,
+      "p95": 593.035,
+      "max": 821.29,
+      "mean": 441.89764
+    },
+    "context_latency_ms": {
+      "n": 75,
+      "min": 436.195,
+      "median": 888.332,
+      "p95": 1038.151,
+      "max": 1421.417,
+      "mean": 880.610253
+    },
+    "context_age_sec": {
+      "n": 450,
+      "min": 0.35,
+      "median": 4.513,
+      "p95": 9.596,
+      "max": 9.958,
+      "mean": 4.70844
+    },
+    "max_inter_tick_gap_sec": 3.620763,
+    "market_stress_mult": {
+      "n": 450,
+      "min": 1.0,
+      "median": 1.0,
+      "p95": 1.0,
+      "max": 1.0,
+      "mean": 1.0
+    },
+    "trades": 2,
+    "net_pnl": -7.99854214,
+    "exit_slippage_bps": [
+      0.083378,
+      0.08341
+    ],
+    "levels_consumed_entries": [
+      1,
+      1
+    ],
+    "levels_consumed_exits": [
+      1,
+      1
+    ],
+    "broker_ledger_gap": 0.0,
+    "recon_mismatch": 0,
+    "clock_skew_rejects": 0,
+    "stale_rejects": 0,
+    "http": {
+      "requests": 527,
+      "retries": 0,
+      "reconnects": 0,
+      "last_latency_ms": 381.355,
+      "connection_reuse": true,
+      "max_retries": 3,
+      "backoff_base_sec": 0.5,
+      "backoff_max_sec": 8.0
+    }
+  },
+  "exit_slippage_recomputation": [
+    {
+      "trade_exit_slippage_bps": 0.083378,
+      "recomputed_bps": 0.083378,
+      "levels_consumed": 1
+    },
+    {
+      "trade_exit_slippage_bps": 0.08341,
+      "recomputed_bps": 0.08341,
+      "levels_consumed": 1
+    }
+  ],
+  "forensics": {
+    "chain_valid": true,
+    "head_hash": "6a745b30316fbb1569ffda030e7017b0c75ec0e537f5f42d9d065db01a6e6533",
+    "tamper_detected": true,
+    "tamper_line": 1
+  },
+  "sha256": {
+    "audit.jsonl": "91d708952e2eacc0d47ccfacb5412f592c62a7adf351a5f568a2ab69fc4ae695",
+    "ticks.jsonl": "4b59d91b8127dbf3ee4cbc7ffd3a26754ab9c93fae068b414d0e017b5143ddf2",
+    "live_run_summary.json": "784ebf159f267eb3310882de489cc83bfe7989ac6c9d29ee2400948b06ba075f",
+    "state.json": "ab7a26b940874192b2e5a4972577d7cd3f50ad3e043ff76a612fa6455fefa642"
+  },
+  "non_claims": [
+    "Paper execution only: no private keys, no authenticated endpoints, no real orders.",
+    "A calm short window cannot observe a tail crash, funding flip, outage, or frozen book; those paths are covered only by deterministic drills.",
+    "Paper fills assume displayed depth is executable and ignore queue position, hidden liquidity, funding payments, cross-margin, liquidation, and maker rebates.",
+    "A zero broker-to-core gap proves the paper fills and fees were recorded consistently; it does not prove exchange truth.",
+    "The momentum probe is a plumbing exercise, not a claimed edge; this run is not evidence of profitability or tail resilience.",
+    "The audit head hash is run-specific integrity evidence, not a reproducible byte value."
+  ]
+}

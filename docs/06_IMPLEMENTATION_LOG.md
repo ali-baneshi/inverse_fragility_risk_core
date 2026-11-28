@@ -1010,3 +1010,40 @@ Retention policy and tooling:
 New `test_hygiene.py` wired into `run_all.py` (now **11 suites**) enforces: no tracked file > 250 KB; no tracked `ticks.jsonl`/`audit.jsonl` or `__pycache__`; no home-directory absolute paths in tracked JSON/Markdown; tracked working-tree size < 1 MB; and the suite count quoted in `docs/05` matches `run_all.SUITE_COUNT`.
 
 Verification: `python3 run_all.py` -> all 11 suites passed; `python3 test_hygiene.py` -> `HYGIENE PASSED (tracked size 663903 bytes across 34 files)`.
+
+---
+
+## 34. Post-Audit Phase 4 — Fresh Post-Audit Executions (Real Path A + Live Public Session)
+
+| Field | Value |
+| Local time | 2026-11-28T16:00:00+0330 |
+| UTC time | 2026-11-28T12:30:00Z |
+| Checkpoint | `test(evidence): fresh post-audit Path A and live public session` |
+
+Offline matrix (all offline, deterministic):
+
+- `python3 run_all.py` -> all 11 suites passed.
+- `python3 pipeline_demo.py` -> baseline unchanged (Honest Trend raw med $134,729 / protected med $27,872; Tail-Bomb blocked; Overfit Scalper cold-start Canary).
+- `python3 test_invariants.py` -> 5,000 steps, zero invariant violations (operation mix includes `canary_zero`, `slippage_shock`, `canary_slippage_reset`, `multi_position_release`, `restart_clock`, `risk_roots`, `stress_gt1`).
+- `python3 test_fault_injection.py` -> all drills passed, including `drill_normal_exit_gap_triggers_canary` (`exit_slippage_bps > 900`).
+- CLI smoke: negative-edge `xray --out` writes strict JSON (`"Infinity"` string, `deploy=false`); `init --now 1700000000`; `eval --reduce-only` with `0.001` returns `ALLOW`, `approved_notional=0.001`, `s_price="Infinity"`.
+
+Fresh Path A real-data run (public read-only `info` endpoint):
+
+- `python3 research/fetch_public_data.py --clean` -> 2,001 daily candles and 30,538 funding records per coin for BTC/ETH/SOL; common funding window 2023-05-12 -> 2026-11-28; 0 candle gaps; 630 zero-volume pre-Hyperliquid backfill days disclosed.
+- `python3 research/strategy_research.py` twice -> identical `metrics_sha256 = 5690095bd8e06b12953b690e5bd873ad9b021754dc59e332e624d139916952de`.
+- Splits: trend IS 2021-06-06 -> 2025-04-05 (1,400 d), OOS 2025-04-06 -> 2026-11-27 (601 d); carry IS 2023-06-08 -> 2025-11-11 (888 d), OOS 2025-11-12 -> 2026-11-27 (381 d).
+- Stage 3: every trend cell fails `mean_without_top3 > 0` (top-3-driven). Four carry cells pass every gate; the higher IS mean selects 19.5% / 5.0%.
+- Stage 4: trend diagnostic `DANGEROUS`, `t=-0.38` vs noise bar 3.40, blocked; carry candidate has 0 holdout trades -> `BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE`.
+- Stage 5: `trend_diagnostic_protected` raw -13.90% vs protected -3.61% (max DD 31.4% -> 12.9%, 9 trades, 18 evals); `carry_default_protected`/`carry_plan_protected` honestly empty/blocked; `dual_sleeve` trend +1.87% (5 trades), carry 0.00%, shared BTC/hyperliquid `S_struct` bulkhead documented. All chains valid, `clock_skew_rejects=0`, `recon_halts=0`; tampered copies detected at line 1. Compact summary: `reports/path_a_summary.json` (21,977 bytes, no absolute paths).
+
+Fresh live public-data paper session (`v0.2.1`, read-only, no keys):
+
+- Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean`.
+- Ran 900.098 s (06:34:28 -> 06:49:29 local), 450 ticks / 450 valid books, 0 errors.
+- `audit events = 60`, `evaluations = 4`, `s_struct_on_decisions.n = 4` (match), `s_price` entries n=2 (22.18-22.22), `S_struct` median 0.15 / max 0.30, `sigma_eff` pinned at 0.03 (calm).
+- Spread median 0.1668 bps; book latency median 428 ms (max 821 ms); context latency median 888 ms (max 1,421 ms); context age median 4.5 s (max 9.96 s); max inter-tick gap 3.62 s (the old 33.89 s blind gap is gone; context is fetched before the book).
+- Trades: 2 round trips (both `MAX_HOLD`), net -$7.9985; each exit `levels_consumed=1`; broker ledger gap 0.0; `recon_mismatch=false`; `clock_skew_rejects=0`; HTTP 527 requests, 0 retries, 0 reconnects, connection reuse on.
+- Exit slippage: both exits at 0.083378 / 0.083410 bps (half-spread only; the mid did not move between decision and execution in this calm window). Independently recomputed from `decision_mid`/`fill_price` and matches to six decimals. Genuine next-tick gap capture is proven by `drill_normal_exit_gap_triggers_canary` (>900 bps) and the historical v4 run (values 2.66 to -2.58 bps).
+- Forensics: chain verified, head `6a745b30316fbb15…`; tampered copy detected at line 1. SHA-256: audit `91d708952e2eacc0…`, ticks `4b59d91b8127dbf3…`, summary `784ebf159f267eb3…`, state `ab7a26b940874192…`. Compact summary: `reports/live_paper_summary.json` (4,463 bytes, no absolute paths).
+- Raw `artifacts/live_latest/` files purged after verification.

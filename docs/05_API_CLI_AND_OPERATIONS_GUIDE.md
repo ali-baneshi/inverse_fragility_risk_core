@@ -23,10 +23,28 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer with populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks | Verification |
 | `test_hardening.py` | Focused fail-closed, audit-chain, slippage, and paper-fill regressions | Verification |
 | `test_fault_injection.py` | Deterministic offline drills for cap binding, reconciliation drift, Canary probation, stale actions, frozen books, and tamper detection | Verification |
+| `test_hygiene.py` | Repo-bloat & doc-drift gate: no tracked file > 250 KB, no raw logs, no absolute paths, tracked tree < 1 MB, suite count matches docs | Verification |
+| `research/` | Path A real-data research harness (`fetch_public_data.py`, `strategy_research.py`, `test_research.py`); raw data git-ignored | Research |
+| `reports/` | Compact, dated, verified run summaries (no raw logs/data) | Evidence |
 | `run_all.py` | Single-command CI runner executing all 11 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
 | `docs/01..05_*.md` | Full English documentation suite | Documentation |
+
+---
+
+## 1b. Frozen core `v0.2.1` notes
+
+`v0.2.1` (tag on top of `v0.2.0`) freezes the core after the post-audit remediation. Behavioural changes since `v0.2.0`:
+
+- **Canary is a total-exposure cap.** In Canary the sleeve's already-committed exposure is subtracted before sizing a new order (`remaining_canary = eff_eq * canary_ratio - used_canary`), so a dying sleeve cannot stack multiple orders up to a multiple of `canary_ratio`.
+- **Monotonic HTTP sidecar clock.** `SidecarEngine` uses `LocalMonotonicClock` (wall anchor + `time.monotonic`) by default, so an NTP step-back cannot reject `/snapshot` or `/fill`. Deterministic callers still pass an explicit `now=`.
+- **Post-write audit hash.** `_audit` writes, flushes, and `fsync`s before advancing `last_audit_hash`, so a disk error cannot desync the chain.
+- **`clock_skew_rejects` surfaced.** `forensics.py` counts and prints `CLOCK_SKEW_DETECTED` rejections.
+- **`market_stress` non-negative bounds.** Negative telemetry and non-positive `spread_vs_normal` raise `ValueError`.
+- **`cli.py init --now`.** Deterministic Canary initialization for historical replays.
+
+The core is frozen: after `v0.2.1`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
 
 ---
 
@@ -170,7 +188,7 @@ python3 cli.py forensics audit.jsonl
 ## 6. Live Public-Data Paper Runner (`hyperliquid_paper.py`)
 
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir live_run_v3
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean
 ```
 
 The runner uses only `POST https://api.hyperliquid.xyz/info` with public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`. It never signs a request, never reads an API key, and never calls an order endpoint.
@@ -186,7 +204,7 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 | HTTP | `http.client` keeps the TLS connection alive between polls. HTTP 429, 5xx, malformed JSON, and transient network errors retry with exponential backoff (`--max-retries`, `--backoff-base-sec`, `--backoff-max-sec`). Request, retry, and reconnect counts are in the summary. |
 | Exit | Momentum flip, `--max-hold-sec` maximum hold, or end of run; exits are `reduce_only`. If the end-of-run book cannot be fetched or displayed depth is insufficient, the position stays open and the summary reports it. |
 
-Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `live_run_v4`.
+Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `artifacts/live_latest` (git-ignored). Raw run files are verified with `forensics.py` and SHA-256, summarised into `reports/live_paper_summary.json`, then purged; `--clean` purges a prior raw run in the same directory before starting.
 
 Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge. The independent broker ledger makes `recon_mismatch` a genuine cross-check, but a zero gap only proves the paper fills and fees were recorded consistently; it does not prove exchange truth.
 
