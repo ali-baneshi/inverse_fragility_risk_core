@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import socket
 import tempfile
 import threading
 import time
@@ -32,6 +33,10 @@ POST_ROUTES = {
     "/config",
     "/seed_returns",
 }
+
+
+def _reject_nonfinite_json(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant is forbidden: {value}")
 
 
 class LocalMonotonicClock:
@@ -71,7 +76,12 @@ class SidecarEngine:
         self.clock = clock if clock is not None else LocalMonotonicClock()
         self.last_audit_hash = self._recover_last_hash()
         if state_path.exists():
-            self.core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
+            loaded = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
+            if config is not None and loaded.cfg != config:
+                raise ValueError(
+                    "config argument conflicts with the persisted RiskCore config"
+                )
+            self.core = loaded
         else:
             self.core = RiskCore(config) if config is not None else RiskCore()
 
@@ -116,6 +126,25 @@ class SidecarEngine:
             f.flush()
             os.fsync(f.fileno())
         self.last_audit_hash = digest
+
+    def _commit(
+        self, pre_state: str, event: str, payload: Dict[str, Any]
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Audit first, then persist; roll back memory if either step fails.
+
+        The audit log may be ahead of ``state.json`` if the atomic replace fails
+        after the audit append.  It can never be behind a persisted mutation.
+        The engine fails closed and requires operator reconciliation in that
+        case.
+        """
+        try:
+            self._audit(event, payload)
+            self._persist_atomic()
+        except Exception as exc:
+            self.core = RiskCore.load_state(pre_state)
+            self.core.recon_mismatch = True
+            return 500, {"error": f"commit failed: {exc}"}
+        return 200, {}
 
     def _reject(
         self,
@@ -190,45 +219,53 @@ class SidecarEngine:
                     is_sweep = body.get("is_vault_sweep", False)
                     if not isinstance(is_sweep, bool):
                         raise ValueError("is_vault_sweep must be a boolean")
+                    pre_state = self.core.dump_state()
                     self.core.record_capital_flow(sid, delta, is_vault_sweep=is_sweep)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         "capital_flow_rejected",
                         {"strategy_id": body.get("strategy_id"), "error": str(exc)},
                     )
-                self._persist_atomic()
-                self._audit(
+                code, error = self._commit(
+                    pre_state,
                     "capital_flow",
                     {"strategy_id": sid, "delta_amount": delta, "is_vault_sweep": is_sweep},
                 )
+                if code != 200:
+                    return code, error
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
             if route == "/register_sleeve":
                 try:
                     sid = body["strategy_id"]
                     eq = body["equity"]
+                    pre_state = self.core.dump_state()
                     self.core.register_sleeve(sid, eq)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         "register_sleeve_rejected",
                         {"strategy_id": body.get("strategy_id"), "error": str(exc)},
                     )
-                self._persist_atomic()
-                self._audit("register_sleeve", {"strategy_id": sid, "equity": eq})
+                code, error = self._commit(
+                    pre_state, "register_sleeve", {"strategy_id": sid, "equity": eq}
+                )
+                if code != 200:
+                    return code, error
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
             if route == "/seed_returns":
                 try:
                     asset = body["asset"]
                     returns = body["returns"]
+                    pre_state = self.core.dump_state()
                     self.core.observe_returns(asset, returns)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         "seed_returns_rejected",
                         {"asset": body.get("asset"), "error": str(exc)},
                     )
-                self._persist_atomic()
-                self._audit(
+                code, error = self._commit(
+                    pre_state,
                     "seed_returns",
                     {
                         "asset": asset,
@@ -237,6 +274,8 @@ class SidecarEngine:
                         "sigma_slow": self.core.vols[asset].sigma_slow,
                     },
                 )
+                if code != 200:
+                    return code, error
                 return 200, {
                     "ok": True,
                     "sigma_fast": self.core.vols[asset].sigma_fast,
@@ -258,6 +297,7 @@ class SidecarEngine:
                         positions.append(
                             Position(**{**raw_position, "risk_roots": tuple(roots)})
                         )
+                    pre_state = self.core.dump_state()
                     self.core.on_snapshot(
                         timestamp=now,
                         confirmed_total_equity=body["total_equity"],
@@ -275,8 +315,8 @@ class SidecarEngine:
                         },
                         fail_closed=True,
                     )
-                self._persist_atomic()
-                self._audit(
+                code, error = self._commit(
+                    pre_state,
                     "snapshot",
                     {
                         "timestamp": now,
@@ -286,6 +326,8 @@ class SidecarEngine:
                         "market_stress_mult": self.core.market_stress_mult,
                     },
                 )
+                if code != 200:
+                    return code, error
                 return 200, {"ok": True, "recon_mismatch": self.core.recon_mismatch}
 
             if route == "/evaluate":
@@ -303,9 +345,15 @@ class SidecarEngine:
                     self.core.validate_intent(intent)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject("evaluate_rejected", {"error": str(exc)})
+                pre_state = self.core.dump_state()
                 dec = self.core.evaluate(intent, now=now)
-                self._persist_atomic()
-                self._audit("evaluate", {"intent": asdict(intent), "decision": asdict(dec)})
+                code, error = self._commit(
+                    pre_state,
+                    "evaluate",
+                    {"intent": asdict(intent), "decision": asdict(dec)},
+                )
+                if code != 200:
+                    return code, error
                 return 200, asdict(dec)
 
             if route == "/fill":
@@ -321,6 +369,7 @@ class SidecarEngine:
                     is_close = body.get("is_close", True)
                     counts_for_canary = body.get("counts_for_canary", True)
                     released = body.get("released_unrealized_pnl")
+                    pre_state = self.core.dump_state()
                     self.core.on_fill(
                         order_id=order_id,
                         strategy_id=strategy_id,
@@ -345,8 +394,8 @@ class SidecarEngine:
                         },
                         fail_closed=True,
                     )
-                self._persist_atomic()
-                self._audit(
+                code, error = self._commit(
+                    pre_state,
                     "fill",
                     {
                         "order_id": order_id,
@@ -365,16 +414,20 @@ class SidecarEngine:
                         if strategy_id in self.core.sleeves else None,
                     },
                 )
+                if code != 200:
+                    return code, error
                 return 200, {"ok": True}
 
             if route == "/cancel":
                 try:
                     oid = body["order_id"]
+                    pre_state = self.core.dump_state()
                     self.core.on_cancel(oid)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject("cancel_rejected", {"error": str(exc)})
-                self._persist_atomic()
-                self._audit("cancel", {"order_id": oid})
+                code, error = self._commit(pre_state, "cancel", {"order_id": oid})
+                if code != 200:
+                    return code, error
                 return 200, {"ok": True}
 
             if route == "/config":
@@ -383,14 +436,18 @@ class SidecarEngine:
                     if not isinstance(updates, dict):
                         raise ValueError("updates must be an object")
                     new_cfg = replace(self.core.cfg, **updates)
+                    pre_state = self.core.dump_state()
                     status = self.core.request_config_update(new_cfg, now=now)
                 except (TypeError, ValueError) as exc:
                     return self._reject(
                         "config_rejected",
                         {"updates": body.get("updates"), "error": str(exc)},
                     )
-                self._persist_atomic()
-                self._audit("config", {"updates": updates, "status": status})
+                code, error = self._commit(
+                    pre_state, "config", {"updates": updates, "status": status}
+                )
+                if code != 200:
+                    return code, error
                 return 200, {"status": status, "active_cfg": asdict(self.core.cfg)}
 
             return 404, {"error": f"Unknown route: {route}"}
@@ -398,6 +455,8 @@ class SidecarEngine:
 
 def make_handler(engine: SidecarEngine):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10.0
+
         def _send(self, code: int, payload: Dict[str, Any]) -> None:
             raw = json.dumps(_json_safe(payload), allow_nan=False).encode("utf-8")
             self.send_response(code)
@@ -441,10 +500,22 @@ def make_handler(engine: SidecarEngine):
             if length > MAX_BODY_BYTES:
                 self._send(413, {"error": f"request body exceeds {MAX_BODY_BYTES} bytes"})
                 return
-            raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
-                body = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+            except (TimeoutError, socket.timeout) as exc:
+                code, res = engine.reject_malformed(path, f"request read timeout: {exc}")
+                self._send(408, res)
+                return
+            if len(raw) != length:
+                code, res = engine.reject_malformed(path, "truncated request body")
+                self._send(400, res)
+                return
+            try:
+                body = json.loads(
+                    raw.decode("utf-8"),
+                    parse_constant=_reject_nonfinite_json,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                 code, res = engine.reject_malformed(path, f"invalid JSON body: {exc}")
             else:
                 try:

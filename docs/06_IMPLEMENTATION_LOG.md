@@ -1047,3 +1047,26 @@ Fresh live public-data paper session (`v0.2.1`, read-only, no keys):
 - Exit slippage: both exits at 0.083378 / 0.083410 bps (half-spread only; the mid did not move between decision and execution in this calm window). Independently recomputed from `decision_mid`/`fill_price` and matches to six decimals. Genuine next-tick gap capture is proven by `drill_normal_exit_gap_triggers_canary` (>900 bps) and the historical v4 run (values 2.66 to -2.58 bps).
 - Forensics: chain verified, head `6a745b30316fbb15…`; tampered copy detected at line 1. SHA-256: audit `91d708952e2eacc0…`, ticks `4b59d91b8127dbf3…`, summary `784ebf159f267eb3…`, state `ab7a26b940874192…`. Compact summary: `reports/live_paper_summary.json` (4,463 bytes, no absolute paths).
 - Raw `artifacts/live_latest/` files purged after verification.
+
+---
+
+## 35. Post-Audit Phase 1 — `v0.2.2` Core, Sidecar, Forensics & X-Ray Hardening
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T17:00:00+0330 |
+| UTC time | 2026-11-28T13:30:00Z |
+| Checkpoint | `fix(core): harden close accounting, audit ordering, and xray semantics for v0.2.2` |
+
+Findings and fixes:
+
+- **Partial close silently released zero unrealized PnL.** `RiskCore.on_fill` now requires an explicit finite `released_unrealized_pnl` for every partial close and every close that does not count for Canary. The only omission allowed is a completed Canary-counting close on a sleeve with at most one confirmed position. Invalid fills set `recon_mismatch=True`.
+- **Eight-character UUID order IDs.** Replaced the 32-bit prefix with the full `uuid.uuid4().hex`; a regression patches two UUIDs sharing the same first eight characters and proves both reservations survive.
+- **Persist-before-audit split-brain.** Sidecar mutations now snapshot core state, append and fsync the audit record, then persist atomically. Audit or persist failure restores the pre-mutation core, sets `recon_mismatch=True`, and returns HTTP 500. The documented guarantee is audit-first: the audit log may be ahead of `state.json` after a persist failure, never behind a persisted mutation.
+- **Permissive JSON and missing socket timeout.** HTTP parsing rejects bare `NaN`, `Infinity`, and `-Infinity`; request reads use a 10-second handler timeout and return a clean rejection on timeout or truncation. Loading an existing state with a conflicting explicit `RiskConfig` now raises `ValueError`.
+- **Forensics blind spots.** Internal blank audit lines now invalidate the chain at the exact line. Added `canary_fill_entries`, `sizing_shaved_pct`, `total_rejected_notional`, and `blank_lines`; `canary_triggers` remains for compatibility.
+- **X-Ray trim discontinuity and zero-loss warning.** The top-three trim now keeps at least three observations (`k = min(3, max(0, n - 3))`), and all-positive streams receive `NO_LOSING_TRADES_OBSERVED`.
+
+Regressions added to `test_hardening.py`: partial-close release contract, full UUID reservation identity, sidecar audit-failure rollback, conflicting persisted config, blank-line/Canary-fill/sizing forensics, and X-Ray trim plus zero-loss flag.
+
+Verification: `python3 test_hardening.py` passed; `python3 test_invariants.py` completed 5,000 steps with zero violations; `python3 test_fault_injection.py` passed all drills; `python3 run_all.py` passed all 11 suites; `python3 pipeline_demo.py` kept the baseline (Honest Trend raw $134,729 / protected $27,872; Tail-Bomb blocked; Overfit Scalper cold-start Canary). The Phase 1 commit is tagged `v0.2.2`.

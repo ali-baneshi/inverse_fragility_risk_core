@@ -458,9 +458,10 @@ class RiskCore:
         ``released_unrealized_pnl`` is the portion of the sleeve's marked
         unrealized PnL that this fill realizes.  Supplying it prevents the
         same loss from being counted once in realized equity and again in the
-        stale unrealized mark.  Multi-position sleeves must supply it when
-        closing a leg.  For a completed close on a sleeve with at most one
-        confirmed position, omitting it releases the full current mark.
+        stale unrealized mark.  It is required for every partial close and
+        every close that does not count for Canary.  The only omission allowed
+        is a completed Canary-counting close on a sleeve with at most one
+        confirmed position, which releases the full current mark.
         """
         try:
             _require_text(strategy_id, "strategy_id")
@@ -519,17 +520,19 @@ class RiskCore:
                 released_unrealized_pnl = _require_finite(
                     released_unrealized_pnl, "released_unrealized_pnl"
                 )
-            if is_close and released_unrealized_pnl is None and counts_for_canary:
-                open_positions = sum(
-                    1 for position in self.positions if position.strategy_id == strategy_id
-                )
-                if open_positions > 1:
-                    raise ValueError(
-                        "released_unrealized_pnl is required when closing one of multiple positions"
+            if is_close:
+                if released_unrealized_pnl is not None:
+                    release = released_unrealized_pnl
+                else:
+                    open_positions = sum(
+                        1 for position in self.positions if position.strategy_id == strategy_id
                     )
-                release = s.unrealized_pnl
-            elif is_close and released_unrealized_pnl is not None:
-                release = released_unrealized_pnl
+                    if not counts_for_canary or open_positions > 1:
+                        raise ValueError(
+                            "released_unrealized_pnl is required for partial or "
+                            "non-Canary closes"
+                        )
+                    release = s.unrealized_pnl
             else:
                 release = 0.0
         except ValueError as exc:
@@ -753,7 +756,7 @@ class RiskCore:
                 "BELOW_MINIMUM_NOTIONAL",
             )
 
-        oid = str(uuid.uuid4())[:8]
+        oid = uuid.uuid4().hex
         new_pos = Position(
             intent.strategy_id, intent.asset, intent.venue,
             intent.collateral, intent.side, approved_rounded, intent.horizon_days,

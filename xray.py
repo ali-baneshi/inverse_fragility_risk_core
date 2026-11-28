@@ -112,7 +112,10 @@ def run_xray(
     avg_win = (sum(wins) / len(wins)) if wins else 1e-9
     worst = min(trade_returns)
     tail_to_win = abs(worst) / avg_win if worst < 0 else 0.0
-    trimmed = sorted(trade_returns)[:-3] if n > 5 else list(trade_returns)
+    # Keep at least three observations.  The old ``n > 5`` rule dropped zero
+    # trades at n=5 and three at n=6, a 50% discontinuity for one extra sample.
+    trim_k = min(3, max(0, n - 3))
+    trimmed = sorted(trade_returns)[:-trim_k] if trim_k else list(trade_returns)
     mean_no_top3 = sum(trimmed) / len(trimmed)
 
     # 1. Tail-Bomb detection (Concave / Short-Vol signature)
@@ -176,6 +179,8 @@ def run_xray(
         flags.append(f"FRAGILE_TO_SLIPPAGE (edge dies at +{friction_be:.2%} extra cost/trade)")
     if mean_r > 0 and mean_no_top3 <= 0:
         flags.append(f"LUCKY_OUTLIER_DEPENDENT (mean drops to {mean_no_top3:+.2%} without top 3 trades)")
+    if worst >= 0:
+        flags.append("NO_LOSING_TRADES_OBSERVED")
     if ruin_1x > 0.30:
         flags.append(f"HIGH_RUIN_AT_1X ({ruin_1x:.0%} chance of >{ruin_dd:.0%} DD)")
 

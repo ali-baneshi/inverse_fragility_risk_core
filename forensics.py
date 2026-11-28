@@ -49,6 +49,10 @@ class ForensicsReport:
     tamper_line: Optional[int] = None
     rejected_events: int = 0
     clock_skew_rejects: int = 0
+    blank_lines: int = 0
+    canary_fill_entries: int = 0
+    sizing_shaved_pct: float = 0.0
+    total_rejected_notional: float = 0.0
 
 
 def analyze_audit_log(audit_path: Path) -> ForensicsReport:
@@ -66,6 +70,12 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     tighten_count = 0
     rejected_events = 0
     clock_skew_rejects = 0
+    blank_lines = 0
+    canary_fill_entries = 0
+    sizing_desired = 0.0
+    sizing_approved = 0.0
+    rejected_notional = 0.0
+    last_canary: Dict[str, bool] = {}
     expected_prev = "0" * 64
     chain_valid = True
     tamper_line: Optional[int] = None
@@ -74,6 +84,10 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         for idx, line in enumerate(f, start=1):
             line = line.strip()
             if not line:
+                blank_lines += 1
+                if chain_valid:
+                    chain_valid = False
+                    tamper_line = idx
                 continue
             total_events += 1
             try:
@@ -138,6 +152,11 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                         if desired is not None and approved is not None:
                             desired_sum += desired
                             approved_sum += approved
+                            if act == "REJECT":
+                                rejected_notional += desired
+                            else:
+                                sizing_desired += desired
+                                sizing_approved += approved
                 if rsn == "RECONCILIATION_MISMATCH_HALT":
                     recon_halts += 1
                 elif rsn == "STALE_TELEMETRY_LEASE_EXPIRED":
@@ -151,6 +170,12 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 pnl = _finite_number(rec.get("realized_pnl"))
                 if pnl is not None:
                     pnl_sum += pnl
+                sid = rec.get("strategy_id")
+                in_canary = rec.get("in_canary")
+                if isinstance(sid, str) and isinstance(in_canary, bool):
+                    if in_canary and last_canary.get(sid) is False:
+                        canary_fill_entries += 1
+                    last_canary[sid] = in_canary
 
             elif ev == "config":
                 raw_status = rec.get("status")
@@ -161,6 +186,11 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     tighten_count += 1
 
     shaved = ((desired_sum - approved_sum) / desired_sum * 100.0) if desired_sum > 0 else 0.0
+    sizing_shaved = (
+        ((sizing_desired - sizing_approved) / sizing_desired * 100.0)
+        if sizing_desired > 0
+        else 0.0
+    )
     return ForensicsReport(
         total_events=total_events,
         total_evaluations=total_evals,
@@ -180,6 +210,10 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         tamper_line=tamper_line,
         rejected_events=rejected_events,
         clock_skew_rejects=clock_skew_rejects,
+        blank_lines=blank_lines,
+        canary_fill_entries=canary_fill_entries,
+        sizing_shaved_pct=round(sizing_shaved, 1),
+        total_rejected_notional=round(rejected_notional, 2),
     )
 
 
@@ -191,12 +225,18 @@ def print_report(rep: ForensicsReport) -> None:
     print(f"Action Breakdown        : {rep.actions}")
     print(f"Top Gate Reasons        : {rep.reasons}")
     print(f"Notional Requested/Appr : ${rep.total_desired_notional:,.2f} -> ${rep.total_approved_notional:,.2f} ({rep.risk_shaved_pct:.1f}% risk shaved)")
+    print(
+        f"Sizing Shave / Rejects  : {rep.sizing_shaved_pct:.1f}% sizing shaved; "
+        f"${rep.total_rejected_notional:,.2f} rejected notional"
+    )
     print(f"Net Realized PnL        : ${rep.realized_pnl_total:+,.2f}")
     print(
         "Infra / Health Alerts   : "
         f"stale_rejects={rep.stale_rejects}, recon_halts={rep.recon_halts}, "
         f"clock_skew_rejects={rep.clock_skew_rejects}, "
-        f"canary_evals={rep.canary_triggers}"
+        f"canary_evals={rep.canary_triggers}, "
+        f"canary_fill_entries={rep.canary_fill_entries}, "
+        f"blank_lines={rep.blank_lines}"
     )
     print(f"Rejected Requests       : {rep.rejected_events}")
     print(f"Operator Discipline     : loosen_attempts(timelocked)={rep.config_loosen_attempts}, tighten_applied={rep.config_tighten_count}")

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import tempfile
+import uuid
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -136,6 +137,7 @@ def test_slippage_is_side_aware() -> None:
             side=side,
             is_close=is_close,
             counts_for_canary=False,
+            released_unrealized_pnl=0.0 if is_close else None,
         )
         assert core.sleeves["A"].in_canary is expect_canary, (label, actual)
 
@@ -357,6 +359,7 @@ def test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks() -> 
         timestamp=1001.0,
         is_close=True,
         counts_for_canary=False,
+        released_unrealized_pnl=0.0,
     )
     assert sleeve.in_canary is True
 
@@ -1772,6 +1775,7 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
         timestamp=100_000.0,
         is_close=True,
         counts_for_canary=False,
+        released_unrealized_pnl=0.0,
     )
     assert sleeve.in_canary is True
     assert sleeve.canary_entered_at == 100_000.0
@@ -2304,6 +2308,151 @@ def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> Non
     assert stale["outage_gap_bps"] > 900.0
 
 
+def test_partial_close_requires_explicit_released_upnl() -> None:
+    core = _fresh_core()
+    try:
+        core.on_fill(
+            None,
+            "A",
+            realized_pnl=-10.0,
+            raw_return=-0.01,
+            timestamp=1001.0,
+            is_close=True,
+            counts_for_canary=False,
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("partial/non-Canary close omitted released_unrealized_pnl")
+    assert core.recon_mismatch is True
+
+
+def test_order_ids_are_full_uuid_hex_and_never_overwrite() -> None:
+    core = _fresh_core()
+    shared_prefix = "12345678"
+    ids = [
+        uuid.UUID(f"{shared_prefix}-0000-4000-8000-000000000001"),
+        uuid.UUID(f"{shared_prefix}-0000-4000-8000-000000000002"),
+    ]
+    with patch("risk_core.uuid.uuid4", side_effect=ids):
+        first = core.evaluate(
+            TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), now=1001.0
+        )
+        second = core.evaluate(
+            TradeIntent("A", "ETH", "venue", "USDC", "long", 100.0), now=1001.0
+        )
+    assert first.order_id == ids[0].hex
+    assert second.order_id == ids[1].hex
+    assert first.order_id != second.order_id
+    assert len(core.in_flight) == 2
+
+
+def test_sidecar_audit_failure_rolls_back_mutation() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(state_path, audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        before = engine.core.sleeves["A"].equity
+        with patch.object(engine, "_audit", side_effect=OSError("disk full")):
+            code, payload = engine.handle(
+                "/capital_flow",
+                {"strategy_id": "A", "delta_amount": -100.0, "is_vault_sweep": True},
+                now=1001.0,
+            )
+        assert code == 500, payload
+        assert engine.core.sleeves["A"].equity == before
+        assert engine.core.recon_mismatch is True
+
+
+def test_sidecar_rejects_conflicting_config_on_load() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        engine = SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0))
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0)
+        try:
+            SidecarEngine(state_path, config=RiskConfig(min_s_price=12.0))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("conflicting persisted config was silently ignored")
+        SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0))
+
+
+def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        engine.handle(
+            "/fill",
+            {
+                "strategy_id": "A",
+                "realized_pnl": 0.0,
+                "raw_return": 0.0,
+                "is_close": False,
+                "counts_for_canary": False,
+            },
+            now=1001.5,
+        )
+        engine.core.sleeves["A"].in_canary = True
+        engine.handle(
+            "/fill",
+            {
+                "strategy_id": "A",
+                "realized_pnl": 0.0,
+                "raw_return": 0.01,
+                "is_close": True,
+                "counts_for_canary": True,
+                "released_unrealized_pnl": 0.0,
+            },
+            now=1002.0,
+        )
+        report = analyze_audit_log(audit_path)
+        assert report.canary_fill_entries == 1
+        assert report.blank_lines == 0
+        with open(audit_path, "a", encoding="utf-8") as handle:
+            handle.write("\n")
+        tampered = analyze_audit_log(audit_path)
+        assert tampered.chain_valid is False
+        assert tampered.blank_lines == 1
+        assert tampered.tamper_line is not None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(
+            Path(tmp) / "state.json",
+            audit_path,
+            config=RiskConfig(lease_ttl_sec=1.0),
+        )
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 100.0,
+                }
+            },
+            now=2000.0,
+        )
+        report = analyze_audit_log(audit_path)
+        assert report.sizing_shaved_pct == 0.0
+        assert report.total_rejected_notional == 100.0
+
+
+def test_xray_top3_trim_and_no_losing_trades_flag() -> None:
+    report = run_xray("all-positive", [0.01, 0.02, 0.03, 0.04, 0.05, 0.06], num_trials=1)
+    assert "NO_LOSING_TRADES_OBSERVED" in report.flags
+    assert report.mean_without_top3 == (0.01 + 0.02 + 0.03) / 3.0
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -2372,6 +2521,12 @@ def run_hardening_tests() -> None:
     test_cli_init_now_is_deterministic()
     test_paper_context_refresh_precedes_book()
     test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap()
+    test_partial_close_requires_explicit_released_upnl()
+    test_order_ids_are_full_uuid_hex_and_never_overwrite()
+    test_sidecar_audit_failure_rolls_back_mutation()
+    test_sidecar_rejects_conflicting_config_on_load()
+    test_forensics_blank_lines_canary_entries_and_sizing_shave()
+    test_xray_top3_trim_and_no_losing_trades_flag()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

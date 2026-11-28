@@ -251,6 +251,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             # zero-PnL fill only closes the position, so it must not
                             # step the Canary trade counter or the EMA a second time.
                             "counts_for_canary": False,
+                            "released_unrealized_pnl": 0.0,
                             "side": "short",
                         },
                         now=now + 7,
