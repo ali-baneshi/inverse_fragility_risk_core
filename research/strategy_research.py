@@ -622,9 +622,21 @@ class _Book:
     equity_curve: List[float] = field(default_factory=list)
 
 
-def _stress_proxy(bars: Sequence[DailyBar], index: int) -> float:
-    start = max(1, index - 30)
-    rets = [bars[k].close / bars[k - 1].close - 1.0 for k in range(start, index + 1)]
+def _stress_proxy(
+    bars: Sequence[DailyBar],
+    index: int,
+    history: Sequence[DailyBar] = (),
+) -> float:
+    """Annualized trailing volatility, seeded with in-sample history.
+
+    ``history`` supplies completed bars before ``bars[0]`` so the first OOS
+    replay days use real trailing volatility instead of the 1.0 fallback.
+    """
+    closes = [bar.close for bar in history] + [bar.close for bar in bars[: index + 1]]
+    if len(closes) < 6:
+        return 1.0
+    window = closes[-31:]
+    rets = [window[k] / window[k - 1] - 1.0 for k in range(1, len(window))]
     if len(rets) < 5:
         return 1.0
     vol_ann = statistics.pstdev(rets) * math.sqrt(365.0)
@@ -639,6 +651,7 @@ def _snapshot(
     coin: str,
     now: float,
     asset_return: Optional[float],
+    history: Sequence[DailyBar] = (),
 ) -> None:
     # Mark at the *previous* close: today's close is not knowable at today's open.
     mark_index = index - 1 if index > 0 else 0
@@ -673,7 +686,7 @@ def _snapshot(
         "total_equity": confirmed,
         "positions": [position.__dict__ for position in positions],
         "sleeve_unrealized_pnl": upnl,
-        "market_stress_mult": _stress_proxy(bars, mark_index),
+        "market_stress_mult": _stress_proxy(bars, mark_index, history),
     }
     if asset_return is not None:
         snapshot_payload["asset_daily_returns"] = {coin: asset_return}
@@ -692,6 +705,7 @@ def _replay(
     start_ts: float,
     asset_returns: Sequence[Optional[float]],
     sweep_every: int = 0,
+    history: Sequence[DailyBar] = (),
 ) -> Dict[str, Any]:
     """Day-by-day holdout replay with a strictly monotonic intra-day clock.
 
@@ -721,6 +735,7 @@ def _replay(
             coin,
             day_ts,
             asset_returns[index],
+            history,
         )
 
         if sweep_every and index > 0 and index % sweep_every == 0:
@@ -746,10 +761,21 @@ def _replay(
             ordered = sorted(
                 day_actions, key=lambda action: 0 if action["action"] == "exit" else 1
             )
+            exited_today = False
             for plan in ordered:
                 if plan["action"] == "enter" and book.position is None:
                     sleeve = engine.core.sleeves[sid]
-                    desired = max(0.0, sleeve.equity)
+                    if sleeve.equity <= 0.0:
+                        continue
+                    if exited_today:
+                        # Re-confirm equity after the exit settled so the new
+                        # intent cannot double-count the closed position.
+                        _snapshot(
+                            engine, books, bars, index, coin, nxt(),
+                            asset_returns[index], history,
+                        )
+                        exited_today = False
+                    desired = sleeve.equity
                     side = "long" if plan["kind"] == "trend" else "short"
                     code, decision = engine.handle(
                         "/evaluate",
@@ -870,6 +896,7 @@ def _replay(
                         }
                     )
                     book.position = None
+                    exited_today = True
         # Carry funding accrues on every day the delta-neutral position is held.
         for sid, book in books.items():
             position = book.position
@@ -1002,6 +1029,7 @@ def _run_single(
     config: Optional[RiskConfig] = None,
     start_in_canary: bool = False,
     sweep_every: int = 0,
+    history_bars: Sequence[DailyBar] = (),
 ) -> Dict[str, Any]:
     """Replay one sleeve alone on its own OOS window with a fresh engine."""
     engine, audit_path = _fresh_engine(results_dir, name, config)
@@ -1019,7 +1047,8 @@ def _run_single(
     timeline, same_day_skipped = _plans_on_timeline(trades, timeline_days, kind)
     plans = {sid: timeline}
     replay_info = _replay(
-        engine, bars, "BTC", books, plans, cost, start_ts, prior_returns, sweep_every
+        engine, bars, "BTC", books, plans, cost, start_ts, prior_returns,
+        sweep_every, history_bars,
     )
     report = analyze_audit_log(audit_path)
     raw = _raw_metrics(trades, START_EQUITY)
@@ -1048,6 +1077,7 @@ def _run_dual(
     cost: float,
     carry_is_returns: Sequence[float],
     prior_returns: Sequence[Optional[float]],
+    history_bars: Sequence[DailyBar] = (),
 ) -> Dict[str, Any]:
     """Isolated dual-sleeve replay on the shared (carry) OOS window.
 
@@ -1082,7 +1112,8 @@ def _run_dual(
     )
     plans = {trend_sid: trend_timeline, carry_sid: carry_timeline}
     replay_info = _replay(
-        engine, carry_bars, "BTC", books, plans, cost, start_ts, prior_returns, sweep_every=30
+        engine, carry_bars, "BTC", books, plans, cost, start_ts, prior_returns,
+        sweep_every=30, history=history_bars,
     )
     report = analyze_audit_log(audit_path)
     return {
@@ -1170,6 +1201,10 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
                 trend_trades(windowed["BTC"], params[0], params[1], cost),
                 trend_first, len(windowed["BTC"]) - 1,
             )
+            is_trades = _in_segment(
+                trend_trades(windowed["BTC"], params[0], params[1], cost),
+                0, trend_first - 1,
+            )
             param_payload = {"entry_n": params[0], "exit_n": params[1]}
         else:
             trades = _in_segment(
@@ -1179,26 +1214,55 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
                 ),
                 carry_first, len(carry_bars_all) - 1,
             )
+            is_trades = _in_segment(
+                carry_trades(
+                    carry_bars_all, params[0], params[1], cost,
+                    CARRY_BASIS_SHOCK_BPS / 10_000.0,
+                ),
+                0, carry_first - 1,
+            )
             param_payload = {"entry_ann": params[0], "exit_ann": params[1]}
         returns = [trade.ret for trade in trades]
+        is_returns = [trade.ret for trade in is_trades]
         entry: Dict[str, Any] = {
             "params": param_payload,
             "selection_basis": basis,
             "holdout": summarize(returns),
+            "plan_source": "in_sample_only",
+            "is_trades": len(is_returns),
         }
+
+        # Holdout X-Ray is a pure out-of-sample diagnostic.  It is recorded for
+        # evidence but never feeds the deployment plan or Stage 5 config.
         if len(returns) < 5:
-            entry["xray"] = {"verdict": "INSUFFICIENT_HOLDOUT_SAMPLE"}
+            entry["holdout_xray"] = {"verdict": "INSUFFICIENT_HOLDOUT_SAMPLE"}
+        else:
+            holdout_rep = run_xray(
+                f"path_a_{kind}_holdout", returns, ruin_dd=RUIN_DD, num_trials=M_TRIALS
+            )
+            entry["holdout_xray"] = {
+                "verdict": holdout_rep.verdict,
+                "t_stat": _t_stat(returns),
+                "noise_bar": _noise_bar(M_TRIALS),
+                "trades_for_95pct_proof": holdout_rep.trades_for_95pct_proof,
+                "safe_left_f": holdout_rep.safe_left_f,
+                "bootstrap_ruin_prob_at_safe": holdout_rep.bootstrap_ruin_prob_at_safe,
+                "flags": list(holdout_rep.flags),
+            }
+
+        if len(is_returns) < 5:
+            entry["is_xray"] = {"verdict": "INSUFFICIENT_IS_SAMPLE"}
             entry["deploy"] = False
             entry["start_in_canary"] = False
-            entry["plan_note"] = "fewer than 5 holdout trades; X-Ray and sizing are undefined"
+            entry["plan_note"] = "fewer than 5 in-sample trades; X-Ray and sizing are undefined"
             entry["plan_config"] = None
-            entry["deployment_decision"] = "BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE"
+            entry["deployment_decision"] = "BLOCKED_INSUFFICIENT_IS_SAMPLE"
             return entry
-        rep = run_xray(f"path_a_{kind}", returns, ruin_dd=RUIN_DD, num_trials=M_TRIALS)
+        rep = run_xray(f"path_a_{kind}_is", is_returns, ruin_dd=RUIN_DD, num_trials=M_TRIALS)
         plan = derive_deployment_plan(rep, ruin_dd=RUIN_DD)
-        entry["xray"] = {
+        entry["is_xray"] = {
             "verdict": rep.verdict,
-            "t_stat": _t_stat(returns),
+            "t_stat": _t_stat(is_returns),
             "noise_bar": _noise_bar(M_TRIALS),
             "trades_for_95pct_proof": rep.trades_for_95pct_proof,
             "safe_left_f": rep.safe_left_f,
@@ -1247,6 +1311,9 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
             "funding timing jitter, or liquidation.",
             "The audit head hash is run-specific (wall-clock timestamps) and is integrity "
             "evidence, not a byte-reproducible value.",
+            "Stage 4 deployment plans (X-Ray, min_s_price, vol_floor, Canary state) are "
+            "derived strictly from in-sample trade returns; the holdout X-Ray is a "
+            "diagnostic only and never feeds Stage 5.",
         ],
     }
     # The digest covers deterministic metrics only: audit head hashes are
@@ -1322,6 +1389,7 @@ def stage5_replay(
         out["trend_diagnostic_protected"] = _run_single(
             results_dir, "trend_diagnostic", trend_oos_bars, trend_oos, "trend",
             cost, trend_is_returns, trend_prior_returns, config=None,
+            history_bars=trend_is_bars,
         )
         out["trend_diagnostic_protected"]["label"] = (
             "diagnostic_only" if stage4.get("trend_convex", {}).get("deployment_decision")
@@ -1333,6 +1401,7 @@ def stage5_replay(
         out["carry_default_protected"] = _run_single(
             results_dir, "carry_default", carry_oos_bars, carry_oos, "carry",
             cost, carry_is_returns, carry_prior_returns, config=None,
+            history_bars=carry_is_bars,
         )
     else:
         out["carry_default_protected"] = {
@@ -1353,6 +1422,7 @@ def stage5_replay(
             results_dir, "carry_plan", carry_oos_bars, carry_oos, "carry",
             cost, carry_is_returns, carry_prior_returns,
             config=carry_cfg, start_in_canary=carry_start_in_canary,
+            history_bars=carry_is_bars,
         )
         out["carry_plan_protected"]["plan_note"] = carry_plan.get("plan_note")
     else:
@@ -1368,6 +1438,7 @@ def stage5_replay(
             results_dir, trend_oos, carry_oos_bars, carry_oos,
             carry_cfg, carry_start_in_canary, cost, carry_is_returns,
             carry_prior_returns,
+            history_bars=carry_is_bars,
         )
     return out
 
@@ -1391,10 +1462,12 @@ def main() -> None:
             "carry_selected": metrics["stage3_is"]["carry_selected"],
             "holdout": {
                 key: {
-                    "verdict": value["xray"]["verdict"],
+                    "holdout_verdict": value["holdout_xray"]["verdict"],
+                    "is_verdict": value["is_xray"]["verdict"],
                     "deploy": value["deploy"],
                     "start_in_canary": value["start_in_canary"],
-                    "t_stat": value["xray"].get("t_stat"),
+                    "is_t_stat": value["is_xray"].get("t_stat"),
+                    "holdout_t_stat": value["holdout_xray"].get("t_stat"),
                     "holdout": value["holdout"],
                 }
                 for key, value in metrics["stage4_holdout"].items()

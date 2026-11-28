@@ -155,7 +155,7 @@ def test_snapshot_never_uses_current_close_return() -> None:
         with patch.object(
             research,
             "_snapshot",
-            side_effect=lambda *args: seen.append(args[-1]),
+            side_effect=lambda *args: seen.append(args[6]),
         ):
             research._replay(
                 engine,
@@ -340,6 +340,69 @@ def test_full_harness_on_synthetic_fixture() -> None:
     assert digests[0] == digests[1], "deterministic metrics digest changed between runs"
 
 
+def test_stage4_plan_ignores_out_of_sample_returns() -> None:
+    """Stage 5 config/Canary must be derived from IS data only.
+
+    Perturbing every OOS close must not change the Stage 4 deployment plan or
+    the Stage 5 RiskConfig / Canary state.
+    """
+    original = research.DATA_DIR
+    try:
+        with tempfile.TemporaryDirectory() as data_tmp:
+            data_dir = Path(data_tmp)
+            _write_fixture(data_dir)
+            research.DATA_DIR = data_dir
+            windowed, meta = research.load_study_window()
+
+            def perturbed():
+                out = {}
+                for coin, bars in windowed.items():
+                    is_bars, oos_bars = research.split(bars)
+                    shifted = [
+                        replace(
+                            bar,
+                            open=bar.open * 1.03,
+                            high=bar.high * 1.03,
+                            low=bar.low * 1.03,
+                            close=bar.close * 1.03,
+                        )
+                        for bar in oos_bars
+                    ]
+                    out[coin] = is_bars + shifted
+                return out
+
+            with tempfile.TemporaryDirectory() as out_tmp:
+                with patch.object(
+                    research, "load_study_window", return_value=(windowed, meta)
+                ):
+                    base = research.run(Path(out_tmp))
+                with patch.object(
+                    research, "load_study_window", return_value=(perturbed(), meta)
+                ):
+                    shifted = research.run(Path(out_tmp))
+    finally:
+        research.DATA_DIR = original
+
+    for key in ("trend_convex", "carry_concave"):
+        if key not in base["stage4_holdout"]:
+            continue
+        left = base["stage4_holdout"][key]
+        right = shifted["stage4_holdout"][key]
+        assert left["plan_source"] == "in_sample_only"
+        assert left["plan_config"] == right["plan_config"], key
+        assert left["deploy"] == right["deploy"], key
+        assert left["start_in_canary"] == right["start_in_canary"], key
+        assert left["is_xray"] == right["is_xray"], key
+
+    for name, run in _stage5_runs(base).items():
+        other = _stage5_runs(shifted)[name]
+        assert run.get("config") == other.get("config"), name
+        assert run.get("start_in_canary") == other.get("start_in_canary"), name
+        assert run.get("carry_start_in_canary") == other.get(
+            "carry_start_in_canary"
+        ), name
+
+
 def run_research_tests() -> None:
     test_last_bar_exit_no_indexerror()
     test_t_stat_matches_xray_formula()
@@ -352,6 +415,7 @@ def run_research_tests() -> None:
     test_stage5_negative_equity_fails_closed()
     test_research_summary_selection_counts_match_grids()
     test_full_harness_on_synthetic_fixture()
+    test_stage4_plan_ignores_out_of_sample_returns()
     if (research.DATA_DIR / "manifest.json").exists():
         manifest = fetch_public_data.verify_snapshot()
         assert len(manifest["datasets"]) == 6

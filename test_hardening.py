@@ -1934,7 +1934,9 @@ def test_reference_bot_carry_exit_does_not_double_step_canary() -> None:
         assert all(rec["counts_for_canary"] is False for rec in daily)
         assert all(rec["raw_return"] == 0.0 for rec in daily)
         assert all(rec["counts_for_canary"] is True for rec in closes)
-        assert all(rec["realized_pnl"] == 0.0 for rec in closes)
+        # Closing fills now pay the exit half of the round-trip taker fee.
+        assert all(rec["realized_pnl"] <= 0.0 for rec in closes)
+        assert any(rec["realized_pnl"] < 0.0 for rec in closes)
         assert any(rec["raw_return"] != 0.0 for rec in closes), (
             "the completed carry trade must report its cumulative return"
         )
@@ -2315,6 +2317,82 @@ def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> Non
     assert stale["stale_delay_sec"] > 5.0
     assert stale["outage_gap_bps"] > 900.0
 
+
+
+def test_paper_stale_context_blocks_entries_but_allows_exits() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, context_sec=10000.0, context_stale_sec=10.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker = broker
+        session.last_context = client.fetch_context("BTC")
+        session.last_context_at = 900.0  # > context_stale_sec behind the book
+        session.pending_action = {
+            "kind": "exit",
+            "exit_reason": "TEST_EXIT",
+            "decision_mid": 100.0,
+            "decision_ts": 1001.0,
+        }
+        clock.now = 1002.0
+        with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+            session._tick(ticks_file)
+        assert broker.position is None, "stale context must still allow reduce-only exits"
+        assert session.ticks[-1]["context_stale"] is True
+
+        clock.now = 1003.0
+        later_book = _paper_book(1003.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, later_book)
+        session.pending_action = {
+            "kind": "entry",
+            "side": "long",
+            "decision_mid": 100.0,
+            "decision_ts": 1003.0,
+        }
+        clock.now = 1004.0
+        with open(Path(tmp) / "ticks.jsonl", "a", encoding="utf-8") as ticks_file:
+            session._tick(ticks_file)
+        action = session.ticks[-1]["action"]
+        assert action["action"] == "EXPIRED"
+        assert action["reason"] == "CONTEXT_STALE"
+        assert broker.position is not None and broker.position.side == "short"
+
+
+def test_paper_end_of_run_retries_transient_fetch_errors() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(
+            clock, [100.0, 100.0, 100.0], fail_at=(1000.0, 1001.0)
+        )
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp, poll_sec=1.0),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker = broker
+        clock.now = 1000.0
+        with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+            session._close_at_end(ticks_file)
+        assert session.error is None
+        assert broker.position is None
+        retries = [tick for tick in session.ticks if "error" in tick]
+        assert len(retries) == 2
+        assert session.ticks[-1]["action"]["attempt"] == 3
 
 def test_partial_close_requires_explicit_released_upnl() -> None:
     core = _fresh_core()
@@ -3798,6 +3876,8 @@ def run_hardening_tests() -> None:
     test_cli_init_now_is_deterministic()
     test_paper_context_refresh_precedes_book()
     test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap()
+    test_paper_stale_context_blocks_entries_but_allows_exits()
+    test_paper_end_of_run_retries_transient_fetch_errors()
     test_partial_close_requires_explicit_released_upnl()
     test_order_ids_are_full_uuid_hex_and_never_overwrite()
     test_sidecar_audit_failure_rolls_back_mutation()

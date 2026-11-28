@@ -1227,58 +1227,81 @@ class PaperSession:
                 }
                 self.pending_action = None
             elif self.pending_action["kind"] == "entry":
-                if self.broker.position is None:
-                    code, decision = self.engine.handle(
-                        "/evaluate",
-                        {
-                            "intent": {
-                                "strategy_id": self.cfg.strategy_id,
-                                "asset": self.cfg.coin,
-                                "venue": "hyperliquid",
-                                "collateral": "USDC",
-                                "side": self.pending_action["side"],
-                                "desired_notional": self.engine.core.sleeves[
-                                    self.cfg.strategy_id
-                                ].equity,
-                                "horizon_days": self.cfg.horizon_days,
-                            }
-                        },
-                        now=book.received_at,
-                    )
-                    if code != 200:
-                        raise RuntimeError(f"entry evaluation rejected: {decision}")
+                if context_stale:
+                    # Stale market context means stress_mult / funding are
+                    # unreliable: fail closed on new risk while still allowing
+                    # reduce-only exits to proceed.
                     action_record = {
                         "kind": "entry",
-                        "action": decision["action"],
-                        "reason": decision["reason"],
-                        "s_price": decision["s_price"],
-                        "s_struct": decision["s_struct"],
-                        "approved_notional": decision["approved_notional"],
+                        "action": "EXPIRED",
+                        "reason": "CONTEXT_STALE",
                         "age_sec": round(age, 3),
                     }
-                    if decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
-                        position = _apply_entry(
-                            self.engine,
-                            self.broker,
-                            book,
-                            decision,
-                            self.pending_action["side"],
-                            self.pending_action["decision_mid"],
-                            self.cfg.coin,
-                            self.cfg.strategy_id,
-                            self.cfg.fee_bps / 10_000.0,
-                            self.cfg.horizon_days,
+                    self.pending_action = None
+                elif self.broker.position is not None:
+                    self.pending_action = None
+                else:
+                    sleeve_equity = self.engine.core.sleeves[
+                        self.cfg.strategy_id
+                    ].equity
+                    if sleeve_equity <= 0.0:
+                        action_record = {
+                            "kind": "entry",
+                            "action": "SKIPPED",
+                            "reason": "NON_POSITIVE_EQUITY",
+                            "age_sec": round(age, 3),
+                        }
+                        self.pending_action = None
+                    else:
+                        code, decision = self.engine.handle(
+                            "/evaluate",
+                            {
+                                "intent": {
+                                    "strategy_id": self.cfg.strategy_id,
+                                    "asset": self.cfg.coin,
+                                    "venue": "hyperliquid",
+                                    "collateral": "USDC",
+                                    "side": self.pending_action["side"],
+                                    "desired_notional": sleeve_equity,
+                                    "horizon_days": self.cfg.horizon_days,
+                                }
+                            },
+                            now=book.received_at,
                         )
-                        action_record["levels_consumed"] = (
-                            position.entry_levels_consumed if position is not None else None
-                        )
-                        action_record["filled_notional"] = (
-                            position.initial_notional if position is not None else 0.0
-                        )
-                        action_record["partial"] = (
-                            position.entry_partial if position is not None else None
-                        )
-                self.pending_action = None
+                        if code != 200:
+                            raise RuntimeError(f"entry evaluation rejected: {decision}")
+                        action_record = {
+                            "kind": "entry",
+                            "action": decision["action"],
+                            "reason": decision["reason"],
+                            "s_price": decision["s_price"],
+                            "s_struct": decision["s_struct"],
+                            "approved_notional": decision["approved_notional"],
+                            "age_sec": round(age, 3),
+                        }
+                        if decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
+                            position = _apply_entry(
+                                self.engine,
+                                self.broker,
+                                book,
+                                decision,
+                                self.pending_action["side"],
+                                self.pending_action["decision_mid"],
+                                self.cfg.coin,
+                                self.cfg.strategy_id,
+                                self.cfg.fee_bps / 10_000.0,
+                                self.cfg.horizon_days,
+                            )
+                            action_record["levels_consumed"] = (
+                                position.entry_levels_consumed if position is not None else None
+                            )
+                            action_record["filled_notional"] = (
+                                position.initial_notional if position is not None else 0.0
+                            )
+                            action_record["partial"] = (
+                                position.entry_partial if position is not None else None
+                            )
+                        self.pending_action = None
             else:
                 decision_mid, stale_delay, outage_gap_bps = _exit_reference(
                     self.pending_action, book, self.cfg.stale_action_sec
@@ -1371,7 +1394,12 @@ class PaperSession:
                         "decision_mid": book.mid,
                         "decision_ts": book.received_at,
                     }
-            elif momentum is not None and abs(momentum) >= threshold_bps:
+            elif (
+                not context_stale
+                and self.engine.core.sleeves[self.cfg.strategy_id].equity > 0.0
+                and momentum is not None
+                and abs(momentum) >= threshold_bps
+            ):
                 self.pending_action = {
                     "kind": "entry",
                     "side": "long" if momentum > 0.0 else "short",
@@ -1454,7 +1482,17 @@ class PaperSession:
                         "end-of-run book exchange time moved backwards: "
                         f"{final_book.exchange_time_ms} < {self.last_exchange_time_ms}"
                     )
-                self.last_exchange_time_ms = final_book.exchange_time_ms
+                frozen_for = 0.0
+                if final_book.exchange_time_ms == self.last_exchange_time_ms:
+                    frozen_for = final_book.received_at - self.last_exchange_advance_at
+                    if frozen_for > self.cfg.book_freshness_sec:
+                        self.stale_book_ticks += 1
+                else:
+                    self.last_exchange_time_ms = final_book.exchange_time_ms
+                    self.last_exchange_advance_at = final_book.received_at
+                # Book any funding hour crossed since the last tick before the
+                # closing snapshot so cash and core equity move together.
+                self._apply_hourly_funding(final_book)
                 stress_mult = (
                     self.last_context.stress_mult if self.last_context is not None else 1.0
                 )
@@ -1502,6 +1540,8 @@ class PaperSession:
                     "decision_mid": decision_mid,
                     "stale_delay_sec": round(stale_delay, 3),
                 }
+                if frozen_for > self.cfg.book_freshness_sec:
+                    action_record["frozen_book_sec"] = round(frozen_for, 3)
                 if outage_gap_bps is not None:
                     action_record["outage_gap_bps"] = round(outage_gap_bps, 6)
                 remaining, trade, fill_info = _apply_exit(
@@ -1561,6 +1601,7 @@ class PaperSession:
                         "action": action_record,
                     },
                 )
+                self.error = None
                 if remaining is None:
                     return
                 if attempt < 3:
@@ -1572,12 +1613,16 @@ class PaperSession:
                     "local_ts": _local_iso(self.clock()),
                     "utc_ts": _utc_iso(self.clock()),
                     "end_of_run": True,
+                    "attempt": attempt,
                     "error": f"end_of_run_close: {exc}",
                 }
                 if action_record:
                     error_record["action"] = action_record
                 self._record(ticks_file, error_record)
                 self.error = f"end_of_run_close_failed: {exc}"
+                if attempt < 3:
+                    self.sleep(self.cfg.poll_sec)
+                    continue
                 return
 
 
@@ -1661,7 +1706,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         raise RuntimeError(f"Hyperliquid reports a special exchange status: {status}")
     candles, candle_latency_ms = client.fetch_daily_candles(args.coin, days=args.seed_days)
 
-    engine = SidecarEngine(state_path, audit_path)
+    engine = SidecarEngine(state_path, audit_path, clock=clock)
     seed_now = clock()
     daily_returns = _seed_volatility(engine, candles, args.coin, seed_now)
     code, payload = engine.handle(

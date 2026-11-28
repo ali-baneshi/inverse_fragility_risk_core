@@ -127,7 +127,10 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
             if carry_notional > 0:
                 active_positions.append({
                     "strategy_id": "carry_concave", "asset": "BTC_CARRY", "venue": "okx",
-                    "collateral": "USDT", "side": "long", "notional": carry_notional
+                    "collateral": "USDT", "side": "long", "notional": carry_notional,
+                    # Look through to BTC so the two sleeves share the structural
+                    # fault domain even though carry uses a distinct asset label.
+                    "risk_roots": ["BTC"],
                 })
 
             total_eq = (
@@ -263,21 +266,23 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                                 "desired_notional": carry_notional,
                                 "horizon_days": 1.0,
                                 "reduce_only": True,
+                                "risk_roots": ["BTC"],
                             }
                         },
                         now=now + 6,
                     )
                     if code != 200 or dec["action"] != "ALLOW":
                         raise RuntimeError(f"carry exit evaluation rejected: {dec}")
+                    exit_fee = carry_notional * taker_fee_rt / 2.0
                     code, fill = engine.handle(
                         "/fill",
                         {
                             "strategy_id": "carry_concave",
-                            "realized_pnl": 0.0,
-                            "raw_return": carry_cum_ret,
+                            "realized_pnl": -exit_fee,
+                            "raw_return": carry_cum_ret - taker_fee_rt,
                             "is_close": True,
                             # The completed carry position reports its cumulative
-                            # return once so Canary advances on a finished trade.
+                            # net return once so Canary advances on a finished trade.
                             "counts_for_canary": True,
                             "released_unrealized_pnl": 0.0,
                             "side": "short",
@@ -296,7 +301,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                         "intent": {
                             "strategy_id": "carry_concave", "asset": "BTC_CARRY", "venue": "okx",
                             "collateral": "USDT", "side": "long", "desired_notional": desired_c,
-                            "horizon_days": 1.0,
+                            "horizon_days": 1.0, "risk_roots": ["BTC"],
                         }
                     },
                     now=now + 6,
@@ -304,12 +309,13 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                 if dec["action"] in ("ALLOW", "RESIZE", "CANARY") and dec["approved_notional"] > 0:
                     carry_notional = dec["approved_notional"]
                     carry_cum_ret = 0.0
+                    entry_fee = carry_notional * taker_fee_rt / 2.0
                     engine.handle(
                         "/fill",
                         {
                             "order_id": dec["order_id"],
                             "strategy_id": "carry_concave",
-                            "realized_pnl": 0.0,
+                            "realized_pnl": -entry_fee,
                             "raw_return": 0.0,
                             "is_close": False,
                             "counts_for_canary": False,
