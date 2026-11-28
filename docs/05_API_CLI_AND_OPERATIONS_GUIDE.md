@@ -30,7 +30,8 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `run_all.py` | Single-command CI runner executing all 11 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
-| `docs/01..05_*.md` | Full English documentation suite | Documentation |
+| `docs/01..06_*.md` | Full English documentation suite, including the append-only implementation log | Documentation |
+| `LIVE_AUDIT_REPORT.md` | Dated audit, freeze, Path A, and live paper evidence report | Evidence |
 
 ---
 
@@ -47,7 +48,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 
 ## 1c. Frozen core `v0.2.2` notes
 
-`v0.2.2` is the current frozen core (tag on top of `v0.2.1`). Behavioural changes since `v0.2.1`:
+`v0.2.2` froze the core on top of `v0.2.1`; `v0.2.3` supersedes it (see §1d). Behavioural changes introduced by `v0.2.2`:
 
 - **Close fills must release their mark.** `on_fill` requires an explicit finite `released_unrealized_pnl` for every partial close and every close that does not count for Canary. The only omission allowed is a completed Canary-counting close on a sleeve with at most one confirmed position. A missing release sets `recon_mismatch=True`.
 - **Full UUID order IDs.** `evaluate` uses `uuid.uuid4().hex`, so an active `in_flight` reservation cannot be overwritten by a truncated-prefix collision.
@@ -57,6 +58,21 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 - **X-Ray trim and zero-loss flag.** The top-three trim keeps at least three observations, and an all-positive return stream receives `NO_LOSING_TRADES_OBSERVED`.
 
 The core is frozen: after `v0.2.2`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
+
+---
+
+## 1d. Frozen core `v0.2.3` notes
+
+`v0.2.3` is the current frozen core (tag on top of `v0.2.2`). Behavioural changes since `v0.2.2`:
+
+- **Atomic return seeding.** `RiskCore.observe_returns` validates the whole batch before applying any observation, so `[0.05, 0.08, NaN]` leaves the volatility estimate untouched. `SidecarEngine.handle("/seed_returns", ...)` restores the captured pre-state before returning HTTP `400`.
+- **Persisted reconciliation halt.** `dump_state` serializes `recon_mismatch` and `load_state` restores it, so a malformed `/snapshot` or `/fill` keeps the sidecar halted across a restart until a reconciled snapshot clears it. Legacy state without the field loads as `False`; a non-boolean value raises `ValueError`.
+- **Strict state JSON.** `RiskCore.load_state` rejects bare `NaN`, `Infinity`, and `-Infinity` tokens.
+- **Reject-path I/O safety.** A fail-closed rejection audits first, then persists the halt flag. If either write fails, the in-memory core stays halted and the route returns a clean HTTP `500` JSON payload instead of crashing the handler thread.
+- **Partial-mutation rollback.** Every mutating route passes its captured pre-state into `_reject`, so a mid-mutation `ValueError` cannot leave half-applied accounting state behind.
+- **Forensics first-fill Canary.** `analyze_audit_log` initializes `last_canary[sid]=False` on `register_sleeve`, so a sleeve whose very first `/fill` trips Canary is counted in `canary_fill_entries`. Consecutive fills inside Canary are not double-counted, and a sleeve already shown in Canary by an earlier `CANARY` evaluation is not falsely counted.
+
+The core is frozen: after `v0.2.3`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
 
 ---
 
@@ -140,13 +156,14 @@ if sweep > 0:
 core.validate_intent(TradeIntent(...))  # raises ValueError on malformed input
 ```
 
-Contract notes for the frozen `v0.2.0` core:
+Contract notes for the frozen `v0.2.3` core:
 
 - `total_equity` between snapshots is conservative: `sum(equity + min(0.0, unrealized_pnl))`. Unrealized losses shrink capacity immediately; unconfirmed unrealized gains never inflate it. Reconciliation inside `on_snapshot` still compares the exact marked ledger against confirmed equity.
 - Entering or restarting Canary uses `max(last_snapshot_ts, fill_timestamp)`, so an old heartbeat can never backdate `canary_entered_at` and collapse the wall-time unlock gate to seconds.
 - `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
 - `suggest_vault_sweep` rejects non-finite values, `sweep_ratio` outside `(0, 1]`, and negative `trigger_pct`.
 - `RiskCore.load_state` raises `ValueError` for any structural violation (non-object root, non-dict `cfg`/`sleeves`/`vols`, non-dict entries, malformed or unactivated `pending_cfg`).
+- Canary unlock raises the survival floor to `max(0.85, initial_floor_ratio) * equity` and resets the EMA to current equity, so a sleeve that earns its way out of probation cannot immediately risk its full pre-Canary cushion again.
 
 ---
 
@@ -208,7 +225,7 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 | Stage | Behavior |
 | :--- | :--- |
 | Volatility seed | 130 recent closed daily candles; close-to-close returns are sent through the audited `/seed_returns` route. Seeding updates volatility without renewing the Dead-Man's Lease. |
-| Live snapshot | Each poll builds a `Position` from the independent paper-broker position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. `confirmed_total_equity` is `broker_cash + unrealized`, never read back from `RiskCore.sleeves`. `asset_daily_returns` is refreshed from a UTC-day rollover return plus an hourly-rate-limited intraday shock that must exceed the current daily volatility, so two-second noise cannot masquerade as a daily return. |
+| Live snapshot | Each poll builds a `Position` from the independent paper-broker position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. `confirmed_total_equity` is `broker_cash + unrealized`, never read back from `RiskCore.sleeves`. `asset_daily_returns` is sent only when a *new* observation exists: a UTC-day rollover return, or an hourly-rate-limited symmetric peak-or-trough intraday shock that must exceed the un-stressed daily volatility. Calm ticks send no return, so one observation is never replayed into `/snapshot` every two seconds. |
 | Funding | One signed cashflow per crossed UTC hour: `funding_usd = -signed_notional * funding_hourly` (a long pays positive funding). It is booked to the paper broker and mirrored through `/fill` with `is_close=False, counts_for_canary=False`, so the broker/core ledger gap stays meaningful and Canary counters are untouched. |
 | Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, and neutral `spread_vs_normal` / `liq_wall_dist_pct` inputs. |
 | Decision | A 5-minute momentum probe triggers a `TradeIntent` when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a conservative floor for the short probe horizon; it is passed explicitly to the core and telemetry. |
@@ -238,5 +255,5 @@ Limitations of this runner: funding uses the latest polled hourly rate applied o
   - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.
   - Under `Cross-Margin` accounts hosting multiple virtual sleeves, monitor exchange-level liquidation distance in addition to per-sleeve `S_price`.
   - `adapter_example.py` assumes `create_order` returns a complete fill. Production adapters must model partial fills, order-status polling, cancellation, and reconciliation.
-  - `hyperliquid_paper.py` is a read-only paper adapter. It models displayed-book VWAP, partial fills, taker fees, and next-tick execution, but not funding payments, queue position, hidden liquidity, cross-margin, or liquidation. Its momentum probe is not a profitability claim.
+  - `hyperliquid_paper.py` is a read-only paper adapter. It models displayed-book VWAP, partial fills, taker fees, hourly funding cashflows, and next-tick execution, but not queue position, hidden liquidity, cross-margin, or liquidation. Its momentum probe is not a profitability claim.
   - In `sidecar.py`, bind strictly to `127.0.0.1` (localhost) unless placed behind authenticated TLS/mTLS.

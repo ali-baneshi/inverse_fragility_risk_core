@@ -32,7 +32,7 @@ data files.
    top-3-outlier removal, minimum trade counts.
 4. One-shot holdout read of the frozen candidate, fed straight into `xray.py`
    and `derive_deployment_plan`. No retuning after this point.
-5. Holdout replay through the frozen `RiskCore v0.2.2` + `SidecarEngine` +
+5. Holdout replay through the frozen `RiskCore v0.2.3` + `SidecarEngine` +
    `Forensics`, with genuinely distinct runs: `trend_diagnostic_protected`,
    `carry_default_protected`, `carry_plan_protected` (the actual Stage 4 plan),
    and an isolated `dual_sleeve` run with a strictly monotonic intra-day clock.
@@ -42,7 +42,7 @@ data files.
 - Convex trend: no parameter set passed the in-sample gates. Every cell is
   top-3-driven (`mean_without_top3 < 0`); the best-mean diagnostic cell was read
   once on the holdout, was `DANGEROUS`, and was blocked pre-flight.
-- Concave carry: four cells passed every IS gate; the higher IS mean selected
+- Concave carry: six cells passed every IS gate; the higher IS mean selected
   19.5% entry / 5.0% exit. That candidate produced **zero** holdout trades in
   the most recent 381 days, so it is `BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE` and
   has no out-of-sample evidence. The dual-sleeve replay is therefore effectively

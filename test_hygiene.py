@@ -6,7 +6,9 @@ Fails if the tree regresses toward bloat or drift:
 - any tracked raw run log (``ticks.jsonl`` / ``audit.jsonl``) or ``__pycache__``,
 - any home-directory absolute path inside tracked JSON/Markdown,
 - tracked working-tree size at or above 1 MB,
-- the verification-suite count quoted in docs/05 drifting from ``run_all.py``.
+- the verification-suite count quoted in docs/05 drifting from ``run_all.py``,
+- a structurally inconsistent or path-leaking ``reports/path_a_summary.json``,
+- the stale funding contradiction in docs/05.
 """
 
 from __future__ import annotations
@@ -83,6 +85,41 @@ def run_hygiene_tests() -> None:
                     "reports/live_paper_summary.json has unordered stats: "
                     f"{key} = {block}"
                 )
+
+    path_a_path = ROOT / "reports" / "path_a_summary.json"
+    if path_a_path.exists():
+        path_a = json.loads(path_a_path.read_text(encoding="utf-8"))
+        for key in (
+            "core_freeze",
+            "metrics_sha256",
+            "stage2_split",
+            "stage3_is",
+            "stage4_holdout",
+            "stage5_replay",
+            "eligible_counts",
+        ):
+            if key not in path_a:
+                problems.append(f"reports/path_a_summary.json is missing {key}")
+        stage3 = path_a.get("stage3_is", {})
+        for grid_name, count_key in (("trend_grid", "trend"), ("carry_grid", "carry")):
+            grid = stage3.get(grid_name)
+            if not isinstance(grid, list):
+                problems.append(f"reports/path_a_summary.json {grid_name} is not a list")
+                continue
+            actual = sum(1 for cell in grid if cell.get("eligible") is True)
+            reported = path_a.get("eligible_counts", {}).get(count_key)
+            if reported != actual:
+                problems.append(
+                    f"reports/path_a_summary.json eligible_counts.{count_key}={reported} "
+                    f"but {grid_name} has {actual} eligible cells"
+                )
+        if len(path_a.get("metrics_sha256", "")) != 64:
+            problems.append("reports/path_a_summary.json metrics_sha256 is not a SHA-256")
+
+    if "but not funding payments" in guide:
+        problems.append(
+            "docs/05 still claims the paper runner does not model funding payments"
+        )
 
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=True

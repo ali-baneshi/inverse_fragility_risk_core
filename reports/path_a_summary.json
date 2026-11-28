@@ -1,4 +1,51 @@
 {
+  "core_freeze": "v0.2.3",
+  "generated_utc": "2026-11-28T08:57:53+00:00",
+  "generated_local": "2026-11-28T12:27:53+03:30",
+  "command": "python3 research/fetch_public_data.py --clean; python3 research/strategy_research.py --clean (twice)",
+  "dataset_fetch": {
+    "fetched_at_utc": "2026-11-28T08:50:51.263913+00:00",
+    "endpoint": "https://api.hyperliquid.xyz/info",
+    "access": "public read-only; no keys, no orders",
+    "manifest_sha256": {
+      "candles_BTC_1d.json": "aa2474acd59529b20af9f9e2e87f6836c01dc0b87499eed85cdf012272b9507a",
+      "funding_BTC.json": "98c40c546e6bb5a7618593f5b5187370af5e6dd7fbbd56b038e0abd0dff8c66e",
+      "candles_ETH_1d.json": "ed8f35d4a9d28bd6e842e545a199e03158b17d991ac12108d0aa059bd9870ca5",
+      "funding_ETH.json": "790e103ba13b40175217c04a21108f54130efd4a07f850754a96be3e0f5feff0",
+      "candles_SOL_1d.json": "1a04c0ed88433d0c699895a5d8d679a77a5f7b6d9562bcd927046b3c4f7fc278",
+      "funding_SOL.json": "e57c3294ab4ce1aaf92c3dbf23ad8403cc1869b864edc8c5ef40f24c9bc856e7"
+    }
+  },
+  "metrics_sha256": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc",
+  "metrics_sha256_run1": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc",
+  "metrics_sha256_run2": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc",
+  "deterministic_reproduction": true,
+  "eligible_counts": {
+    "trend": 0,
+    "carry": 6
+  },
+  "stage5_verification": {
+    "path_a_trend_diagnostic_audit.jsonl": {
+      "chain_valid": true,
+      "events": 639,
+      "evaluations": 18,
+      "clock_skew_rejects": 0,
+      "recon_halts": 0,
+      "head_hash": "a434cf9762192d41277f2f0d1f4710835b26e0123b5df1aa11ad732e6e32ff4e",
+      "tamper_detected": true,
+      "tamper_line": 21
+    },
+    "path_a_dual_sleeve_audit.jsonl": {
+      "chain_valid": true,
+      "events": 404,
+      "evaluations": 10,
+      "clock_skew_rejects": 0,
+      "recon_halts": 0,
+      "head_hash": "1a04db04cd32385da4341c3f75f2ad2cf5a68e573a00aa330c8c5c7f697b7a96",
+      "tamper_detected": true,
+      "tamper_line": 59
+    }
+  },
   "stage1_hypotheses": {
     "hypotheses": {
       "trend_convex": "Delayed multi-day trend waves driven by late FOMO and forced capitulation: a Donchian breakout enters after the crowd has confirmed direction and exits on a shorter channel break, accepting frequent small chop losses for infrequent right-tail winners.",
@@ -578,7 +625,7 @@
       "sweep_every": 0,
       "forensics": {
         "chain_valid": true,
-        "head_hash": "6f10e8c02138bab9a57ed3a6b3a206bd5b1aad09968d03744a201b8244e4ad71",
+        "head_hash": "a434cf9762192d41277f2f0d1f4710835b26e0123b5df1aa11ad732e6e32ff4e",
         "events": 639,
         "evaluations": 18,
         "actions": {
@@ -663,7 +710,7 @@
       "bulkhead_note": "Both sleeves trade BTC on hyperliquid/USDC, so they share the global S_struct fault-key bulkhead.  The contention is intentional and visible in the audit reasons (CAPPED_BY_S_STRUCT); sleeves are otherwise isolated.",
       "forensics": {
         "chain_valid": true,
-        "head_hash": "069de60269d322ff8e48ba83a3622d4e8ce1b2500f5d8cc4b98e062a58bef270",
+        "head_hash": "1a04db04cd32385da4341c3f75f2ad2cf5a68e573a00aa330c8c5c7f697b7a96",
         "events": 404,
         "evaluations": 10,
         "actions": {
@@ -696,6 +743,5 @@
     "Carry is a delta-neutral funding model on daily funding only: spot-perp basis, short-leg margin, and liquidation are NOT modeled; the 10/50/100 bps basis sensitivity is the only basis proxy.",
     "Paper replay assumes full fills at the modeled price with no queue position, funding timing jitter, or liquidation.",
     "The audit head hash is run-specific (wall-clock timestamps) and is integrity evidence, not a byte-reproducible value."
-  ],
-  "metrics_sha256": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc"
+  ]
 }
