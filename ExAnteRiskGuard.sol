@@ -32,13 +32,24 @@ contract ExAnteRiskGuard {
     mapping(address => bool) public approvedVenue;
     mapping(address => uint256) public venueExposure;
     mapping(bytes32 => uint256) public assetExposure;
+    struct PositionExposure {
+        uint256 notional;
+        uint256 dollarVol;
+    }
+    mapping(bytes32 => PositionExposure) public positionExposure;
     uint256 public totalLongDollarVol;    // Sum(notional * sigmaBps) / BPS
     uint256 public totalShortDollarVol;   // Sum(notional * sigmaBps) / BPS
+
+    bool public hasPendingVaultSweep;
+    uint256 public pendingVaultFloor;
+    uint256 public pendingVaultSweepAmount;
+    uint256 public vaultSweepActivatesAt;
 
     event TradeApproved(address indexed venue, bytes32 indexed asset, bool isLong, uint256 notional, bool reduceOnly);
     event ConfigTightened(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps);
     event ConfigLoosenQueued(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps, uint256 activatesAt);
     event ConfigLoosened(uint256 minSPrice, uint256 maxStructBps, uint256 volFloorBps);
+    event VaultSweepQueued(uint256 sweepAmount, uint256 newFloor, uint256 activatesAt);
     event VaultSwept(address indexed coldVault, uint256 amount, uint256 newFloor);
     event OperatorUpdated(address indexed previousOperator, address indexed newOperator);
 
@@ -100,6 +111,10 @@ contract ExAnteRiskGuard {
         operator = newOperator;
     }
 
+    function positionKey(address venue, bytes32 asset, bool isLong) public pure returns (bytes32) {
+        return keccak256(abi.encode(venue, asset, isLong));
+    }
+
     /// @notice Asymmetric Ulysses Timelock: tightening applies in 0s; loosening waits 48h.
     function requestConfigUpdate(
         uint256 newMinSPrice,
@@ -145,12 +160,10 @@ contract ExAnteRiskGuard {
     /// @notice Ex-Ante Survival Gate called by off-chain bot before routing a trade.
     ///         In a full Vault/Safe Guard, `totalEquity`, `sigmaBps`, and `oracleTs` are read directly
     ///         from tamper-resistant on-chain oracles (Chainlink/Pyth + TWAP) and post-tx balance delta is verified.
-    /// @dev Blueprint limitation: aggregate dollar-vol is bookkept, not per-position entry sigma.
-    ///      An entry adds `notional * entrySigma / BPS`, while a reduceOnly call subtracts
-    ///      `notional * currentSigma / BPS`. If volatility changes between entry and exit, the
-    ///      aggregate can remain inflated or be zeroed prematurely. A production guard needs a
-    ///      position registry keyed by venue/asset (or signed exposure deltas) so reductions use
-    ///      the same sigma that was added at entry.
+    /// @dev Blueprint limitation: `totalEquity`, `oracleSigmaBps`, and `oracleUpdatedAt`
+    ///      are operator-supplied, and the contract does not verify that a token transfer
+    ///      actually occurred. Per-position dollar-vol is bookkept at entry so a reduction
+    ///      removes only the recorded exposure for that venue/asset/side.
     ///      For `reduceOnly`, `isLong` identifies the position side being reduced. This differs
     ///      from Python `RiskCore`, where `side` identifies the execution order side.
     function checkAndRecordTrade(
@@ -163,27 +176,51 @@ contract ExAnteRiskGuard {
         uint256 oracleSigmaBps,
         uint256 oracleUpdatedAt
     ) external onlyOperator {
-        if (!approvedVenue[venue]) revert UnapprovedVenue();
-        // Reject zero-notional spam and future oracle timestamps, which would
-        // otherwise underflow `oracleUpdatedAt + maxOracleAge` and bypass the lease.
-        if (notional == 0 || oracleUpdatedAt > block.timestamp) revert InvalidInput();
-
-        uint256 effSigma = oracleSigmaBps > volFloorBps ? oracleSigmaBps : volFloorBps;
-        uint256 dVol = (notional * effSigma) / BPS;
+        if (notional == 0) revert InvalidInput();
+        bytes32 key = positionKey(venue, asset, isLong);
 
         // Rule 0: Always allow reducing existing exposure (never trap inside a burning building!)
         if (reduceOnly) {
-            venueExposure[venue] = venueExposure[venue] > notional ? venueExposure[venue] - notional : 0;
-            assetExposure[asset] = assetExposure[asset] > notional ? assetExposure[asset] - notional : 0;
-            // dVol uses the current oracleSigmaBps, not the entry sigma. See the NatSpec above.
-            if (isLong) {
-                totalLongDollarVol = totalLongDollarVol > dVol ? totalLongDollarVol - dVol : 0;
+            PositionExposure memory entry = positionExposure[key];
+            if (entry.notional == 0) revert InvalidInput();
+            uint256 reduceNotional = notional < entry.notional ? notional : entry.notional;
+            uint256 reduceVol = reduceNotional == entry.notional
+                ? entry.dollarVol
+                : (entry.dollarVol * reduceNotional) / entry.notional;
+            if (reduceNotional == entry.notional) {
+                delete positionExposure[key];
             } else {
-                totalShortDollarVol = totalShortDollarVol > dVol ? totalShortDollarVol - dVol : 0;
+                positionExposure[key] = PositionExposure({
+                    notional: entry.notional - reduceNotional,
+                    dollarVol: entry.dollarVol - reduceVol
+                });
             }
-            emit TradeApproved(venue, asset, isLong, notional, true);
+            venueExposure[venue] = venueExposure[venue] > reduceNotional
+                ? venueExposure[venue] - reduceNotional
+                : 0;
+            assetExposure[asset] = assetExposure[asset] > reduceNotional
+                ? assetExposure[asset] - reduceNotional
+                : 0;
+            if (isLong) {
+                totalLongDollarVol = totalLongDollarVol > reduceVol
+                    ? totalLongDollarVol - reduceVol
+                    : 0;
+            } else {
+                totalShortDollarVol = totalShortDollarVol > reduceVol
+                    ? totalShortDollarVol - reduceVol
+                    : 0;
+            }
+            emit TradeApproved(venue, asset, isLong, reduceNotional, true);
             return;
         }
+
+        if (!approvedVenue[venue]) revert UnapprovedVenue();
+        // Future oracle timestamps would underflow `oracleUpdatedAt + maxOracleAge`.
+        if (oracleUpdatedAt > block.timestamp) revert InvalidInput();
+
+        uint256 effSigma = oracleSigmaBps > volFloorBps ? oracleSigmaBps : volFloorBps;
+        // Ceiling division prevents dust-splitting from opening risk with dVol == 0.
+        uint256 dVol = (notional * effSigma + BPS - 1) / BPS;
 
         // 1. Dead-Man's Oracle Freshness Lease
         if (block.timestamp > oracleUpdatedAt + maxOracleAge) revert StaleOracle();
@@ -205,7 +242,7 @@ contract ExAnteRiskGuard {
         uint256 bigSide = nextLong >= nextShort ? nextLong : nextShort;
         uint256 smallSide = nextLong >= nextShort ? nextShort : nextLong;
         // Worst-case same-side stacking + 25% residual risk on opposite-side hedge
-        uint256 portfolioDollarVol = bigSide + (smallSide / 4);
+        uint256 portfolioDollarVol = bigSide + ((smallSide + 3) / 4);
 
         if (portfolioDollarVol * minSPrice > cushion) revert PriceSurvivalBreached();
 
@@ -214,15 +251,32 @@ contract ExAnteRiskGuard {
         assetExposure[asset] = nextAssetExp;
         totalLongDollarVol = nextLong;
         totalShortDollarVol = nextShort;
+        PositionExposure storage pos = positionExposure[key];
+        pos.notional += notional;
+        pos.dollarVol += dVol;
 
         emit TradeApproved(venue, asset, isLong, notional, false);
     }
 
-    /// @notice Record a one-way profit sweep to immutable coldVault and rescale survivalFloor proportionally.
-    function recordVaultSweep(uint256 equityBefore, uint256 sweepAmount) external onlyOwner {
+    /// @notice Queue a one-way profit sweep; the floor reduction waits for the Ulysses timelock.
+    function requestVaultSweep(uint256 equityBefore, uint256 sweepAmount) external onlyOwner {
         require(sweepAmount > 0 && sweepAmount < equityBefore, "INVALID_SWEEP");
         uint256 equityAfter = equityBefore - sweepAmount;
-        survivalFloor = (survivalFloor * equityAfter) / equityBefore;
-        emit VaultSwept(coldVault, sweepAmount, survivalFloor);
+        uint256 newFloor = (survivalFloor * equityAfter) / equityBefore;
+        if (newFloor == 0) revert InvalidInput();
+        pendingVaultFloor = newFloor;
+        pendingVaultSweepAmount = sweepAmount;
+        vaultSweepActivatesAt = block.timestamp + TIMELOCK_DELAY;
+        hasPendingVaultSweep = true;
+        emit VaultSweepQueued(sweepAmount, newFloor, vaultSweepActivatesAt);
+    }
+
+    function executeVaultSweep() external onlyOwner {
+        if (!hasPendingVaultSweep || block.timestamp < vaultSweepActivatesAt) {
+            revert TimelockNotReady();
+        }
+        survivalFloor = pendingVaultFloor;
+        hasPendingVaultSweep = false;
+        emit VaultSwept(coldVault, pendingVaultSweepAmount, survivalFloor);
     }
 }
