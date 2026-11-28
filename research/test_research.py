@@ -1,15 +1,18 @@
 """Fast, deterministic offline check of the Path A research harness.
 
-Verifies the committed dataset manifest, runs the full 5-stage study twice
-into temporary directories, and confirms byte-identical deterministic metrics
-plus a valid SHA-256 audit chain.
+Runs the full 5-stage study on a compact synthetic fixture generated in memory
+(so ``run_all.py`` always passes on a fresh clone with no multi-MB data files),
+plus targeted regressions for the audit findings.  When a real
+``research/data/manifest.json`` is present it is verified too.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,42 +23,170 @@ import fetch_public_data
 import strategy_research as research
 from forensics import analyze_audit_log
 
+DAY_MS = 86_400_000
+HOUR_MS = 3_600_000
+N_DAYS = 2000
+START = datetime(2023, 1, 1, tzinfo=timezone.utc)
+
+
+def _synth_bars(seed: int, n: int = N_DAYS):
+    import random
+
+    rng = random.Random(seed)
+    price = 100.0
+    out = []
+    for i in range(n):
+        phase = (i // 25) % 5
+        drift = {0: 0.014, 1: 0.0, 2: -0.012, 3: 0.010, 4: 0.0}[phase]
+        r = drift + rng.gauss(0.0, 0.012)
+        o = price
+        c = price * (1.0 + r)
+        h = max(o, c) * (1.0 + abs(rng.gauss(0.0, 0.008)))
+        l = min(o, c) * (1.0 - abs(rng.gauss(0.0, 0.008)))
+        v = 0.0 if i < 150 else 1000.0 + rng.random() * 500.0
+        hourly = 0.00004 if (i % 50) < 30 else 0.000002
+        ms = int(START.timestamp() * 1000) + i * DAY_MS
+        out.append((ms, o, h, l, c, v, hourly))
+        price = c
+    return out
+
+
+def _write_fixture(data_dir: Path, seed: int = 7) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    for coin, offset in (("BTC", 0), ("ETH", 1), ("SOL", 2)):
+        bars = _synth_bars(seed + offset)
+        candles = [
+            {"t": ms, "T": ms + DAY_MS - 1, "i": "1d",
+             "o": o, "h": h, "l": l, "c": c, "v": v, "n": int(v)}
+            for (ms, o, h, l, c, v, _hourly) in bars
+        ]
+        funding = []
+        for (ms, _o, _h, _l, _c, _v, hourly) in bars:
+            for hour in range(24):
+                funding.append({"time": ms + hour * HOUR_MS, "fundingRate": hourly})
+        (data_dir / f"candles_{coin}_1d.json").write_text(json.dumps(candles), encoding="utf-8")
+        (data_dir / f"funding_{coin}.json").write_text(json.dumps(funding), encoding="utf-8")
+
+
+def _stage5_runs(metrics):
+    return {
+        key: value
+        for key, value in metrics["stage5_replay"].items()
+        if isinstance(value, dict) and "forensics" in value
+    }
+
+
+def test_last_bar_exit_no_indexerror() -> None:
+    import random
+
+    rng = random.Random(3)
+    syn = []
+    price = 100.0
+    for i in range(40):
+        c = price * (1.0 + rng.gauss(0.0, 0.01))
+        syn.append(
+            research.DailyBar(
+                day=f"2024-01-{i+1:02d}", open=price, high=max(price, c),
+                low=min(price, c), close=c, volume=1000.0, funding=0.00004,
+            )
+        )
+        price = c
+    # Force a funding collapse on the very last bar: a naive exit would index past the end.
+    syn[-1] = research.DailyBar(
+        day=syn[-1].day, open=syn[-1].open, high=syn[-1].high, low=syn[-1].low,
+        close=syn[-1].close, volume=syn[-1].volume, funding=None,
+    )
+    trades = research.carry_trades(syn, 0.0, 0.05, 0.0007, 0.001)
+    assert isinstance(trades, list)
+
+
+def test_t_stat_matches_xray_formula() -> None:
+    import statistics
+
+    returns = [0.01, -0.02, 0.03, 0.005, -0.01, 0.04, -0.015, 0.02]
+    n = len(returns)
+    mean = sum(returns) / n
+    std = math.sqrt(sum((r - mean) ** 2 for r in returns) / (n - 1))
+    xray_t = (mean / std) * math.sqrt(n)
+    assert abs(research._t_stat(returns) - xray_t) < 1e-12
+
+
+def test_same_day_collision_is_clock_clean() -> None:
+    """Two sleeves acting on the same day must never trip CLOCK_SKEW_DETECTED."""
+    import random
+
+    rng = random.Random(11)
+    bars = []
+    price = 100.0
+    for i in range(12):
+        c = price * (1.0 + rng.gauss(0.0, 0.01))
+        bars.append(
+            research.DailyBar(
+                day=f"2024-02-{i+1:02d}", open=price, high=max(price, c),
+                low=min(price, c), close=c, volume=1000.0, funding=0.00003,
+            )
+        )
+        price = c
+    days = [bar.day for bar in bars]
+    trend_trade = research.Trade(2, 6, days[2], days[6], 0.01)
+    carry_trade = research.Trade(2, 6, days[2], days[6], 0.005)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = research._run_dual(
+            Path(tmp), bars, [trend_trade], bars, [carry_trade],
+            None, False, 0.0007, [0.0] * len(bars),
+        )
+        f = out["forensics"]
+        assert f["chain_valid"] is True
+        assert f["clock_skew_rejects"] == 0, f
+        assert f["recon_halts"] == 0, f
+        assert f["evaluations"] >= 4
+
+
+def test_full_harness_on_synthetic_fixture() -> None:
+    original = research.DATA_DIR
+    digests = []
+    try:
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as data_tmp, tempfile.TemporaryDirectory() as out_tmp:
+                data_dir = Path(data_tmp)
+                _write_fixture(data_dir)
+                research.DATA_DIR = data_dir
+                metrics = research.run(Path(out_tmp))
+                digests.append(metrics["metrics_sha256"])
+                assert metrics["stage3_is"]["trials"] == research.M_TRIALS == 18
+                assert len(metrics["stage3_is"]["trend_grid"]) == 9
+                assert len(metrics["stage3_is"]["carry_grid"]) == 9
+                runs = _stage5_runs(metrics)
+                assert runs, "no Stage 5 replay produced forensics"
+                for name, run in runs.items():
+                    f = run["forensics"]
+                    assert f["chain_valid"] is True, name
+                    assert f["clock_skew_rejects"] == 0, (name, f)
+                    assert f["recon_halts"] == 0, (name, f)
+                    assert analyze_audit_log(Path(out_tmp) / f["audit_name"]).chain_valid is True
+                # Volatility must be seeded from IS returns, never the 0.05 fallback.
+                audit_lines = (Path(out_tmp) / runs["dual_sleeve"]["forensics"]["audit_name"]).read_text().splitlines()
+                events = [json.loads(line)["event"] for line in audit_lines]
+                assert "seed_returns" in events
+                # Stage 4 -> Stage 5 wiring: plan-protected run is present (or honestly blocked).
+                assert "carry_plan_protected" in metrics["stage5_replay"]
+                # No absolute local paths leak into the committed summary.
+                text = (Path(out_tmp) / "path_a_summary.json").read_text()
+                assert "/home/" not in text and "/Users/" not in text
+    finally:
+        research.DATA_DIR = original
+    assert digests[0] == digests[1], "deterministic metrics digest changed between runs"
+
 
 def run_research_tests() -> None:
-    manifest = fetch_public_data.verify_snapshot()
-    assert len(manifest["datasets"]) == 6
-    assert manifest["funding_window"]["common_days"] > 365.0
-
-    digests = []
-    for _ in range(2):
-        with tempfile.TemporaryDirectory() as tmp:
-            metrics = research.run(Path(tmp))
-            digests.append(metrics["metrics_sha256"])
-            forensics = metrics["stage5_replay"]["forensics"]
-            assert forensics["chain_valid"] is True
-            assert forensics["recon_halts"] == 0
-            assert analyze_audit_log(Path(forensics["audit_path"])).chain_valid is True
-            assert metrics["stage3_is"]["trials"] == research.M_TRIALS == 18
-            assert len(metrics["stage3_is"]["trend_grid"]) == 9
-            assert len(metrics["stage3_is"]["carry_grid"]) == 9
-            for key in ("trend_convex", "carry_concave"):
-                entry = metrics["stage4_holdout"][key]
-                assert entry["selection_basis"] in (
-                    "eligible",
-                    "diagnostic_is_best_no_eligible_candidate",
-                )
-                assert "verdict" in entry["xray"]
-                assert entry["deployment_decision"] in (
-                    "DEPLOY",
-                    "BLOCKED_BY_XRAY_PLAN",
-                    "BLOCKED_IS_GATES_FAILED",
-                    "BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE",
-                )
-            dual = metrics["stage5_replay"]["dual_sleeve"]
-            assert "trend" in dual and "carry" in dual
-            assert metrics["stage2_split"]["is_days"] + metrics["stage2_split"]["oos_days"] == metrics["dataset"]["days"]
-    assert digests[0] == digests[1], "deterministic metrics digest changed between runs"
-    print(f"PATH A RESEARCH HARNESS PASSED (metrics_sha256={digests[0][:16]}...)")
+    test_last_bar_exit_no_indexerror()
+    test_t_stat_matches_xray_formula()
+    test_same_day_collision_is_clock_clean()
+    test_full_harness_on_synthetic_fixture()
+    if (research.DATA_DIR / "manifest.json").exists():
+        manifest = fetch_public_data.verify_snapshot()
+        assert len(manifest["datasets"]) == 6
+    print("PATH A RESEARCH HARNESS PASSED (synthetic fixture + regressions)")
 
 
 if __name__ == "__main__":

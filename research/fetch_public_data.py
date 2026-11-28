@@ -170,11 +170,17 @@ def validate_candles(coin: str, candles: List[Dict[str, Any]]) -> Dict[str, Any]
         if previous and open_ms - previous > DAY_MS * 1.5:
             gaps += 1
         previous = open_ms
+    zero_volume = sum(1 for candle in candles if float(candle.get("v", 0.0)) <= 0.0)
     return {
         "records": len(candles),
         "first": _iso(int(candles[0]["t"])),
         "last": _iso(int(candles[-1]["t"])),
         "gaps": gaps,
+        "zero_volume_days": zero_volume,
+        "zero_volume_note": (
+            "zero-volume daily candles are pre-Hyperliquid external backfill; "
+            "kept for the trend price series, excluded from the carry funding window"
+        ),
     }
 
 
@@ -277,15 +283,29 @@ def verify_snapshot() -> Dict[str, Any]:
     return manifest
 
 
+def clean_data_dir() -> int:
+    """Remove raw dataset JSONs so every fresh fetch starts clean."""
+    removed = 0
+    if DATA_DIR.exists():
+        for path in sorted(DATA_DIR.glob("*.json")):
+            path.unlink()
+            removed += 1
+    return removed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="only re-check the manifest")
+    parser.add_argument("--clean", action="store_true", help="purge raw data before fetching")
     args = parser.parse_args()
     if args.verify:
         manifest = verify_snapshot()
         print(json.dumps(manifest["funding_window"], indent=2))
         print("manifest verified")
         return
+    if args.clean:
+        removed = clean_data_dir()
+        print(f"[clean] removed {removed} raw dataset file(s)", flush=True)
     manifest = fetch_snapshot()
     print(json.dumps(manifest["funding_window"], indent=2))
     print(f"wrote {len(manifest['datasets'])} datasets to {DATA_DIR}")

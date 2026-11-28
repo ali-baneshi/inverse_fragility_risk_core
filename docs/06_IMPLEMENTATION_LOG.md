@@ -948,3 +948,32 @@ Findings and fixes (root cause first):
 Regressions added to `test_hardening.py`: Canary total-exposure cap; sidecar monotonic clock + audit-hash write order; HTTP sidecar survives wall step-back; forensics `clock_skew_rejects`; adapter multi-strategy uPnL + reduce-only release; linear short PnL; `cli init --now`; paper context-before-book; paper end-of-run decision-mid + outage gap. `test_invariants.py` asserts the Canary total-exposure cap inside the 5,000-step fuzzer.
 
 Verification: `python3 test_hardening.py` (passed), `python3 test_invariants.py` (5,000 steps, zero violations), `python3 test_fault_injection.py` (7 drills), `python3 run_all.py` (all 10 suites), `python3 pipeline_demo.py` (baseline unchanged). Reference bot: Trend active $5,534.67, Carry active $5,337.24, total $11,446.65; audit head `bd5cdcee0f7c…`; `clock_skew_rejects=0`.
+
+---
+
+## 32. Post-Audit Phase 2 — Path A Research Harness Defects
+
+| Field | Value |
+| Local time | 2026-11-28T13:30:00+0330 |
+| UTC time | 2026-11-28T10:00:00Z |
+| Checkpoint | `fix(research): correct Path A clock, splits, sizing and forensics` |
+
+Findings and fixes (root cause first):
+
+- **Stage 5 same-day clock collision (`CLOCK_SKEW_DETECTED`).** Trend used `now+1/+2` and carry reused `now+1` on shared days, so carry's second call was rejected as backward. Fix: one strictly monotonic intra-day cursor incremented before every `/evaluate` and `/fill` across all sleeves; each day is anchored at its own `day_ts`.
+- **Stage 5 mislabeled / duplicated runs.** `trend_protected`, `carry_protected`, and `dual_sleeve` all wrote the same dual-sleeve books. Fix: genuinely distinct fresh-engine runs — `trend_diagnostic_protected` (trend alone, default config, labelled `diagnostic_only` when IS failed), `carry_default_protected` (carry alone, default config), `carry_plan_protected` (carry alone using the actual Stage 4 `DeploymentPlan` config + `start_in_canary`, or honestly blocked), and `dual_sleeve` (shared BTC/hyperliquid S_struct contention documented).
+- **Empty volatility (`vols == {}`).** Stage 5 never seeded returns. Fix: `/seed_returns` from IS daily returns before OOS, and `asset_daily_returns` on every OOS `/snapshot`.
+- **Friction mismatch.** Stage 4 used `(FEE+SLIP)` per side while Stage 5 dropped slippage; trend `raw_return` omitted entry cost. Fix: identical `cost = (FEE_BPS+SLIP_BPS)/1e4` in both stages and both entry and exit costs deducted.
+- **Vault sweeps after the replay.** Fix: 30-day `suggest_vault_sweep`/`/capital_flow` now runs inside the daily `_replay` loop with the monotonic clock.
+- **`_t_stat` used population stdev.** Fix: sample `statistics.stdev`, matching `xray.py` exactly.
+- **`carry_trades` last-bar `IndexError`.** Fix: loop stops one bar early.
+- **Carry split on the wrong window.** Carry was split on 2,001 candles (52.5/47.5 effective) and dropped 8-hour funding days. Fix: carry is split 70/30 on its own hourly-funding window from `2023-06-08`; trend keeps its own candle split; both IS/OOS date ranges are recorded. Zero-volume pre-Hyperliquid backfill counts are recorded in the dataset metadata and manifest.
+- **Edge-cell plateau false positive.** Edge cells were marked plateau without testing their `-30%` neighbour. Fix: full ±30% neighbourhood test — missing neighbours are probed at exactly ±30% as a robustness check (not an optimisation trial), so `M` stays 18.
+- **Basis risk understated.** Fix: 10/50/100 bps basis-shock sensitivity table plus explicit non-claims that spot-perp basis, short-leg margin, and liquidation are not modeled.
+- **Absolute local paths in summaries.** Fix: summaries carry only audit filenames, never absolute paths.
+
+Results on the committed real dataset (honest, not tuned): neither sleeve passes every IS gate. Trend's edge is entirely top-3 outliers (`mean_without_top3 < 0` for all nine cells), so no trend candidate is eligible; the best diagnostic cell (20,13) is replayed as `diagnostic_only`. The interior/edge-probed carry candidate (0.195, 0.05) has zero OOS trades, so carry is `BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE`. Stage 5 therefore reports `trend_diagnostic_protected` (raw −13.9% vs protected −3.6%, 9 trades) and a dual-sleeve that is effectively trend-only in the shared carry window; carry standalone is honestly marked "no OOS trades".
+
+Regressions added to `research/test_research.py`: last-bar carry exit, sample-std `t_stat` equal to the X-Ray formula, same-day Trend+Carry collision with `clock_skew_rejects == 0`, and a full 5-stage harness run on a deterministic synthetic fixture (deterministic `metrics_sha256`, valid chains, `clock_skew_rejects == 0`, `recon_halts == 0`, `seed_returns` present, plan wiring present, no absolute paths). The suite now runs fully offline without committed `research/data`.
+
+Verification: `python3 research/test_research.py` passed; `python3 run_all.py` all 10 suites; real-data `strategy_research.py` deterministic across two runs (`metrics_sha256` identical), all Stage 5 chains valid with `clock_skew_rejects=0`, `recon_halts=0`.
