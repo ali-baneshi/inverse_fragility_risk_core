@@ -32,7 +32,7 @@ data files.
    top-3-outlier removal, minimum trade counts.
 4. One-shot holdout read of the frozen candidate, fed straight into `xray.py`
    and `derive_deployment_plan`. No retuning after this point.
-5. Holdout replay through the frozen `RiskCore v0.2.1` + `SidecarEngine` +
+5. Holdout replay through the frozen `RiskCore v0.2.2` + `SidecarEngine` +
    `Forensics`, with genuinely distinct runs: `trend_diagnostic_protected`,
    `carry_default_protected`, `carry_plan_protected` (the actual Stage 4 plan),
    and an isolated `dual_sleeve` run with a strictly monotonic intra-day clock.

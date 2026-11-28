@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-27 (Asia/Tehran, UTC+03:30)
 **Repository:** `inverse_fragility_risk_core`
-**Live runs:** v1 2026-11-27 12:32:03–12:47:05 local (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local (11:46:16–12:01:18 UTC); v3 2026-11-27 16:46–17:01 local (13:16–13:31 UTC); v4 2026-11-27 19:08–19:39 local (15:38–16:09 UTC), 30 minutes against the frozen `v0.2.0` core; v5 (post-audit) 2026-11-28 against the frozen `v0.2.1` core. Raw logs for v1–v4 were purged under the retention policy; their compact metrics are retained in Sections 4–8 and `docs/06`.
+**Live runs:** v1 2026-11-27 12:32:03–12:47:05 local (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local (11:46:16–12:01:18 UTC); v3 2026-11-27 16:46–17:01 local (13:16–13:31 UTC); v4 2026-11-27 19:08–19:39 local (15:38–16:09 UTC), 30 minutes against the frozen `v0.2.0` core; v5 (post-audit) 2026-11-28 against the frozen `v0.2.1` core; v6 (post-audit) 2026-11-28 08:18:51–08:33:52 local (04:48:51–05:03:52 UTC) against the frozen `v0.2.2` core. Raw logs for v1–v4 were purged under the retention policy; their compact metrics are retained in Sections 4–8 and `docs/06`. v5 and v6 raw logs were verified and purged; their compact summaries are `reports/live_paper_summary.json`.
 **Venue:** Hyperliquid public `info` endpoint, read-only
 **Mode:** Paper execution. No private keys, authenticated endpoints, or real orders.
 
@@ -468,8 +468,8 @@ Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --
 | :--- | :--- |
 | Duration | 900.098 s (06:34:28 -> 06:49:29 local, 2026-11-28) |
 | Ticks / valid books | 450 / 450 |
-| Audit events / evaluations | 60 / 4 (`s_struct_on_decisions.n = 4`, match) |
-| Actions | 2 `RESIZE` (`CAPPED_BY_S_PRICE`), 2 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
+| Audit events / evaluations | 460 / 4 (`s_struct_on_decisions.n = 4`, match) |
+| Actions | 2 `RESIZE` (`CAPPED_BY_S_STRUCT`), 2 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
 | Entry `S_price` | n=2, 22.18-22.22 |
 | `S_struct` on decisions | n=4, median 0.15, max 0.30 |
 | `sigma_eff` | 0.0300 (calm; 3% floor binding) |
@@ -495,6 +495,80 @@ Both exits were recomputed independently from `decision_mid` and `fill_price` an
 - A zero broker-to-core gap proves the paper fills and fees were recorded consistently; it does not prove exchange truth.
 - Path A is one 70/30 split of one window with 18 trials. The trend edge is top-3-driven and fails IS; the carry candidate has no holdout trades. No deployable edge is claimed.
 - The audit head hash is run-specific integrity evidence, not a reproducible byte value; only `metrics_sha256` is deterministic.
+
+---
+
+## 10. Post-Audit Remediation, `v0.2.2` Freeze, and Fresh v6 Evidence (2026-11-28)
+
+A second post-audit pass found defects in the frozen core, the Path A harness, the paper runner, the adapters, the CLI, and the Solidity blueprint. They were fixed in four atomic commits, the core was re-frozen at `v0.2.2`, and Path A plus a fresh live session were re-run on real public data.
+
+### 10.1 Defects fixed before the `v0.2.2` freeze
+
+| Area | Defect | Fix | Regression |
+| :--- | :--- | :--- | :--- |
+| `risk_core.on_fill` | A partial close with `counts_for_canary=False` and no `released_unrealized_pnl` silently released `0.0`, double-counting the loss until the next snapshot | Require an explicit finite release for every partial close and every non-Canary close; fail closed otherwise | `test_partial_close_requires_explicit_released_upnl` |
+| `risk_core.evaluate` | 8-character UUID prefix could silently overwrite an active `in_flight` reservation | Full `uuid.uuid4().hex` | `test_order_ids_are_full_uuid_hex_and_never_overwrite` |
+| `sidecar` | Persist-before-audit split-brain on I/O failure | Audit-first `_commit`: snapshot pre-state, append and `fsync`, persist atomically, restore and set `recon_mismatch` on failure | `test_sidecar_audit_failure_rolls_back_mutation` |
+| `sidecar` | Bare `NaN`/`Infinity` JSON accepted; no socket timeout; conflicting explicit config silently ignored | `parse_constant` rejection, 10-second handler timeout, `ValueError` on conflicting config | `test_sidecar_rejects_conflicting_config_on_load` |
+| `forensics` | Internal blank lines skipped; Canary fill entries and sizing shave not surfaced | Blank lines invalidate the chain; added `canary_fill_entries`, `sizing_shaved_pct`, `total_rejected_notional`, `blank_lines` | `test_forensics_blank_lines_canary_entries_and_sizing_shave` |
+| `xray` | Top-3 trim jumped from 0 to 50% of trades at `n=6`; all-positive streams unflagged | `k = min(3, max(0, n - 3))`; `NO_LOSING_TRADES_OBSERVED` | `test_xray_top3_trim_and_no_losing_trades_flag` |
+| Path A Stage 5 | Look-ahead: today's close-to-close return fed into volatility before trading today's open | Pass `asset_returns[index - 1]` | `test_snapshot_never_uses_current_close_return` |
+| Path A Stage 5 | Trend exit fee charged on entry notional; `_run_dual` accepted a dead `carry_config` | Exact `_trend_net_return` helper; explicit `dual_config` | `test_trend_fee_parity_and_same_day_actions` |
+| Paper runner | `_stats` p95 returned the minimum for `n=2` | R-7 linear interpolation | `test_paper_stats_quantiles_are_ordered_for_small_samples` |
+| Paper runner | Volatility frozen during sessions; no funding simulation | UTC-day rollover plus hourly-rate-limited intraday shock; hourly funding through broker and `/fill` | `test_paper_volatility_refreshes_on_day_rollover`, `drill_funding_boundary_zero_gap` |
+| Paper runner | End-of-run close ignored exchange-time ordering and dropped a partial retry's decision mid | Reject backwards exchange time; refresh `pending_action` after a partial | `test_paper_end_of_run_rejects_backwards_exchange_time` |
+| Adapter | Fill timestamp `ts + 0.1` broke consecutive orders; short slippage was favorable | `timestamp=ts`; adverse short fill; explicit `is_final_close` | `test_adapter_consecutive_orders_and_adverse_short_slippage` |
+| `pipeline_demo` | Current-step return fed into the snapshot before trading | Previous step's return | docs/03 Experiment 3 re-recorded |
+| `reference_bot` | Daily carry accrual counted as a completed Canary trade; trend exit fee on entry notional | Daily accrual `is_close=False`; cumulative return once on close; exit-notional fee | `test_reference_bot_carry_exit_does_not_double_step_canary` |
+| `cli.py` | `--now` unvalidated in `eval`; permissive JSON; malformed plan/sleeve | Finite `--now`, strict JSON, structural plan/sleeve checks | `test_cli_eval_rejects_non_finite_now_and_json`, `test_cli_init_rejects_malformed_plan_and_sleeve` |
+| `ExAnteRiskGuard.sol` | Zero notional and future oracle timestamps accepted; no operator rotation | `InvalidInput` guards and `setOperator` | `test/ExAnteRiskGuard.t.sol` (15 Foundry tests) |
+
+### 10.2 Fresh Path A real-data study (`v0.2.2`)
+
+Dataset: real public Hyperliquid daily candles (BTC/ETH/SOL, 2,001 bars, 2021-06-06 → 2026-11-27) and hourly funding (30,539 records per asset). Carry is split on its own hourly-funding window from 2023-06-08. Honest trial count `M = 18`.
+
+| Sleeve | IS window | OOS window | IS outcome | Holdout | Decision |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Trend (Donchian) | 2021-06-06 → 2025-04-05 | 2025-04-06 → 2026-11-27 | all 9 cells top-3-driven (`mean_without_top3 < 0`) | 9 trades, -13.88%, `DANGEROUS`, t=-0.38 vs noise bar 3.40 | `BLOCKED_IS_GATES_FAILED` |
+| Carry (funding) | 2023-06-08 → 2025-11-11 | 2025-11-12 → 2026-11-27 | 4 cells eligible; 19.5%/5.0% selected | 0 trades | `BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE` |
+
+Stage 5 through frozen `v0.2.2`: `trend_diagnostic_protected` raw -13.88% vs protected -3.44% (max DD 31.3% → 12.8%, 9 trades, 18 evals); carry standalone honestly empty/blocked; `dual_sleeve` trend +2.45% (5 trades), carry 0.00%, shared BTC/hyperliquid `S_struct` bulkhead documented. All chains valid, `clock_skew_rejects=0`, `recon_halts=0`; tampered copies detected (trend line 22, dual line 60). `metrics_sha256 = cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc`, identical across two runs. Compact summary: `reports/path_a_summary.json`.
+
+### 10.3 Fresh live public-data paper session (v6, frozen `v0.2.2`)
+
+Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean`. Read-only, no keys, no authenticated endpoints, no real orders.
+
+| Metric | Value |
+| :--- | :--- |
+| Duration | 901.174 s (08:18:51 → 08:33:52 local, 2026-11-28) |
+| Ticks / valid books | 449 / 449 |
+| Audit events / evaluations | 455 / 2 (`s_struct_on_decisions.n = 2`, match) |
+| Actions | 1 `RESIZE` (`CAPPED_BY_S_STRUCT`), 1 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
+| Entry `S_price` | 22.22 |
+| `S_struct` on decisions | n=2, median 0.15, max 0.30 |
+| `sigma_eff` | 0.0300 (calm; 3% floor binding) |
+| Spread | median 0.1668 bps, p95 0.1669 bps, max 1.3349 bps |
+| Book latency | median 422 ms, p95 896 ms, max 2,794 ms |
+| Context latency | median 879 ms, p95 1,373 ms, max 2,086 ms |
+| Context age | median 4.9 s, max 11.68 s |
+| Max inter-tick gap | 4.22 s |
+| Trades | 1 round trip (`MAX_HOLD`), net -$3.2002, entry and exit `levels_consumed=1` |
+| Exit `exit_slippage_bps` | 0.083387 (decision mid 59,961.5 → fill 59,962.0; recomputed independently from `ticks.jsonl` and `audit.jsonl`) |
+| Funding | 0 cashflows (no hour boundary crossed while a position was open) |
+| Broker cash / core sleeve / gap | $9,996.79975983 / $9,996.79975983 / $0.00 |
+| HTTP | 526 requests, 4 retries, 4 reconnects, connection reuse on |
+| Forensics | chain verified, head `e772616087be0aa0ee57669ea179fbd07f03ffdc305e863613dbf31c91b0bc81`; tampered copy detected at line 241 |
+| `sha256sum` | audit `1e65857030eab8f00d2a9f6329dcb6b25f800515e80d34f45924a5b9e1a662b9`; ticks `bc4f254e649dba5576b6078db047a69bd5e22abed773f7be0afe27207d9c0dfe`; summary `e721a9ea8f2e1b9a4cbc25200c3bc39ebc7ed182c1b3d2b662df869c3f903cbd`; state `8dcce7bf10d559450665e6ddc7fd4fb6eca994aaf6d32e15f94e5970611b881c` |
+
+The summary stats are ordered (`min <= median <= p95 <= max`) after the quantile fix, and the broker-to-core gap is zero. The session was calm: no funding boundary, no Canary event, no outage, no frozen book. Those paths rest on the deterministic drills. The single trade is not evidence of an edge.
+
+### 10.4 Non-claims
+
+- Path A is one 70/30 split of one window with 18 trials. The trend edge is top-3-driven and fails IS; the carry candidate has no holdout trades. No deployable edge is claimed.
+- Paper fills assume displayed depth is executable and ignore queue position, hidden liquidity, cross-margin, liquidation, and maker rebates.
+- Funding uses the latest polled hourly rate applied once per crossed hour; intra-hour rate changes are not modeled.
+- A zero broker-to-core gap proves consistent paper accounting, not exchange truth.
+- The audit head hash is run-specific integrity evidence; only `metrics_sha256` is deterministic.
 
 ---
 

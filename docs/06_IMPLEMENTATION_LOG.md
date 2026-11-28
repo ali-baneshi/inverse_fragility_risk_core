@@ -1142,3 +1142,45 @@ Regressions added to `test_hardening.py`: consecutive adapter orders 10 ms apart
 Baseline note: removing the pipeline look-ahead leak changes the protected Honest Trend median from `$27,872` to `$64,578` (raw median stays `$134,729`). The Tail-Bomb remains blocked at `$10,000`; the Overfit Scalper remains in cold-start Canary at `$9,744`. `docs/03` Experiment 3 is updated in the Phase 5 documentation pass.
 
 Verification: `python3 test_hardening.py` passed; `python3 run_all.py` passed all 11 suites; `~/.foundry/bin/forge test` passed 15/15.
+
+---
+
+## 39. Post-Audit Phase 5 — Documentation Reconciliation and Hygiene Gate
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T08:40:00+0330 |
+| UTC time | 2026-11-28T05:10:00Z |
+| Checkpoint | `docs(audit): reconcile v0.2.2 behavior, Path A, and live v6 evidence` |
+
+Findings and fixes:
+
+- **v5 transcription errors.** `LIVE_AUDIT_REPORT.md` §9.5 and `docs/03` Experiment 15 said `60 / 4` audit events and `CAPPED_BY_S_PRICE`; the stored summary says 460 events and the entry `S_price` (22.18–22.22) is far above `min_s_price=10.0`, so the binding cap was `CAPPED_BY_S_STRUCT`.
+- **Suite-count drift.** `README.md` said `10-Suite` while `run_all.py` runs 11.
+- **Sidecar clock drift.** `docs/05` described the HTTP handler as passing `time.time()`; it passes the shared `LocalMonotonicClock`.
+- **`v0.2.2` behavior.** Added a `1c` section to `docs/05` and expanded `docs/02` with the explicit close-release contract, full UUID order IDs, audit-first sidecar ordering with rollback, strict JSON plus socket timeout, forensics detail, and the X-Ray trim/zero-loss flag.
+- **Paper-runner contract.** `docs/05` and `docs/02` now document hourly funding, the volatility refresh cadence, and the remaining funding limitations.
+- **Pipeline baseline.** `docs/03` Experiment 3 records the corrected protected Honest Trend result (`$64,578`, p10 `$23,459`, max DD `28.3%`) and explains that the earlier `$27,872` came from feeding the current step's return into the snapshot.
+- **Hygiene gate.** `test_hygiene.py` now also checks the suite count in `README.md`, validates `min <= median <= p95 <= max` for every non-empty stats block in `reports/live_paper_summary.json`, and flags raw run logs, caches, and dataset dumps that leak into `git status`. The new stats check immediately caught the stale v5 summary (`p95=22.18 < median=22.2` for `n=2`), which the fresh v6 run fixed.
+- **Foundry.** Added `foundry.toml` and `test/ExAnteRiskGuard.t.sol` to the repository map; `out/` and `cache/` are git-ignored. The `forge` on `PATH` is an unrelated tool, so the Foundry binary is invoked as `~/.foundry/bin/forge`.
+
+Verification: `python3 test_hygiene.py` passed; `python3 run_all.py` passed all 11 suites; `~/.foundry/bin/forge test` passed 15/15.
+
+---
+
+## 40. Post-Audit Phase 6 — Fresh Path A and Live v6 Evidence
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T08:45:00+0330 |
+| UTC time | 2026-11-28T05:15:00Z |
+| Checkpoint | `docs(audit): reconcile v0.2.2 behavior, Path A, and live v6 evidence` |
+
+Fresh public read-only runs after the `v0.2.2` freeze:
+
+- **Dataset.** `python3 research/fetch_public_data.py --clean` fetched BTC/ETH/SOL daily candles (2,001 bars each, 2021-06-06 → 2026-11-27) and hourly funding (30,539 records per asset), with a SHA-256 manifest. Zero-volume pre-Hyperliquid backfill candles: BTC 630, ETH 630, SOL 636.
+- **Path A.** `python3 research/strategy_research.py --clean` ran twice with identical `metrics_sha256 = cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc`. Trend IS: all 9 cells top-3-driven, blocked. Carry IS: 4 eligible cells, 19.5%/5.0% selected, zero holdout trades, blocked for insufficient sample. Stage 5 through frozen `v0.2.2`: trend raw -13.88% vs protected -3.44% (max DD 31.3% → 12.8%), dual-sleeve trend +2.45% (5 trades), carry 0.00%. All chains valid, `clock_skew_rejects=0`, `recon_halts=0`; tampered copies detected at line 22 (trend) and line 60 (dual). Compact summary: `reports/path_a_summary.json` (21,454 bytes, no absolute paths).
+- **Live v6.** `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean` ran 901.174 s with 449 ticks, 455 audit events, 2 evaluations, 1 trade. Actions: 1 `RESIZE` (`CAPPED_BY_S_STRUCT`), 1 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`). Exit slippage `0.083387` bps (decision mid 59,961.5 → fill 59,962.0), recomputed independently from `ticks.jsonl` and `audit.jsonl`. Broker cash = core sleeve = `$9,996.79975983`, gap `0.0`. Forensics head `e772616087be0aa0…`, tampered copy detected at line 241. SHA-256: audit `1e65857030eab8f00…`, ticks `bc4f254e649dba55…`, summary `e721a9ea8f2e1b9a…`, state `8dcce7bf10d55945…`. Compact summary: `reports/live_paper_summary.json` (3,995 bytes).
+- **Retention.** Raw `artifacts/live_latest/`, `research/data/*.json`, `research/results/*.jsonl`, `research/results/*_state.json`, and `__pycache__` were purged after verification. Tracked tree: 785,217 bytes across 38 files (under 1 MB).
+
+Verification: `python3 run_all.py` passed all 11 suites; `python3 pipeline_demo.py` (Honest Trend raw `$134,729` / protected `$64,578`; Tail-Bomb blocked; Overfit cold-start Canary); `python3 test_invariants.py` 5,000 steps with zero violations; `python3 test_fault_injection.py` passed 8 drills; `python3 research/test_research.py` passed; `python3 test_hygiene.py` passed; `~/.foundry/bin/forge test` passed 15/15. CLI smoke: `xray --out` on `sample_trades.csv` and a negative-edge CSV (strict JSON with `"Infinity"`), `init --now 1234.5`, `eval --reduce-only` with `0.001` dust (`ALLOW 0.001`).

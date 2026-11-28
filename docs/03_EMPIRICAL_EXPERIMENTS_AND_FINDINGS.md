@@ -2,7 +2,7 @@
 
 Every architectural claim in this repository was tested numerically—and several intuitive assumptions were revised or rejected when the numbers contradicted them. Below is the complete record of the empirical studies conducted during development.
 
-> **Executable vs. historical.** Experiments 3, 11, 12, 13, 14, and 15 are reproducible from this repository: `pipeline_demo.py` runs the closed-loop out-of-sample replay, `hyperliquid_paper.py` runs the live public-data paper sessions, and `research/strategy_research.py` runs the Path A real-data study against a freshly fetched `research/data/` snapshot (`python3 research/fetch_public_data.py --clean`). Raw datasets and live logs are git-ignored; only the compact dated summaries under `reports/` are tracked. Experiments 1, 2, and 4–10 are historical design-study summaries. Their numbers are retained as design rationale, but the Monte Carlo harnesses that produced them are not part of this repository. Treat those tables as context, not as evidence you can rerun from the current tree. The verification suites in `run_all.py` cover the implemented invariants and failure paths directly.
+> **Executable vs. historical.** Experiments 3, 11, 12, 13, 14, 15, and 16 are reproducible from this repository: `pipeline_demo.py` runs the closed-loop out-of-sample replay, `hyperliquid_paper.py` runs the live public-data paper sessions, and `research/strategy_research.py` runs the Path A real-data study against a freshly fetched `research/data/` snapshot (`python3 research/fetch_public_data.py --clean`). Raw datasets and live logs are git-ignored; only the compact dated summaries under `reports/` are tracked. Experiments 1, 2, and 4–10 are historical design-study summaries. Their numbers are retained as design rationale, but the Monte Carlo harnesses that produced them are not part of this repository. Treat those tables as context, not as evidence you can rerun from the current tree. The verification suites in `run_all.py` cover the implemented invariants and failure paths directly.
 
 ---
 
@@ -44,11 +44,13 @@ Implemented in `pipeline_demo.py`. `xray.py` inspects backtest returns + user's 
 
 | Strategy | X-Ray Decision | Raw Unprotected `1.0x` (Med Final / MaxDD) | Protected `X-Ray + RiskCore` (Med Final / MaxDD) |
 | :--- | :--- | :---: | :---: |
-| **1. Honest Trend** (5 trials, OOS vol spike + 3% slip shock) | `DEPLOY_ACTIVE` (`min_s_price=7.6`, `vol_floor=5.8%`) | `$134,729` / `38.1%` | `$27,872` (`p10=$13,164`) / **`26.7%`** |
+| **1. Honest Trend** (5 trials, OOS vol spike + 3% slip shock) | `DEPLOY_ACTIVE` (`min_s_price=7.6`, `vol_floor=5.8%`) | `$134,729` / `38.1%` | `$64,578` (`p10=$23,459`) / **`28.3%`** |
 | **2. Smooth Tail-Bomb** (95% win rate, 2 live `-35%` hits) | **`BLOCKED_PRE_FLIGHT`** (`DANGEROUS`) | `$2,378` (`p10=$398`) / `89.3%` | **`$10,000`** / **`0.0%`** |
 | **3. Overfit Scalper** (500 trials, zero live edge, `-0.2%` bleed) | **`DEPLOY_COLD_START_CANARY`** (`0.15x` / 5% canary) | `$5,954` / `44.5%` | **`$9,744`** / **`2.9%`** |
 
 **Key Finding:** Discovering live that an overfit scalper was illusory cost only **`$256`** (`-2.6%`) instead of **`$4,046`** (`-40.5%`).
+
+The protected replay feeds `RiskCore` only the previous step's completed return. An earlier revision passed the current step's return into `on_snapshot` before trading it, which inflated the volatility estimate and over-tightened the protected Honest Trend result (`$27,872`). The corrected run is `$64,578`; the raw unprotected result is unchanged.
 
 The deployment bridge uses `max_s_struct=0.90` for these single-strategy demonstrations so the price-survival constraint is visible. That is a demo-specific setting, not the recommended multi-asset or multi-venue structural cap; production portfolios should use the default `0.30` unless the fault-domain inventory justifies otherwise.
 
@@ -317,18 +319,20 @@ At 100 bps the edge is inside the noise once the top three trades are removed. S
 
 The trend diagnostic is labelled `diagnostic_is_best_no_eligible_candidate` and its deployment decision is `BLOCKED_IS_GATES_FAILED` regardless of the X-Ray output. The carry candidate that passed every IS gate produced **zero** holdout trades in the most recent 381 days, so there is no OOS evidence for it and it is honestly blocked. The `t-stat` uses the sample standard deviation, identical to `xray.py`.
 
-### Stage 5 — holdout replay through frozen `RiskCore v0.2.1`
+### Stage 5 — holdout replay through frozen `RiskCore v0.2.2`
 
 Each run uses its own fresh `SidecarEngine` and audit log. The intra-day clock is strictly monotonic, so two sleeves acting on the same day never collide.
 
 | Run | Window | Raw total return | Protected total return | Raw max DD | Protected max DD | Trades | Evals | `clock_skew_rejects` / `recon_halts` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| Trend diagnostic (protected) | trend OOS | -13.90% | -3.61% | 31.4% | 12.9% | 9 | 18 | 0 / 0 |
+| Trend diagnostic (protected) | trend OOS | -13.88% | -3.44% | 31.3% | 12.8% | 9 | 18 | 0 / 0 |
 | Carry default (protected) | carry OOS | — | — | — | — | 0 | — | no OOS trades |
 | Carry plan (protected) | carry OOS | — | — | — | — | — | — | blocked (no holdout sample) |
-| Isolated dual-sleeve | shared carry OOS | — | trend +1.87%, carry 0.00% | — | 9.0% / 0.0% | 5 / 0 | 10 | 0 / 0 |
+| Isolated dual-sleeve | shared carry OOS | — | trend +2.45%, carry 0.00% | — | 8.6% / 0.0% | 5 / 0 | 10 | 0 / 0 |
 
-The protected trend replay halves the damage through the structural cap (`CAPPED_BY_S_STRUCT` on all nine entries). The dual-sleeve run shares the global BTC/hyperliquid `S_struct` fault-key bulkhead (documented contention, visible as `CAPPED_BY_S_STRUCT`), and because carry had no OOS trades it is effectively trend-only in that window. All Stage 5 chains verified (`chain_valid=True`), `clock_skew_rejects = 0`, `recon_halts = 0`; the audit SHA-256s were recorded and a tampered copy was detected at line 1. `metrics_sha256 = 5690095bd8e06b12…` is reproducible across two runs.
+The protected trend replay cuts the damage through the structural cap (`CAPPED_BY_S_STRUCT` on eight of nine entries, `CAPPED_BY_S_PRICE` on one). The dual-sleeve run shares the global BTC/hyperliquid `S_struct` fault-key bulkhead (documented contention, visible as `CAPPED_BY_S_STRUCT`), and because carry had no OOS trades it is effectively trend-only in that window. All Stage 5 chains verified (`chain_valid=True`), `clock_skew_rejects = 0`, `recon_halts = 0`; the audit SHA-256s were recorded and tampered copies were detected (trend at line 22, dual at line 60). `metrics_sha256 = cd5b40ca9f18dece…` is reproducible across two runs on the freshly fetched 2021-06-06 → 2026-11-27 dataset.
+
+Stage 5 now feeds `RiskCore` yesterday's completed return rather than today's close, and charges trend exit fees on exit notional. Against the earlier revision this moved the protected trend result from `-3.61%` to `-3.44%` and the dual-sleeve trend sleeve from `+1.87%` to `+2.45%`; the raw trend result is unchanged at `-13.88%`.
 
 **Candid reading.** One 70/30 split of one window, 18 trials. The trend edge is entirely top-3-driven and fails the IS gate. The carry candidate passes IS but produced no holdout trades, so it cannot be validated OOS. This experiment demonstrates that the research harness and the frozen risk core behave as designed on real data; it does **not** establish a deployable edge.
 
@@ -339,8 +343,8 @@ Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --
 | Metric | Value |
 | :--- | :--- |
 | Duration | 900.098 s (06:34:28 -> 06:49:29 local), 450 ticks / 450 valid books |
-| Audit events / evaluations | 60 / 4 (`s_struct_on_decisions.n = 4`, match) |
-| Actions | 2 `RESIZE` (`CAPPED_BY_S_PRICE`), 2 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
+| Audit events / evaluations | 460 / 4 (`s_struct_on_decisions.n = 4`, match) |
+| Actions | 2 `RESIZE` (`CAPPED_BY_S_STRUCT`), 2 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
 | Entry `S_price` | n=2, 22.18-22.22 |
 | `S_struct` on decisions | n=4, median 0.15, max 0.30 |
 | `sigma_eff` | 0.0300 (calm; 3% floor binding) |
@@ -361,3 +365,30 @@ Both exits were recomputed independently from `decision_mid` and `fill_price` an
 **What this run proves:** the frozen `v0.2.1` core, sidecar, forensics chain, monotonic receive clock, context-before-book ordering, and independent paper broker run end to end on live public data for 15 minutes without a stale reject, reconciliation halt, Canary event, expired pending action, or error; the structural cap binds entries at 30%; the audit chain verifies and detects tampering; and `s_struct_on_decisions.n` equals `forensics.total_evaluations`.
 
 **What it does not prove:** the window was calm (stress 1.000, `sigma_eff` pinned to the 3% floor, no funding flip, no outage, no frozen book). Two round trips cannot establish an edge, tail resilience, or fill realism beyond displayed depth. Paper fills ignore queue position, hidden liquidity, funding payments, cross-margin, and liquidation, and the momentum probe is a plumbing exercise rather than a strategy. Historical v1–v4 metrics against `v0.2.0` are retained in `LIVE_AUDIT_REPORT.md` and `docs/06_IMPLEMENTATION_LOG.md`; their raw logs were purged under the retention policy.
+
+## Experiment 16 — Post-Audit Live Public-Data Paper Session (`v0.2.2`, 2026-11-28)
+
+Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean`. Public read-only `POST https://api.hyperliquid.xyz/info` only; no keys, no authenticated endpoints, no real orders. Raw run files were verified, summarised into `reports/live_paper_summary.json`, and purged.
+
+| Metric | Value |
+| :--- | :--- |
+| Duration | 901.174 s (08:18:51 → 08:33:52 local, 2026-11-28), 449 ticks / 449 valid books |
+| Audit events / evaluations | 455 / 2 (`s_struct_on_decisions.n = 2`, match) |
+| Actions | 1 `RESIZE` (`CAPPED_BY_S_STRUCT`), 1 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
+| Entry `S_price` | 22.22 (single entry) |
+| `S_struct` on decisions | n=2, median 0.15, max 0.30 |
+| `sigma_eff` | 0.0300 (calm; 3% floor binding) |
+| Spread | median 0.1668 bps, p95 0.1669 bps, max 1.3349 bps |
+| Book latency | median 422 ms, p95 896 ms, max 2,794 ms |
+| Context latency | median 879 ms, p95 1,373 ms, max 2,086 ms |
+| Context age | median 4.9 s, max 11.68 s |
+| Max inter-tick gap | 4.22 s |
+| Trades | 1 round trip (`MAX_HOLD`), net -$3.2002, entry and exit `levels_consumed=1` |
+| Exit `exit_slippage_bps` | 0.083387 (decision mid 59,961.5 → fill 59,962.0; recomputed independently from `ticks.jsonl` and `audit.jsonl`) |
+| Funding | 0 cashflows (no UTC hour boundary crossed while a position was open) |
+| Broker cash / core sleeve / gap | $9,996.79975983 / $9,996.79975983 / $0.00 |
+| HTTP | 526 requests, 4 retries, 4 reconnects, connection reuse on |
+| Forensics | chain verified, head `e772616087be0aa0…`; tampered copy detected at line 241; `clock_skew_rejects=0`, `recon_halts=0`, `blank_lines=0` |
+| `sha256sum` | audit `1e65857030eab8f0…`; ticks `bc4f254e649dba55…`; summary `e721a9ea8f2e1b9a…`; state `8dcce7bf10d55945…` |
+
+This run exercises the `v0.2.2` paper-runner changes: the R-7 quantile fix yields ordered stats (`min <= median <= p95 <= max`), volatility seeding and the funding path are wired into the tick loop, and the ledger gap stays zero. The single trade is not evidence of an edge; fees dominated gross PnL. The calm window produced no funding boundary, no Canary event, and no outage, so those paths rest on the deterministic drills (`drill_funding_boundary_zero_gap`, `drill_normal_exit_gap_triggers_canary`).

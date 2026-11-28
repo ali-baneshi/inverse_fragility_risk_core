@@ -16,6 +16,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `cli.py` | Language-agnostic CLI (`xray`, `init`, `eval`, `forensics`) | CLI |
 | `forensics.py` | Post-Flight audit analyzer & SHA-256 tamper detector (`analyze_audit_log`) | Post-Flight |
 | `ExAnteRiskGuard.sol` | Minimal Solidity reference blueprint for Off-Chain Alpha + On-Chain Survival Guard | On-Chain Blueprint |
+| `foundry.toml`, `test/ExAnteRiskGuard.t.sol` | Foundry unit tests for the Solidity blueprint (`~/.foundry/bin/forge test`); build output is git-ignored | On-Chain Blueprint |
 | `reference_bot.py` | Full 1-year Dual-Sleeve blueprint (Convex Trend + Concave Carry + Sidecar + Vault Sweep + Forensics) | End-to-End Example |
 | `pipeline_demo.py` | Automated bridge (`derive_deployment_plan`: `X-Ray -> RiskConfig`) + OOS Monte Carlo replay | End-to-End Demo |
 | `hyperliquid_paper.py` | Public-data paper runner: live Hyperliquid L2 book, candles, funding/OI stress, and paper fills through the real Sidecar loop | Integration Edge |
@@ -44,7 +45,18 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 - **`market_stress` non-negative bounds.** Negative telemetry and non-positive `spread_vs_normal` raise `ValueError`.
 - **`cli.py init --now`.** Deterministic Canary initialization for historical replays.
 
-The core is frozen: after `v0.2.1`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
+## 1c. Frozen core `v0.2.2` notes
+
+`v0.2.2` is the current frozen core (tag on top of `v0.2.1`). Behavioural changes since `v0.2.1`:
+
+- **Close fills must release their mark.** `on_fill` requires an explicit finite `released_unrealized_pnl` for every partial close and every close that does not count for Canary. The only omission allowed is a completed Canary-counting close on a sleeve with at most one confirmed position. A missing release sets `recon_mismatch=True`.
+- **Full UUID order IDs.** `evaluate` uses `uuid.uuid4().hex`, so an active `in_flight` reservation cannot be overwritten by a truncated-prefix collision.
+- **Audit-first sidecar writes.** Every mutating route snapshots the pre-mutation core, appends and `fsync`s the audit record, then persists state atomically. If either step fails, the core is restored, `recon_mismatch=True` is set, and the route returns HTTP `500`. The guarantee is audit-first: after a persist failure the audit log may be ahead of `state.json`, never behind a persisted mutation.
+- **Strict RFC 8259 JSON and socket timeout.** The HTTP sidecar rejects bare `NaN`, `Infinity`, and `-Infinity`, and uses a 10-second handler timeout. Loading an existing state with a conflicting explicit `RiskConfig` raises `ValueError`.
+- **Forensics detail.** Internal blank audit lines invalidate the chain at the exact line. `canary_fill_entries`, `sizing_shaved_pct`, `total_rejected_notional`, and `blank_lines` are reported alongside the retained `canary_triggers`.
+- **X-Ray trim and zero-loss flag.** The top-three trim keeps at least three observations, and an all-positive return stream receives `NO_LOSING_TRADES_OBSERVED`.
+
+The core is frozen: after `v0.2.2`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
 
 ---
 
@@ -157,7 +169,7 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
 | `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
 
-The HTTP handler always supplies `time.time()` to `SidecarEngine.handle(route, body, now=...)`. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
+The HTTP handler always supplies a shared `LocalMonotonicClock` (wall-anchored at startup plus `time.monotonic()`) to `SidecarEngine.handle(route, body, now=...)`, so an NTP step-back cannot break the lease or Canary gates. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
 
 Every audit append creates the audit parent directory if needed, then `flush()` + `os.fsync()` before returning, matching the atomic state write's crash durability.
 
@@ -196,7 +208,8 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 | Stage | Behavior |
 | :--- | :--- |
 | Volatility seed | 130 recent closed daily candles; close-to-close returns are sent through the audited `/seed_returns` route. Seeding updates volatility without renewing the Dead-Man's Lease. |
-| Live snapshot | Each poll builds a `Position` from the independent paper-broker position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. `confirmed_total_equity` is `broker_cash + unrealized`, never read back from `RiskCore.sleeves`. |
+| Live snapshot | Each poll builds a `Position` from the independent paper-broker position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. `confirmed_total_equity` is `broker_cash + unrealized`, never read back from `RiskCore.sleeves`. `asset_daily_returns` is refreshed from a UTC-day rollover return plus an hourly-rate-limited intraday shock that must exceed the current daily volatility, so two-second noise cannot masquerade as a daily return. |
+| Funding | One signed cashflow per crossed UTC hour: `funding_usd = -signed_notional * funding_hourly` (a long pays positive funding). It is booked to the paper broker and mirrored through `/fill` with `is_close=False, counts_for_canary=False`, so the broker/core ledger gap stays meaningful and Canary counters are untouched. |
 | Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, and neutral `spread_vs_normal` / `liq_wall_dist_pct` inputs. |
 | Decision | A 5-minute momentum probe triggers a `TradeIntent` when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a conservative floor for the short probe horizon; it is passed explicitly to the core and telemetry. |
 | Paper fill | Walk displayed L2 levels for a VWAP; entries are sized by approved notional, exits by target quantity. Partial exits keep a pending exit active and retry on subsequent ticks. Long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. Entry and exit `levels_consumed` are persisted on trades and tick actions. |
@@ -206,7 +219,7 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 
 Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `artifacts/live_latest` (git-ignored). Raw run files are verified with `forensics.py` and SHA-256, summarised into `reports/live_paper_summary.json`, then purged; `--clean` purges a prior raw run in the same directory before starting.
 
-Limitations of this runner: it does not simulate funding payments, queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge. The independent broker ledger makes `recon_mismatch` a genuine cross-check, but a zero gap only proves the paper fills and fees were recorded consistently; it does not prove exchange truth.
+Limitations of this runner: funding uses the latest polled hourly rate applied once per crossed hour, so intra-hour rate changes are not modeled. It does not simulate queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge. The independent broker ledger makes `recon_mismatch` a genuine cross-check, but a zero gap only proves the paper fills, fees, and funding were recorded consistently; it does not prove exchange truth.
 
 ---
 

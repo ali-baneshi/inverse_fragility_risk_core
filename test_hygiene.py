@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -60,6 +61,50 @@ def run_hygiene_tests() -> None:
         problems.append(
             f"docs/05 does not state the actual suite count ({expected} verification suites)"
         )
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    if f"{expected}-Suite" not in readme:
+        problems.append(
+            f"README does not state the actual suite count ({expected}-Suite)"
+        )
+
+    summary_path = ROOT / "reports" / "live_paper_summary.json"
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        metrics = summary.get("metrics", {})
+        for key, block in metrics.items():
+            if not isinstance(block, dict) or "n" not in block:
+                continue
+            if block["n"] <= 0:
+                continue
+            if not (
+                block["min"] <= block["median"] <= block["p95"] <= block["max"]
+            ):
+                problems.append(
+                    "reports/live_paper_summary.json has unordered stats: "
+                    f"{key} = {block}"
+                )
+
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    junk_markers = (
+        "__pycache__",
+        ".pyc",
+        "ticks.jsonl",
+        "audit.jsonl",
+        "research/data/",
+        "artifacts/",
+        "live_run",
+        "out/",
+        "cache/",
+        "run.log",
+    )
+    for line in status.stdout.splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].strip()
+        if any(marker in path for marker in junk_markers):
+            problems.append(f"raw artifact or cache leaked into git status: {path}")
 
     if problems:
         for problem in problems:
