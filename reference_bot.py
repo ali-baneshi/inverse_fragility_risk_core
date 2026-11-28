@@ -21,6 +21,27 @@ def _position_return(side: str, entry_price: float, price: float) -> float:
     return (entry_price - price) / entry_price
 
 
+def _trend_exit_accounting(
+    side: str,
+    entry_notional: float,
+    entry_price: float,
+    price: float,
+    taker_fee_rt: float,
+) -> Tuple[float, float, float, float, float]:
+    """Linear-USD exit notional, fees, and net round-trip return.
+
+    Quantity is ``entry_notional / entry_price`` for both sides, so the exit
+    notional is ``qty * price = entry_notional * price / entry_price``.  A
+    profitable short therefore exits with *less* notional than it entered.
+    """
+    gross_r = _position_return(side, entry_price, price)
+    exit_notional = entry_notional * (price / entry_price)
+    entry_fee = entry_notional * taker_fee_rt / 2.0
+    exit_fee = exit_notional * taker_fee_rt / 2.0
+    net_r = (entry_notional * gross_r - entry_fee - exit_fee) / entry_notional
+    return gross_r, exit_notional, entry_fee, exit_fee, net_r
+
+
 def generate_multi_regime_feed(n_days: int = 365, seed: int = 2026) -> List[Tuple[float, float, CryptoMarketTelemetry]]:
     """Generates (price, daily_funding_rate, market_telemetry) across Bull, Chop, Crash & Recovery."""
     rng = random.Random(seed)
@@ -152,10 +173,11 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             },
                             now=now + 1,
                         )
-                        gross_r = _position_return(t_side, t_entry, price)
-                        net_r = gross_r - taker_fee_rt
-                        exit_notional = t_not * (1.0 + gross_r)
-                        exit_fee = exit_notional * taker_fee_rt / 2.0
+                        gross_r, _exit_notional, _entry_fee, exit_fee, net_r = (
+                            _trend_exit_accounting(
+                                t_side, t_not, t_entry, price, taker_fee_rt
+                            )
+                        )
                         engine.handle(
                             "/fill",
                             {

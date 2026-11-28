@@ -115,11 +115,16 @@ def cmd_init(args: argparse.Namespace) -> None:
             raise ValueError("plan must be a JSON object")
         if not isinstance(pdata.get("config"), dict):
             raise ValueError("plan.config must be a JSON object")
-        if not pdata.get("deploy", False):
+        deploy = pdata.get("deploy")
+        if not isinstance(deploy, bool):
+            raise ValueError("plan.deploy must be a boolean")
+        start_canary = pdata.get("start_in_canary", False)
+        if not isinstance(start_canary, bool):
+            raise ValueError("plan.start_in_canary must be a boolean")
+        if not deploy:
             print("REFUSED: Plan verdict is DANGEROUS (deploy=false).", file=sys.stderr)
             sys.exit(2)
         cfg = RiskConfig(**pdata["config"])
-        start_canary = bool(pdata.get("start_in_canary", False))
 
     core = RiskCore(cfg)
     now = _require_finite_now(args.now if args.now is not None else time.time())

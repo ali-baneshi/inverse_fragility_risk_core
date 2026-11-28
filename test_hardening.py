@@ -39,7 +39,7 @@ from hyperliquid_paper import (
     simulate_market_fill_by_qty,
 )
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
-from reference_bot import _position_return, run_reference_bot
+from reference_bot import _position_return, _trend_exit_accounting, run_reference_bot
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import MAX_BODY_BYTES, SidecarEngine, make_handler
 from xray import run_xray
@@ -3356,6 +3356,68 @@ def test_paper_summary_includes_canary_fill_entries() -> None:
         assert summary["risk"]["canary_fill_entries"] == summary["forensics"]["canary_fill_entries"]
 
 
+def test_reference_bot_short_exit_fee_uses_exit_notional() -> None:
+    # A profitable short exits with less notional than it entered.
+    gross_r, exit_notional, entry_fee, exit_fee, net_r = _trend_exit_accounting(
+        "short", 1000.0, 100.0, 50.0, 0.001
+    )
+    assert abs(gross_r - 0.5) < 1e-12
+    assert abs(exit_notional - 500.0) < 1e-12
+    assert abs(entry_fee - 0.5) < 1e-12
+    assert abs(exit_fee - 0.25) < 1e-12
+    assert abs(net_r - (500.0 - 0.5 - 0.25) / 1000.0) < 1e-12
+
+    # A losing short that doubles in price must still pay a positive exit fee.
+    gross_r, exit_notional, entry_fee, exit_fee, net_r = _trend_exit_accounting(
+        "short", 1000.0, 100.0, 200.0, 0.001
+    )
+    assert abs(gross_r + 1.0) < 1e-12
+    assert abs(exit_notional - 2000.0) < 1e-12
+    assert abs(exit_fee - 1.0) < 1e-12
+    assert abs(net_r - (-1000.0 - 0.5 - 1.0) / 1000.0) < 1e-12
+
+    # Longs keep the same formula: exit notional equals qty * exit price.
+    gross_r, exit_notional, entry_fee, exit_fee, net_r = _trend_exit_accounting(
+        "long", 1000.0, 100.0, 150.0, 0.001
+    )
+    assert abs(gross_r - 0.5) < 1e-12
+    assert abs(exit_notional - 1500.0) < 1e-12
+    assert abs(exit_fee - 0.75) < 1e-12
+
+
+def test_cli_init_rejects_non_boolean_plan_flags() -> None:
+    cli = str(Path(__file__).resolve().parent / "cli.py")
+    config = asdict(RiskConfig())
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        plan_path = Path(tmp) / "plan.json"
+        for plan in (
+            {"deploy": "false", "config": config},
+            {"deploy": 1, "config": config},
+            {"deploy": True, "start_in_canary": "false", "config": config},
+            {"deploy": True, "start_in_canary": 1, "config": config},
+        ):
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    cli,
+                    "init",
+                    "--state",
+                    str(state_path),
+                    "--sleeve",
+                    "A:10000",
+                    "--plan",
+                    str(plan_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            assert result.returncode != 0, plan
+            assert "must be a boolean" in result.stderr, (plan, result.stderr)
+        assert not state_path.exists()
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -3452,6 +3514,8 @@ def run_hardening_tests() -> None:
     test_paper_funding_fill_failure_leaves_broker_ledger_untouched()
     test_paper_public_client_rejects_nonfinite_json()
     test_paper_summary_includes_canary_fill_entries()
+    test_reference_bot_short_exit_fee_uses_exit_notional()
+    test_cli_init_rejects_non_boolean_plan_flags()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

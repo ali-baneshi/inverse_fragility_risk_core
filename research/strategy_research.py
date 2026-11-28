@@ -4,7 +4,7 @@ Stage 1  Causal hypotheses are fixed in ``HYPOTHESES`` before any parameter run.
 Stage 2  Chronological 70/30 split; every IS trial counts toward ``M``.
 Stage 3  Plateau, 2x friction, sibling-asset transfer, top-3 removal (IS only).
 Stage 4  One-shot holdout -> X-Ray + deployment plan (no retuning).
-Stage 5  Holdout replay through the frozen RiskCore v0.2.1 / SidecarEngine /
+Stage 5  Holdout replay through the frozen RiskCore v0.2.3 / SidecarEngine /
          Forensics stack, raw vs protected, plus an isolated dual-sleeve run.
 
 Everything runs offline from ``research/data`` (see ``fetch_public_data.py``).
@@ -162,6 +162,31 @@ def _daily_returns(bars: Sequence[DailyBar]) -> List[float]:
     for i in range(1, len(bars)):
         prev = bars[i - 1].close
         out.append(bars[i].close / prev - 1.0 if prev > 0 else 0.0)
+    return out
+
+
+def _prior_completed_returns(
+    bars: Sequence[DailyBar],
+    prior_return: Optional[float],
+    prior_close: Optional[float],
+) -> List[Optional[float]]:
+    """Return, for each bar, the close-to-close return known when it opens.
+
+    ``out[i]`` is the return of the last *completed* bar before ``bars[i]``
+    opens: the final in-sample bar's return for ``i == 0``, then the
+    close-to-close return of ``bars[i - 1]``.  No entry ever depends on
+    ``bars[i].close``, and there is no synthetic ``0.0`` observation.
+    """
+    out: List[Optional[float]] = []
+    last_close = prior_close
+    last_return = prior_return
+    for bar in bars:
+        out.append(last_return)
+        if last_close is not None and last_close > 0.0 and bar.close > 0.0:
+            last_return = bar.close / last_close - 1.0
+        else:
+            last_return = None
+        last_close = bar.close
     return out
 
 
@@ -613,7 +638,7 @@ def _snapshot(
     index: int,
     coin: str,
     now: float,
-    asset_return: float,
+    asset_return: Optional[float],
 ) -> None:
     # Mark at the *previous* close: today's close is not knowable at today's open.
     mark_index = index - 1 if index > 0 else 0
@@ -640,17 +665,19 @@ def _snapshot(
                 )
             upnl[sid] = unrealized
         confirmed += book.cash + upnl[sid]
-    code, payload = engine.handle(
-        "/snapshot",
-        {
-            "total_equity": max(0.0, confirmed),
-            "positions": [position.__dict__ for position in positions],
-            "sleeve_unrealized_pnl": upnl,
-            "asset_daily_returns": {coin: asset_return},
-            "market_stress_mult": _stress_proxy(bars, mark_index),
-        },
-        now=now,
-    )
+    if confirmed < 0.0:
+        raise RuntimeError(
+            "replay equity became negative; refusing to fabricate a solvent snapshot"
+        )
+    snapshot_payload: Dict[str, Any] = {
+        "total_equity": confirmed,
+        "positions": [position.__dict__ for position in positions],
+        "sleeve_unrealized_pnl": upnl,
+        "market_stress_mult": _stress_proxy(bars, mark_index),
+    }
+    if asset_return is not None:
+        snapshot_payload["asset_daily_returns"] = {coin: asset_return}
+    code, payload = engine.handle("/snapshot", snapshot_payload, now=now)
     if code != 200:
         raise RuntimeError(f"replay snapshot rejected: {payload}")
 
@@ -663,7 +690,7 @@ def _replay(
     plans: Dict[str, Dict[int, Dict[str, Any]]],
     cost: float,
     start_ts: float,
-    asset_returns: Sequence[float],
+    asset_returns: Sequence[Optional[float]],
     sweep_every: int = 0,
 ) -> Dict[str, Any]:
     """Day-by-day holdout replay with a strictly monotonic intra-day clock.
@@ -684,8 +711,8 @@ def _replay(
     for index in range(len(bars)):
         day_ts = start_ts + index * DAY_SEC
         cursor = day_ts
-        # Today's close is unknowable at today's open.  Feed only the last
-        # completed return; index 0 has no prior completed observation.
+        # Today's close is unknowable at today's open.  ``asset_returns`` is
+        # aligned so entry ``index`` carries the last completed return only.
         _snapshot(
             engine,
             books,
@@ -693,7 +720,7 @@ def _replay(
             index,
             coin,
             day_ts,
-            asset_returns[max(0, index - 1)],
+            asset_returns[index],
         )
 
         if sweep_every and index > 0 and index % sweep_every == 0:
@@ -971,6 +998,7 @@ def _run_single(
     kind: str,
     cost: float,
     is_returns: Sequence[float],
+    prior_returns: Sequence[Optional[float]],
     config: Optional[RiskConfig] = None,
     start_in_canary: bool = False,
     sweep_every: int = 0,
@@ -990,9 +1018,8 @@ def _run_single(
     timeline_days = [bar.day for bar in bars]
     timeline, same_day_skipped = _plans_on_timeline(trades, timeline_days, kind)
     plans = {sid: timeline}
-    asset_returns = _daily_returns(bars)
     replay_info = _replay(
-        engine, bars, "BTC", books, plans, cost, start_ts, asset_returns, sweep_every
+        engine, bars, "BTC", books, plans, cost, start_ts, prior_returns, sweep_every
     )
     report = analyze_audit_log(audit_path)
     raw = _raw_metrics(trades, START_EQUITY)
@@ -1020,6 +1047,7 @@ def _run_dual(
     carry_start_in_canary: bool,
     cost: float,
     carry_is_returns: Sequence[float],
+    prior_returns: Sequence[Optional[float]],
 ) -> Dict[str, Any]:
     """Isolated dual-sleeve replay on the shared (carry) OOS window.
 
@@ -1053,9 +1081,8 @@ def _run_dual(
         carry_trades_oos, timeline_days, "carry"
     )
     plans = {trend_sid: trend_timeline, carry_sid: carry_timeline}
-    asset_returns = _daily_returns(carry_bars)
     replay_info = _replay(
-        engine, carry_bars, "BTC", books, plans, cost, start_ts, asset_returns, sweep_every=30
+        engine, carry_bars, "BTC", books, plans, cost, start_ts, prior_returns, sweep_every=30
     )
     report = analyze_audit_log(audit_path)
     return {
@@ -1270,6 +1297,12 @@ def stage5_replay(
 
     trend_is_returns = _daily_returns(trend_is_bars)
     carry_is_returns = _daily_returns(carry_is_bars)
+    trend_prior_returns = _prior_completed_returns(
+        trend_oos_bars, trend_is_returns[-1], trend_is_bars[-1].close
+    )
+    carry_prior_returns = _prior_completed_returns(
+        carry_oos_bars, carry_is_returns[-1], carry_is_bars[-1].close
+    )
 
     out: Dict[str, Any] = {
         "trend_window": {
@@ -1288,7 +1321,7 @@ def stage5_replay(
     if trend_oos:
         out["trend_diagnostic_protected"] = _run_single(
             results_dir, "trend_diagnostic", trend_oos_bars, trend_oos, "trend",
-            cost, trend_is_returns, config=None,
+            cost, trend_is_returns, trend_prior_returns, config=None,
         )
         out["trend_diagnostic_protected"]["label"] = (
             "diagnostic_only" if stage4.get("trend_convex", {}).get("deployment_decision")
@@ -1299,7 +1332,7 @@ def stage5_replay(
     if carry_oos:
         out["carry_default_protected"] = _run_single(
             results_dir, "carry_default", carry_oos_bars, carry_oos, "carry",
-            cost, carry_is_returns, config=None,
+            cost, carry_is_returns, carry_prior_returns, config=None,
         )
     else:
         out["carry_default_protected"] = {
@@ -1318,7 +1351,8 @@ def stage5_replay(
     if carry_oos and carry_cfg is not None:
         out["carry_plan_protected"] = _run_single(
             results_dir, "carry_plan", carry_oos_bars, carry_oos, "carry",
-            cost, carry_is_returns, config=carry_cfg, start_in_canary=carry_start_in_canary,
+            cost, carry_is_returns, carry_prior_returns,
+            config=carry_cfg, start_in_canary=carry_start_in_canary,
         )
         out["carry_plan_protected"]["plan_note"] = carry_plan.get("plan_note")
     else:
@@ -1333,6 +1367,7 @@ def stage5_replay(
         out["dual_sleeve"] = _run_dual(
             results_dir, trend_oos, carry_oos_bars, carry_oos,
             carry_cfg, carry_start_in_canary, cost, carry_is_returns,
+            carry_prior_returns,
         )
     return out
 

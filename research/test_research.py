@@ -12,6 +12,7 @@ import json
 import math
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -134,7 +135,7 @@ def test_same_day_collision_is_clock_clean() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         out = research._run_dual(
             Path(tmp), [trend_trade], bars, [carry_trade],
-            None, False, 0.0007, [0.0] * len(bars),
+            None, False, 0.0007, [0.0] * len(bars), [0.0] * len(bars),
         )
         f = out["forensics"]
         assert f["chain_valid"] is True
@@ -166,7 +167,9 @@ def test_snapshot_never_uses_current_close_return() -> None:
                 1_700_000_000.0,
                 [0.10, 0.20, 0.30],
             )
-    assert seen == [0.10, 0.10, 0.20]
+    # ``asset_returns`` is pre-aligned to the last completed return per bar;
+    # the replay must forward entry ``index`` verbatim, never shift it.
+    assert seen == [0.10, 0.20, 0.30]
 
 
 def test_dual_sleeve_uses_explicit_config() -> None:
@@ -181,11 +184,106 @@ def test_dual_sleeve_uses_explicit_config() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         out = research._run_dual(
             Path(tmp), [trend_trade], bars, [carry_trade],
-            cfg, False, 0.0007, [0.0] * len(bars),
+            cfg, False, 0.0007, [0.0] * len(bars), [0.0] * len(bars),
         )
     assert out["config"]["min_s_price"] == 12.0
     assert out["sweep_every"] == 30
     assert "shared" in out["carry_risk_representation"]
+
+
+def test_stage5_prior_returns_avoid_synthetic_zero_and_lookahead() -> None:
+    is_bars = [
+        research.DailyBar("d0", 100.0, 100.0, 100.0, 100.0, 1000.0, 0.0001),
+        research.DailyBar("d1", 100.0, 110.0, 100.0, 110.0, 1000.0, 0.0001),
+    ]
+    oos_bars = [
+        research.DailyBar("d2", 110.0, 121.0, 110.0, 121.0, 1000.0, 0.0001),
+        research.DailyBar("d3", 121.0, 121.0, 121.0, 121.0, 1000.0, 0.0001),
+        research.DailyBar("d4", 121.0, 121.0, 121.0, 121.0, 1000.0, 0.0001),
+    ]
+    is_returns = research._daily_returns(is_bars)
+    prior = research._prior_completed_returns(oos_bars, is_returns[-1], is_bars[-1].close)
+    assert prior[0] == is_returns[-1]
+    assert abs(prior[0] - 0.10) < 1e-12
+    assert abs(prior[1] - (121.0 / 110.0 - 1.0)) < 1e-12
+    assert prior[2] == 0.0
+    assert all(value is not None for value in prior)
+
+    for index in range(len(oos_bars)):
+        mutated = [
+            replace(bar, close=bar.close * 3.0) if position == index else bar
+            for position, bar in enumerate(oos_bars)
+        ]
+        mutated_prior = research._prior_completed_returns(
+            mutated, is_returns[-1], is_bars[-1].close
+        )
+        assert mutated_prior[index] == prior[index], index
+
+
+def test_snapshot_omits_returns_when_no_prior_completed_bar() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, _ = research._fresh_engine(Path(tmp), "probe", None)
+        engine.handle(
+            "/register_sleeve",
+            {"strategy_id": "trend_sleeve", "equity": 10000.0},
+            now=1000.0,
+        )
+        engine.handle(
+            "/seed_returns", {"asset": "BTC", "returns": [0.04] * 30}, now=1000.5
+        )
+        sigma_fast = engine.core.vols["BTC"].sigma_fast
+        sigma_slow = engine.core.vols["BTC"].sigma_slow
+        bars = [research.DailyBar("d0", 100.0, 100.0, 100.0, 100.0, 1000.0, 0.0001)]
+        books = {"trend_sleeve": research._Book("trend_sleeve", 10000.0)}
+        research._snapshot(engine, books, bars, 0, "BTC", 1_700_000_000.0, None)
+        assert engine.core.vols["BTC"].sigma_fast == sigma_fast
+        assert engine.core.vols["BTC"].sigma_slow == sigma_slow
+
+
+def test_stage5_negative_equity_fails_closed() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine, _ = research._fresh_engine(Path(tmp), "negative", None)
+        engine.handle(
+            "/register_sleeve",
+            {"strategy_id": "trend_sleeve", "equity": 10000.0},
+            now=1000.0,
+        )
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        bars = [research.DailyBar("d0", 100.0, 100.0, 100.0, 100.0, 1000.0, 0.0001)]
+        books = {"trend_sleeve": research._Book("trend_sleeve", -5.0)}
+        try:
+            research._snapshot(engine, books, bars, 0, "BTC", 1_700_000_000.0, None)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("negative replay equity produced a fabricated snapshot")
+
+
+def test_research_summary_selection_counts_match_grids() -> None:
+    original = research.DATA_DIR
+    try:
+        with tempfile.TemporaryDirectory() as data_tmp, tempfile.TemporaryDirectory() as out_tmp:
+            data_dir = Path(data_tmp)
+            _write_fixture(data_dir)
+            research.DATA_DIR = data_dir
+            metrics = research.run(Path(out_tmp))
+    finally:
+        research.DATA_DIR = original
+    for grid_name, selected_key in (
+        ("trend_grid", "trend_selected"),
+        ("carry_grid", "carry_selected"),
+    ):
+        grid = metrics["stage3_is"][grid_name]
+        eligible = [cell for cell in grid if cell["eligible"]]
+        for cell in eligible:
+            assert cell["stats"]["n"] >= 10, (grid_name, cell)
+            assert cell["plateau"] is True, (grid_name, cell)
+            assert cell["stress_mean"] > 0.0, (grid_name, cell)
+            assert all(value > 0.0 for value in cell["siblings"].values()), (grid_name, cell)
+        if metrics["stage3_is"][selected_key] is None:
+            assert eligible == [], grid_name
+        else:
+            assert eligible, grid_name
 
 
 def test_trend_fee_parity_and_same_day_actions() -> None:
@@ -249,6 +347,10 @@ def run_research_tests() -> None:
     test_snapshot_never_uses_current_close_return()
     test_dual_sleeve_uses_explicit_config()
     test_trend_fee_parity_and_same_day_actions()
+    test_stage5_prior_returns_avoid_synthetic_zero_and_lookahead()
+    test_snapshot_omits_returns_when_no_prior_completed_bar()
+    test_stage5_negative_equity_fails_closed()
+    test_research_summary_selection_counts_match_grids()
     test_full_harness_on_synthetic_fixture()
     if (research.DATA_DIR / "manifest.json").exists():
         manifest = fetch_public_data.verify_snapshot()
