@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-27 (Asia/Tehran, UTC+03:30)
 **Repository:** `inverse_fragility_risk_core`
-**Live runs:** v1 2026-11-27 12:32:03–12:47:05 local (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local (11:46:16–12:01:18 UTC); v3 2026-11-27 16:46–17:01 local (13:16–13:31 UTC); v4 2026-11-27 19:08–19:39 local (15:38–16:09 UTC), 30 minutes against the frozen `v0.2.0` core; v5 (post-audit) 2026-11-28 against the frozen `v0.2.1` core; v6 (post-audit) 2026-11-28 08:18:51–08:33:52 local (04:48:51–05:03:52 UTC) against the frozen `v0.2.2` core. Raw logs for v1–v4 were purged under the retention policy; their compact metrics are retained in Sections 4–8 and `docs/06`. v5 and v6 raw logs were verified and purged; their compact summaries are `reports/live_paper_summary.json`.
+**Live runs:** v1 2026-11-27 12:32:03–12:47:05 local (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local (11:46:16–12:01:18 UTC); v3 2026-11-27 16:46–17:01 local (13:16–13:31 UTC); v4 2026-11-27 19:08–19:39 local (15:38–16:09 UTC), 30 minutes against the frozen `v0.2.0` core; v5 (post-audit) 2026-11-28 against the frozen `v0.2.1` core; v6 (post-audit) 2026-11-28 08:18:51–08:33:52 local (04:48:51–05:03:52 UTC) against the frozen `v0.2.2` core. Raw logs for v1–v4 were purged under the retention policy; their compact metrics are retained in Sections 4–8 and `docs/06`. v5–v8 raw logs were verified and purged; the current compact summary is `reports/live_paper_summary.json`. v7 ran 2026-11-28 against the frozen `v0.2.3` core; v8 ran 2026-11-28 16:52:49–17:07:50 local (13:22:49–13:37:50 UTC) against the frozen `v0.2.4` core.
 **Venue:** Hyperliquid public `info` endpoint, read-only
 **Mode:** Paper execution. No private keys, authenticated endpoints, or real orders.
 
@@ -378,7 +378,7 @@ An independent line-by-line audit of `9201e65` found twelve remaining issues. Ea
 
 ### 8.2 Path A real-data study
 
-`research/` holds a committed, SHA-256-manifested Hyperliquid snapshot (2,001 daily candles and 30,526 funding records per coin for BTC/ETH/SOL) and a stdlib-only 5-stage study. Honest outcome: no trend parameter set passed the in-sample gates (every cell's mean turns negative after removing the top three trades), and one carry candidate passed and then earned only `DEPLOY_COLD_START_CANARY` under `LAB_OVERFIT_RISK` (t = 1.65 against an 18-trial noise bar of 3.40). The holdout replay through frozen `v0.2.0` halved trend drawdown (31.4% raw → 14.0% protected) and cut carry exposure. Details and tables are in `docs/03` Experiment 14.
+`research/` holds a committed, SHA-256-manifested Hyperliquid snapshot (2,001 daily candles and 30,526 funding records per coin for BTC/ETH/SOL) and a stdlib-only 5-stage study. Honest outcome: no trend parameter set passed the in-sample gates (every cell's mean turns negative after removing the top three trades), and six carry cells passed the IS gates; the selected candidate then earned only `DEPLOY_COLD_START_CANARY` under `LAB_OVERFIT_RISK` (t = 1.65 against an 18-trial noise bar of 3.40). The holdout replay through frozen `v0.2.0` halved trend drawdown (31.4% raw → 14.0% protected) and cut carry exposure. Details and tables are in `docs/03` Experiment 14.
 
 ### 8.3 Live v4 metrics (30 minutes, frozen `v0.2.0`)
 
@@ -659,3 +659,65 @@ python3 forensics.py artifacts/live_latest/audit.jsonl
 ```
 
 Artifacts: raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, `run.log`) and raw datasets are git-ignored and purged after verification. Only compact, dated summaries are tracked: `reports/path_a_summary.json` and `reports/live_paper_summary.json`. Historical v1–v4 raw logs were removed under the retention policy; their compact metrics remain in Sections 4–8 and `docs/06_IMPLEMENTATION_LOG.md`. The implementation log records the order of work, including aborted probe attempts and the corrective commits.
+
+---
+
+## 12. Post-Audit Remediation, `v0.2.4` Freeze, Path A Re-Run and Live v8 (2026-11-28)
+
+A fourth line-by-line audit found defects at the core/sidecar boundary, in the Solidity blueprint, the Path A harness, the live paper runner, the reference bot, the CLI, and the exchange adapter. They were fixed in four atomic commits, the core was re-frozen at `v0.2.4`, and Path A plus a fresh 15-minute live session were re-run on real public data.
+
+### 12.1 Defects fixed before the `v0.2.4` freeze
+
+- **Runtime rollback wiped live state.** `_commit` / `_reject` restored `dump_state()`, which omits `positions`, `in_flight`, `last_snapshot_ts`, and `market_stress_mult`. A rejected mutating route could therefore wipe open positions and order reservations. Added in-memory `snapshot_runtime_state()` / `restore_runtime_state()`; disk state remains fail-closed for cold restarts.
+- **HTTP clock race.** The engine read its clock outside `self.lock`, so concurrent requests could be timestamped out of order and trip `CLOCK_SKEW_DETECTED`. The clock is now read inside the lock when `now` is omitted.
+- **Sticky fault halt.** `on_snapshot` overwrote `recon_mismatch`, silently clearing fail-closed halts. Added persisted `fault_halted` / `fault_reason`, `mark_fault`, `acknowledge_fault`, and audited `POST /acknowledge_fault`. A snapshot clears drift but never the fault halt; `reduce_only` remains always allowed.
+- **Look-through double prefix.** `("root:ETH",)` became `root:root:ETH`; roots containing `:` are now used verbatim.
+- **High-floor Canary trap.** The breach buffer could exceed the remaining cushion near `initial_floor_ratio = 0.98`; it is now capped at a quarter of that cushion.
+- **Zero-division and stressed slippage brake.** `_available_price_notional` guards `alpha * sig > 0`; the Reality-Gap brake uses un-stressed volatility.
+- **Pending config ordering.** A matured pending config is activated before deciding whether a new request loosens or tightens.
+- **Forensics/X-Ray boundary.** `forensics.py` exits `1` on an invalid chain; X-Ray caps `safe_left_f` at `0.15` when no losing trades were observed.
+- **Solidity blueprint.** `reduceOnly` now runs before venue approval and oracle freshness checks, requires a recorded position, and reduces only its own `(venue, asset, side)` registry entry. Dollar-vol and hedged residual round up. Vault sweeps are timelocked (`requestVaultSweep` / `executeVaultSweep`) and reject a zero floor. Foundry: 22/22 tests pass.
+- **Path A OOS→OOS leakage.** Stage 4 derived the deployment plan from holdout returns and Stage 5 reused it on the same holdout. The plan is now derived strictly from IS returns; the holdout X-Ray is diagnostic only. A diagnostic cell that failed IS gates is never marked deployable.
+- **Same-day exit+enter and trailing volatility.** The replay emits a fresh snapshot after an exit settles, skips entries on non-positive equity, and seeds the stress proxy with trailing IS history.
+- **Reference bot carry accounting.** Carry entry/exit pay taker fees, the closing fill reports cumulative net return, and `BTC_CARRY` carries `risk_roots=("BTC",)`.
+- **Paper runner.** Shared monotonic clock with the sidecar; stale context blocks new entries while reduce-only exits proceed; non-positive equity skips entry evaluation; end-of-run close retries transient book failures, books crossed funding first, records frozen-book age, and preserves a pending exit reference.
+- **CLI and adapter.** `cli.py forensics` exits non-zero on tamper; `cmd_eval` persists fail-closed state before exiting; `cmd_init` sets `clock_high_water`; snapshot timestamps are validated. The adapter keeps the reservation and sets a sticky fault on ambiguous transport errors, marks a fault on post-fill reconciliation failure, and forwards `horizon_days` / `risk_roots`.
+
+### 12.2 Fresh Path A real-data study (`v0.2.4`)
+
+Fresh public snapshot: 2,001 daily candles per coin (2021-06-06 → 2026-11-27) and 30,548 hourly funding records per coin (common window 2023-05-12 → 2026-11-28); 630/630/636 zero-volume backfill candles disclosed; 1,266 complete funding days per coin. `python3 research/strategy_research.py --clean` ran twice with identical `metrics_sha256 = 58cec047a96cb5daca321808311b0977cb48ba9d6c5d8424c0a8dc6ca51dfa70`.
+
+Trend: 0 of 9 IS cells eligible; the best diagnostic cell's holdout is 9 trades at -13.88%, `DANGEROUS`. Its IS plan is `CAUTION`, but `deploy=false` because the cell failed the pre-registered IS gates. Carry: 6 of 9 IS cells eligible; 19.5%/5.0% selected; IS plan `DEPLOY_COLD_START_CANARY`; 0 holdout trades, so Stage 5 reports `NO_OOS_TRADES`.
+
+Stage 5 through frozen `v0.2.4`: `trend_diagnostic_protected` raw -13.88% vs protected -3.41% (max DD 31.3% → 12.8%, 9 trades, 18 evals); `dual_sleeve` trend +0.59% (5 trades, max DD 2.4%), carry 0.00%. The dual-sleeve trend result is lower than the `v0.2.3` +2.45% because trailing IS history raises the stress multiplier on early OOS days and the same structural cap binds at smaller size; this is a sizing change, not a new edge. All chains valid (`62306f1b…`, `9c397646…`), `clock_skew_rejects=0`, `recon_halts=0`; tampered copies were detected with exit code 1. Compact summary: `reports/path_a_summary.json` (25,275 bytes, no absolute paths).
+
+### 12.3 Fresh live public-data paper session (v8, frozen `v0.2.4`)
+
+Command: `python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean`. Public read-only `POST https://api.hyperliquid.xyz/info` only; no keys, no authenticated endpoints, no real orders. Raw files were verified and purged after summarising.
+
+| Metric | Value |
+| :--- | :--- |
+| Duration | 900.611 s (16:52:49 → 17:07:50 local, 2026-11-28), 451 ticks / 451 valid books |
+| Audit events / evaluations | 474 / 10 (`s_struct_on_decisions.n = 10`, match) |
+| Actions | 5 `RESIZE` (`CAPPED_BY_S_STRUCT`), 5 `ALLOW` (`REDUCE_ONLY_ALWAYS_ALLOWED`) |
+| Entry `S_price` | n=5, median 22.20, min 22.13, max 22.22 |
+| `S_struct` on decisions | n=10, median 0.15, max 0.30 |
+| `sigma_eff` | 0.0300 at all 450 observations; `latest_daily_return = null` |
+| Spread | median 0.168955 bps, p95 0.16918 bps, max 2.533591 bps |
+| Book latency | median 399 ms, p95 547 ms, max 1,105 ms |
+| Context latency | median 909 ms, p95 1,011 ms, max 1,084 ms |
+| Context age | median 4.69 s, p95 9.58 s, max 10.05 s |
+| Max inter-tick gap | 3.357 s |
+| Trades | 5 round trips (4 `MAX_HOLD`, 1 `MOMENTUM_FLIP`, 1 `END_OF_RUN` close); 1 win; gross +$4.92, fees $14.99, net -$10.08 |
+| Exit `exit_slippage_bps` | 0.084470, 0.084395, 0.084352, 0.084454, 0.084537; each recomputed independently from `decision_mid` and `fill_price` in both ticks and audit |
+| Funding | 0 cashflows (no UTC hour boundary crossed while a position was open) |
+| Broker cash / core sleeve / gap | $9,989.9230229 / $9,989.9230229 / $0.00 |
+| HTTP | 528 requests, 0 retries, 0 reconnects, connection reuse on |
+| Forensics | chain verified, head `df7a94863af4…`; tampered copy detected at line 159 with exit code 1; `clock_skew_rejects=0`, `recon_halts=0`, `canary_fill_entries=0`, `blank_lines=0` |
+| `sha256sum` | audit `4f2d707198adc77d…`; ticks `01b7f6fa9f1fe36a…`; summary `b3f747ed63d39d45…`; state `097ac26f093a6b83…` |
+
+The final short position was closed by `END_OF_RUN` with `exit_slippage_bps = 0.084537`, so the hardened end-of-run close path executed in a live session. The single winning trade does not establish an edge: fees dominated gross PnL, and the calm window produced no funding boundary, no Canary event, no stale context, and no outage. Those paths rest on the deterministic drills.
+
+### 12.4 Retention and freeze integrity
+
+Raw `research/data/*.json`, `research/results/*.jsonl`, `research/results/*_state.json`, `artifacts/live_latest/`, and `__pycache__` were purged after verification. `git diff v0.2.4..HEAD -- risk_core.py sidecar.py forensics.py xray.py` is empty. `python3 run_all.py` passed all 11 suites; `python3 test_hygiene.py` passed with the tracked tree below 1 MB; `~/.foundry/bin/forge test` passed 22/22.

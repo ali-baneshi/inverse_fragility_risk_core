@@ -115,11 +115,29 @@ def run_hygiene_tests() -> None:
                 )
         if len(path_a.get("metrics_sha256", "")) != 64:
             problems.append("reports/path_a_summary.json metrics_sha256 is not a SHA-256")
+        for key, block in path_a.get("stage4_holdout", {}).items():
+            if not isinstance(block, dict):
+                problems.append(f"reports/path_a_summary.json stage4_holdout.{key} is not an object")
+                continue
+            if block.get("plan_source") != "in_sample_only":
+                problems.append(
+                    f"reports/path_a_summary.json stage4_holdout.{key} is not IS-derived"
+                )
+            if "holdout_xray" not in block or "is_xray" not in block:
+                problems.append(
+                    f"reports/path_a_summary.json stage4_holdout.{key} lacks diagnostic X-Ray blocks"
+                )
 
     if "but not funding payments" in guide:
         problems.append(
             "docs/05 still claims the paper runner does not model funding payments"
         )
+    if "v0.2.4" not in guide:
+        problems.append("docs/05 does not document the current frozen core v0.2.4")
+    if "/acknowledge_fault" not in guide:
+        problems.append("docs/05 does not document the /acknowledge_fault recovery route")
+    if "v0.2.4" not in readme:
+        problems.append("README does not document the current frozen core v0.2.4")
 
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=True

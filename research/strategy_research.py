@@ -3,8 +3,8 @@
 Stage 1  Causal hypotheses are fixed in ``HYPOTHESES`` before any parameter run.
 Stage 2  Chronological 70/30 split; every IS trial counts toward ``M``.
 Stage 3  Plateau, 2x friction, sibling-asset transfer, top-3 removal (IS only).
-Stage 4  One-shot holdout -> X-Ray + deployment plan (no retuning).
-Stage 5  Holdout replay through the frozen RiskCore v0.2.3 / SidecarEngine /
+Stage 4  IS-only X-Ray + deployment plan; one-shot holdout X-Ray diagnostic.
+Stage 5  Holdout replay through the frozen RiskCore v0.2.4 / SidecarEngine /
          Forensics stack, raw vs protected, plus an isolated dual-sleeve run.
 
 Everything runs offline from ``research/data`` (see ``fetch_public_data.py``).
@@ -1269,8 +1269,10 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
             "bootstrap_ruin_prob_at_safe": rep.bootstrap_ruin_prob_at_safe,
             "flags": list(rep.flags),
         }
-        entry["deploy"] = plan.deploy
-        entry["start_in_canary"] = plan.start_in_canary
+        # A diagnostic cell that failed the pre-registered IS gates is never
+        # deployable, even if its in-sample X-Ray plan happens to look benign.
+        entry["deploy"] = bool(plan.deploy and basis == "eligible")
+        entry["start_in_canary"] = bool(plan.start_in_canary and entry["deploy"])
         entry["plan_note"] = plan.note
         entry["plan_config"] = dict(plan.config.__dict__)
         entry["deployment_decision"] = (
@@ -1428,7 +1430,10 @@ def stage5_replay(
     else:
         out["carry_plan_protected"] = {
             "blocked": True,
-            "reason": carry_plan.get("deployment_decision") if carry_plan else "NO_CARRY_CANDIDATE",
+            "reason": (
+                "NO_OOS_TRADES" if carry_cfg is not None
+                else (carry_plan.get("deployment_decision") if carry_plan else "NO_CARRY_CANDIDATE")
+            ),
             "plan_note": carry_plan.get("plan_note") if carry_plan else None,
         }
 

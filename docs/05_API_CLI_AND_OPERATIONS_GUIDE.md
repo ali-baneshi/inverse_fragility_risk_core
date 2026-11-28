@@ -30,7 +30,8 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `run_all.py` | Single-command CI runner executing all 11 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
-| `docs/01..06_*.md` | Full English documentation suite, including the append-only implementation log | Documentation |
+| `docs/01..06_*.md` | Full English documentation suite | Documentation |
+| `docs/06_IMPLEMENTATION_LOG.md` | Append-only chronological implementation and audit log | Documentation |
 | `LIVE_AUDIT_REPORT.md` | Dated audit, freeze, Path A, and live paper evidence report | Evidence |
 
 ---
@@ -48,7 +49,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 
 ## 1c. Frozen core `v0.2.2` notes
 
-`v0.2.2` froze the core on top of `v0.2.1`; `v0.2.3` supersedes it (see §1d). Behavioural changes introduced by `v0.2.2`:
+`v0.2.2` froze the core on top of `v0.2.1`; `v0.2.3` and `v0.2.4` supersede it (see §1d and §1e). Behavioural changes introduced by `v0.2.2`:
 
 - **Close fills must release their mark.** `on_fill` requires an explicit finite `released_unrealized_pnl` for every partial close and every close that does not count for Canary. The only omission allowed is a completed Canary-counting close on a sleeve with at most one confirmed position. A missing release sets `recon_mismatch=True`.
 - **Full UUID order IDs.** `evaluate` uses `uuid.uuid4().hex`, so an active `in_flight` reservation cannot be overwritten by a truncated-prefix collision.
@@ -63,7 +64,7 @@ The core is frozen: after `v0.2.2`, `risk_core.py`, `sidecar.py`, `forensics.py`
 
 ## 1d. Frozen core `v0.2.3` notes
 
-`v0.2.3` is the current frozen core (tag on top of `v0.2.2`). Behavioural changes since `v0.2.2`:
+`v0.2.3` froze the core on top of `v0.2.2`; `v0.2.4` supersedes it (see §1e). Behavioural changes since `v0.2.2`:
 
 - **Atomic return seeding.** `RiskCore.observe_returns` validates the whole batch before applying any observation, so `[0.05, 0.08, NaN]` leaves the volatility estimate untouched. `SidecarEngine.handle("/seed_returns", ...)` restores the captured pre-state before returning HTTP `400`.
 - **Persisted reconciliation halt.** `dump_state` serializes `recon_mismatch` and `load_state` restores it, so a malformed `/snapshot` or `/fill` keeps the sidecar halted across a restart until a reconciled snapshot clears it. Legacy state without the field loads as `False`; a non-boolean value raises `ValueError`.
@@ -73,6 +74,23 @@ The core is frozen: after `v0.2.2`, `risk_core.py`, `sidecar.py`, `forensics.py`
 - **Forensics first-fill Canary.** `analyze_audit_log` initializes `last_canary[sid]=False` on `register_sleeve`, so a sleeve whose very first `/fill` trips Canary is counted in `canary_fill_entries`. Consecutive fills inside Canary are not double-counted, and a sleeve already shown in Canary by an earlier `CANARY` evaluation is not falsely counted.
 
 The core is frozen: after `v0.2.3`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
+
+---
+
+## 1e. Frozen core `v0.2.4` notes
+
+`v0.2.4` is the current frozen core (tag on top of `v0.2.3`). Behavioural changes since `v0.2.3`:
+
+- **Runtime rollback preserves live state.** `SidecarEngine._commit` and `_reject` restore an in-memory `snapshot_runtime_state()` checkpoint instead of reloading `dump_state()`. A rejected `/cancel`, `/config`, `/capital_flow`, `/register_sleeve`, or `/seed_returns` therefore leaves `positions`, `in_flight`, `last_snapshot_ts`, `market_stress_mult`, sleeves, vols, config, and `clock_high_water` byte-for-byte unchanged. Disk `dump_state` / `load_state` remain fail-closed for cold restarts.
+- **Sticky fault halt.** `fault_halted` and `fault_reason` are persisted separately from transient `recon_mismatch`. `on_snapshot` may update reconciliation drift but never clears a fault halt. Non-`reduce_only` intents are rejected with `FAULT_HALT_OPERATOR_RESET_REQUIRED`; `reduce_only=True` remains always allowed. Recovery requires the audited `POST /acknowledge_fault` route with a non-empty reason.
+- **Lock-ordered HTTP clock.** When `now` is omitted, `SidecarEngine.handle` acquires `self.lock` before reading `self.clock()`. Concurrent HTTP requests therefore receive timestamps in lock-acquisition order and cannot trip a spurious `CLOCK_SKEW_DETECTED`.
+- **Canonical look-through roots.** A `risk_roots` entry containing `:` is used verbatim; a bare name is prefixed once with `root:`. `("ETH",)` and `("root:ETH",)` map to the same fault domain.
+- **Scale-safe floor buffer.** The Canary floor-breach buffer is `min(0.02 * equity, 0.25 * (1 - initial_floor_ratio) * equity)`, so a high `initial_floor_ratio` cannot trap a healthy sleeve in permanent Canary.
+- **Un-stressed slippage brake.** The Reality-Gap brake compares realized slippage to `max(sigma_fast, sigma_slow, vol_floor)`, so market stress cannot make the brake more permissive during a liquidity vacuum.
+- **Pending config activation first.** `request_config_update` activates any matured `pending_cfg` before deciding whether a new request loosens or tightens.
+- **Forensics and X-Ray exit semantics.** `forensics.py` exits `1` on an invalid chain and `0` on a valid chain. X-Ray caps `safe_left_f` at `0.15` when no losing trades were observed.
+
+The core is frozen: after `v0.2.4`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
 
 ---
 
@@ -156,7 +174,7 @@ if sweep > 0:
 core.validate_intent(TradeIntent(...))  # raises ValueError on malformed input
 ```
 
-Contract notes for the frozen `v0.2.3` core:
+Contract notes for the frozen `v0.2.4` core:
 
 - `total_equity` between snapshots is conservative: `sum(equity + min(0.0, unrealized_pnl))`. Unrealized losses shrink capacity immediately; unconfirmed unrealized gains never inflate it. Reconciliation inside `on_snapshot` still compares the exact marked ledger against confirmed equity.
 - Entering or restarting Canary uses `max(last_snapshot_ts, fill_timestamp)`, so an old heartbeat can never backdate `canary_entered_at` and collapse the wall-time unlock gate to seconds.
@@ -176,7 +194,8 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 
 | Method & Route | Request Body (JSON) | Response |
 | :--- | :--- | :--- |
-| `GET /health` | — | Equity, all sleeve states, `suggested_vault_sweeps`, `in_flight_count`, `recon_mismatch`, active `cfg`. |
+| `GET /health` | — | Equity, all sleeve states, `suggested_vault_sweeps`, `in_flight_count`, `recon_mismatch`, `fault_halted`, `fault_reason`, active `cfg`. |
+| `POST /acknowledge_fault` | `{"reason": "operator reconciled order X"}` | Clears the sticky fault halt after an audited acknowledgement. A non-empty reason is mandatory. |
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
 | `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. The server clock is the lease timestamp. |
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
@@ -232,7 +251,7 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 | Paper fill | Walk displayed L2 levels for a VWAP; entries are sized by approved notional, exits by target quantity. Partial exits keep a pending exit active and retry on subsequent ticks. Long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. Entry and exit `levels_consumed` are persisted on trades and tick actions. |
 | Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time from `LocalMonotonicClock` (wall anchor + `time.monotonic`), so an NTP step-back cannot reject the session's own snapshots. A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops lease renewal. A pending entry older than `--stale-action-sec` expires; stale exits refresh their decision reference and still execute as `reduce_only`. |
 | HTTP | `http.client` keeps the TLS connection alive between polls. HTTP 429, 5xx, malformed JSON, and transient network errors retry with exponential backoff (`--max-retries`, `--backoff-base-sec`, `--backoff-max-sec`). Request, retry, and reconnect counts are in the summary. |
-| Exit | Momentum flip, `--max-hold-sec` maximum hold, or end of run; exits are `reduce_only`. If the end-of-run book cannot be fetched or displayed depth is insufficient, the position stays open and the summary reports it. |
+| Exit | Momentum flip, `--max-hold-sec` maximum hold, or end of run; exits are `reduce_only`. The end-of-run close retries transient book-fetch errors across three attempts, books any crossed funding hour first, records a frozen-book age when applicable, and preserves an already-pending exit's `decision_mid`. If the book still cannot be fetched or displayed depth is insufficient, the position stays open and the summary reports it. |
 
 Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `artifacts/live_latest` (git-ignored). Raw run files are verified with `forensics.py` and SHA-256, summarised into `reports/live_paper_summary.json`, then purged; `--clean` purges a prior raw run in the same directory before starting.
 
@@ -242,18 +261,18 @@ Limitations of this runner: funding uses the latest polled hourly rate applied o
 
 ## 7. Operational Runbook & Known Boundaries
 
-- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` atomically with `last_snapshot_ts = None` (**Fail-Closed**). New entries remain rejected until your exchange poller posts a fresh `/snapshot`, while `reduce_only` exits remain allowed immediately.
+- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` atomically with `last_snapshot_ts = None` (**Fail-Closed**). New entries remain rejected until your exchange poller posts a fresh `/snapshot`, while `reduce_only` exits remain allowed immediately. A persisted `fault_halted` survives restart and requires `POST /acknowledge_fault` with a reason; a fresh snapshot clears reconciliation drift but never the fault halt.
 - **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, inspect the exchange for unrecorded withdrawals, funding payments, or manual trades; resolve via `/capital_flow` or sleeve adjustment before posting the next `/snapshot`.
 - **Audit Integrity:** `SidecarEngine` verifies the existing `audit.jsonl` chain before appending. A tampered or structurally invalid log causes startup to fail closed. `forensics.py` requires `hash` and `prev_hash` on every non-empty record and reports missing hashes or malformed JSON as tampering.
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.
 - **State Loading:** `RiskCore.load_state` validates the JSON shape before restoring anything and raises `ValueError` on a non-object root, missing or non-dict `cfg`/`sleeves`/`vols`, non-dict entries, or a `pending_cfg` without a finite activation time.
 - **Sleeve Registration:** `register_sleeve` rejects an existing strategy ID. It never resets an existing floor, Canary state, or vault high-water mark.
-- **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the core's monotonic high-water mark. The sidecar uses server time for HTTP requests; in-process adapters should pass monotonic local receive time and record exchange timestamps separately. Canary elapsed time and pending-config activation advance only with confirmed snapshots.
+- **Clock Discipline:** New risk is rejected if the evaluation clock is earlier than the core's monotonic high-water mark. The sidecar reads its `LocalMonotonicClock` inside the engine lock, so concurrent HTTP requests are timestamped in lock order; in-process adapters should pass monotonic local receive time and record exchange timestamps separately. Canary elapsed time and pending-config activation advance only with confirmed snapshots.
 - **CLI Audit Boundary:** `cli.py eval` is intentionally non-audited. It is useful for deterministic checks and state transitions, but it is not a substitute for the sidecar's append-only audit trail.
 - **Verification Scope:** `test_invariants.py` fails the run if any required path is never exercised, including price-cap and structural-cap binding, Canary probation, reconciliation halts, lease rejects, partial exits, and every config field in both directions. `test_fault_injection.py` drives the sidecar and paper broker through failures a calm live session rarely hits. These are deterministic drills, not Monte Carlo proof of tail behavior.
 - **Known Boundaries:**
   - `RiskCore` natively models linear (`Delta-1`) exposures (spot, linear perps, futures, equities, FX). For non-linear options or concentrated LP positions, pass worst-case stress notional from an external adapter.
   - Under `Cross-Margin` accounts hosting multiple virtual sleeves, monitor exchange-level liquidation distance in addition to per-sleeve `S_price`.
-  - `adapter_example.py` assumes `create_order` returns a complete fill. Production adapters must model partial fills, order-status polling, cancellation, and reconciliation.
+  - `adapter_example.py` assumes `create_order` returns a complete fill. A definite venue rejection releases the in-flight reservation; an ambiguous `TimeoutError` / `ConnectionError` keeps the reservation and sets a sticky fault halt for operator reconciliation, because the order may have filled. Production adapters must model partial fills, order-status polling, cancellation, and reconciliation.
   - `hyperliquid_paper.py` is a read-only paper adapter. It models displayed-book VWAP, partial fills, taker fees, hourly funding cashflows, and next-tick execution, but not queue position, hidden liquidity, cross-margin, or liquidation. Its momentum probe is not a profitability claim.
   - In `sidecar.py`, bind strictly to `127.0.0.1` (localhost) unless placed behind authenticated TLS/mTLS.

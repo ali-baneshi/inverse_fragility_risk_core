@@ -1,57 +1,69 @@
 {
-  "core_freeze": "v0.2.3",
-  "generated_utc": "2026-11-28T08:57:53+00:00",
-  "generated_local": "2026-11-28T12:27:53+03:30",
-  "command": "python3 research/fetch_public_data.py --clean; python3 research/strategy_research.py --clean (twice)",
-  "dataset_fetch": {
-    "fetched_at_utc": "2026-11-28T08:50:51.263913+00:00",
+  "core_freeze": "v0.2.4",
+  "generated_at_utc": "2026-11-28T13:24:57.281395+00:00",
+  "generated_at_local": "2026-11-28T16:54:57.281402+03:30",
+  "command": "python3 research/fetch_public_data.py --clean && python3 research/strategy_research.py --clean (x2)",
+  "dataset": {
     "endpoint": "https://api.hyperliquid.xyz/info",
     "access": "public read-only; no keys, no orders",
-    "manifest_sha256": {
+    "fetched_at_utc": "2026-11-28T13:17:17.141675+00:00",
+    "window": {
+      "window_start": "2021-06-06",
+      "window_end": "2026-11-27",
+      "days": 2001,
+      "complete_funding_days": {
+        "BTC": 1266,
+        "ETH": 1266,
+        "SOL": 1266
+      },
+      "zero_volume_days": {
+        "BTC": 630,
+        "ETH": 630,
+        "SOL": 636
+      },
+      "carry_window_start": "2023-06-08",
+      "note": "zero_volume_days counts pre-Hyperliquid external backfill candles (v=0).  They are retained for the trend price series but carry is split only on the hourly-funding window from carry_window_start."
+    },
+    "sha256": {
       "candles_BTC_1d.json": "aa2474acd59529b20af9f9e2e87f6836c01dc0b87499eed85cdf012272b9507a",
-      "funding_BTC.json": "98c40c546e6bb5a7618593f5b5187370af5e6dd7fbbd56b038e0abd0dff8c66e",
+      "funding_BTC.json": "d66b9180b6d4d0215b4bc8bea5a9c34d0e5e66e0f47c11aaf4a1bb0f1ed3e291",
       "candles_ETH_1d.json": "ed8f35d4a9d28bd6e842e545a199e03158b17d991ac12108d0aa059bd9870ca5",
-      "funding_ETH.json": "790e103ba13b40175217c04a21108f54130efd4a07f850754a96be3e0f5feff0",
+      "funding_ETH.json": "30ab0ca6302210256012163766a83ce5b1c09c053072af86dfdaa848a9f149d5",
       "candles_SOL_1d.json": "1a04c0ed88433d0c699895a5d8d679a77a5f7b6d9562bcd927046b3c4f7fc278",
-      "funding_SOL.json": "e57c3294ab4ce1aaf92c3dbf23ad8403cc1869b864edc8c5ef40f24c9bc856e7"
-    }
-  },
-  "metrics_sha256": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc",
-  "metrics_sha256_run1": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc",
-  "metrics_sha256_run2": "cd5b40ca9f18dece796b9f90c9916028a1d34ab0fe9417a08467338deba8b9cc",
-  "deterministic_reproduction": true,
-  "eligible_counts": {
-    "trend": 0,
-    "carry": 6
-  },
-  "stage5_verification": {
-    "path_a_trend_diagnostic_audit.jsonl": {
-      "chain_valid": true,
-      "events": 639,
-      "evaluations": 18,
-      "clock_skew_rejects": 0,
-      "recon_halts": 0,
-      "head_hash": "a434cf9762192d41277f2f0d1f4710835b26e0123b5df1aa11ad732e6e32ff4e",
-      "tamper_detected": true,
-      "tamper_line": 21
+      "funding_SOL.json": "c894b694a98db062d6fa93c1c0e3024330f62db27cb783f57154906fd211a96c"
     },
-    "path_a_dual_sleeve_audit.jsonl": {
-      "chain_valid": true,
-      "events": 404,
-      "evaluations": 10,
-      "clock_skew_rejects": 0,
-      "recon_halts": 0,
-      "head_hash": "1a04db04cd32385da4341c3f75f2ad2cf5a68e573a00aa330c8c5c7f697b7a96",
-      "tamper_detected": true,
-      "tamper_line": 59
+    "integrity": {
+      "candles_BTC": {
+        "records": 2001,
+        "first": "2021-06-06T00:00:00+00:00",
+        "last": "2026-11-27T00:00:00+00:00"
+      },
+      "funding_BTC": {
+        "records": 30548,
+        "first": "2023-05-12T00:00:00.048000+00:00",
+        "last": "2026-11-28T13:00:00.060000+00:00"
+      },
+      "candles_ETH": {
+        "records": 2001,
+        "first": "2021-06-06T00:00:00+00:00",
+        "last": "2026-11-27T00:00:00+00:00"
+      },
+      "funding_ETH": {
+        "records": 30548,
+        "first": "2023-05-12T00:00:00.048000+00:00",
+        "last": "2026-11-28T13:00:00.060000+00:00"
+      },
+      "candles_SOL": {
+        "records": 2001,
+        "first": "2021-06-06T00:00:00+00:00",
+        "last": "2026-11-27T00:00:00+00:00"
+      },
+      "funding_SOL": {
+        "records": 30548,
+        "first": "2023-05-12T00:00:00.048000+00:00",
+        "last": "2026-11-28T13:00:00.060000+00:00"
+      }
     }
-  },
-  "stage1_hypotheses": {
-    "hypotheses": {
-      "trend_convex": "Delayed multi-day trend waves driven by late FOMO and forced capitulation: a Donchian breakout enters after the crowd has confirmed direction and exits on a shorter channel break, accepting frequent small chop losses for infrequent right-tail winners.",
-      "carry_concave": "Delta-neutral perpetual funding harvest: crowded leveraged longs pay a leverage rental while funding stays above round-trip friction; the sleeve steps out when funding decays below the hurdle or turns negative, accepting adverse basis/gap risk on exit."
-    },
-    "trials_M": 18
   },
   "stage2_split": {
     "trend": {
@@ -72,23 +84,6 @@
       "funding_window_start": "2023-06-08"
     },
     "trials_M": 18
-  },
-  "dataset": {
-    "window_start": "2021-06-06",
-    "window_end": "2026-11-27",
-    "days": 2001,
-    "complete_funding_days": {
-      "BTC": 1266,
-      "ETH": 1266,
-      "SOL": 1266
-    },
-    "zero_volume_days": {
-      "BTC": 630,
-      "ETH": 630,
-      "SOL": 636
-    },
-    "carry_window_start": "2023-06-08",
-    "note": "zero_volume_days counts pre-Hyperliquid external backfill candles (v=0).  They are retained for the trend price series but carry is split only on the hourly-funding window from carry_window_start."
   },
   "stage3_is": {
     "trials": 18,
@@ -498,6 +493,10 @@
     "plateau_rule": "full +-30% neighbourhood: all eight neighbours must be positive; missing edge neighbours are probed at exactly +-30% as a robustness check (not an optimisation trial).  M stays 18.",
     "note": "Selected candidates pass every IS gate. Diagnostics are the highest-mean IS cells with at least 5 trades, recorded once for evidence only; they failed the pre-registered gates and are not deployable."
   },
+  "eligible_counts": {
+    "trend": 0,
+    "carry": 6
+  },
   "stage4_holdout": {
     "trend_convex": {
       "params": {
@@ -513,7 +512,9 @@
         "mean_without_top3": -0.06623205870974287,
         "max_drawdown": 0.3133384424876969
       },
-      "xray": {
+      "plan_source": "in_sample_only",
+      "is_trades": 17,
+      "holdout_xray": {
         "verdict": "DANGEROUS",
         "t_stat": -0.3825480637274731,
         "noise_bar": 3.4043176819614187,
@@ -526,14 +527,27 @@
           "HIGH_RUIN_AT_1X (55% chance of >25% DD)"
         ]
       },
+      "is_xray": {
+        "verdict": "CAUTION",
+        "t_stat": 1.4591790938831168,
+        "noise_bar": 3.4043176819614187,
+        "trades_for_95pct_proof": 21.605460555531188,
+        "safe_left_f": 0.15,
+        "bootstrap_ruin_prob_at_safe": 0.0,
+        "flags": [
+          "LAB_OVERFIT_RISK (t=1.46 < noise_bar=3.40 for 18 trials)",
+          "LUCKY_OUTLIER_DEPENDENT (mean drops to -0.59% without top 3 trades)",
+          "HIGH_RUIN_AT_1X (68% chance of >25% DD)"
+        ]
+      },
       "deploy": false,
-      "start_in_canary": true,
-      "plan_note": "BLOCKED_PRE_FLIGHT (DANGEROUS / NEGATIVE EDGE OR TAIL BOMB)",
+      "start_in_canary": false,
+      "plan_note": "DEPLOY_COLD_START_CANARY (min_s_price=7.9, vol_floor=21.1%)",
       "plan_config": {
-        "min_s_price": 10.0,
-        "max_s_struct": 0.3,
-        "initial_floor_ratio": 0.8,
-        "vol_floor": 0.03,
+        "min_s_price": 7.9,
+        "max_s_struct": 0.9,
+        "initial_floor_ratio": 0.75,
+        "vol_floor": 0.2109,
         "hedge_alpha": 0.25,
         "lease_ttl_sec": 30.0,
         "max_recon_drift": 0.02,
@@ -560,14 +574,41 @@
         "mean_without_top3": 0.0,
         "max_drawdown": 0.0
       },
-      "xray": {
+      "plan_source": "in_sample_only",
+      "is_trades": 10,
+      "holdout_xray": {
         "verdict": "INSUFFICIENT_HOLDOUT_SAMPLE"
       },
-      "deploy": false,
-      "start_in_canary": false,
-      "plan_note": "fewer than 5 holdout trades; X-Ray and sizing are undefined",
-      "plan_config": null,
-      "deployment_decision": "BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE"
+      "is_xray": {
+        "verdict": "CAUTION",
+        "t_stat": 2.5807628783600274,
+        "noise_bar": 3.4043176819614187,
+        "trades_for_95pct_proof": 4.062894994736279,
+        "safe_left_f": 0.15,
+        "bootstrap_ruin_prob_at_safe": 0.0,
+        "flags": [
+          "LAB_OVERFIT_RISK (t=2.58 < noise_bar=3.40 for 18 trials)"
+        ]
+      },
+      "deploy": true,
+      "start_in_canary": true,
+      "plan_note": "DEPLOY_COLD_START_CANARY (min_s_price=44.56, vol_floor=3.7%)",
+      "plan_config": {
+        "min_s_price": 44.56,
+        "max_s_struct": 0.9,
+        "initial_floor_ratio": 0.75,
+        "vol_floor": 0.0374,
+        "hedge_alpha": 0.25,
+        "lease_ttl_sec": 30.0,
+        "max_recon_drift": 0.02,
+        "canary_ratio": 0.05,
+        "canary_unlock_ret": 0.12,
+        "canary_unlock_trades": 15,
+        "canary_unlock_sec": 86400.0,
+        "max_slippage_vol_mult": 0.5,
+        "config_timelock_sec": 86400.0
+      },
+      "deployment_decision": "DEPLOY"
     }
   },
   "stage5_replay": {
@@ -603,9 +644,9 @@
         "trades": 9
       },
       "protected": {
-        "final_equity": 4827.928454975885,
-        "total_return": -0.03441430900482301,
-        "max_drawdown": 0.12779720146331006,
+        "final_equity": 4829.262290439508,
+        "total_return": -0.034147541912098345,
+        "max_drawdown": 0.1275563073848194,
         "trades": 9,
         "trade_returns": [
           0.08514823699421965,
@@ -625,7 +666,7 @@
       "sweep_every": 0,
       "forensics": {
         "chain_valid": true,
-        "head_hash": "a434cf9762192d41277f2f0d1f4710835b26e0123b5df1aa11ad732e6e32ff4e",
+        "head_hash": "62306f1b7a4ff45ea27ec6d64d141a5c1b567ce2fb59235e95bae9be808033d6",
         "events": 639,
         "evaluations": 18,
         "actions": {
@@ -659,16 +700,16 @@
     },
     "carry_plan_protected": {
       "blocked": true,
-      "reason": "BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE",
-      "plan_note": "fewer than 5 holdout trades; X-Ray and sizing are undefined"
+      "reason": "NO_OOS_TRADES",
+      "plan_note": "DEPLOY_COLD_START_CANARY (min_s_price=44.56, vol_floor=3.7%)"
     },
     "dual_sleeve": {
       "window_start": "2025-11-12",
       "window_end": "2026-11-27",
       "trend": {
-        "final_equity": 5122.492794140376,
-        "total_return": 0.024498558828075057,
-        "max_drawdown": 0.08567157491787407,
+        "final_equity": 5029.675247160984,
+        "total_return": 0.005935049432196804,
+        "max_drawdown": 0.023693118128921723,
         "trades": 5,
         "trade_returns": [
           -0.03532880668779368,
@@ -690,10 +731,10 @@
       "same_day_skipped": 0,
       "sweep_every": 30,
       "config": {
-        "min_s_price": 10.0,
-        "max_s_struct": 0.3,
-        "initial_floor_ratio": 0.8,
-        "vol_floor": 0.03,
+        "min_s_price": 44.56,
+        "max_s_struct": 0.9,
+        "initial_floor_ratio": 0.75,
+        "vol_floor": 0.0374,
         "hedge_alpha": 0.25,
         "lease_ttl_sec": 30.0,
         "max_recon_drift": 0.02,
@@ -705,12 +746,12 @@
         "config_timelock_sec": 86400.0
       },
       "carry_risk_representation": "carry is modeled as a short BTC position with the shared BTC/hyperliquid/USDC fault key; spot-perp basis and short-leg liquidation are not modeled",
-      "carry_start_in_canary": false,
+      "carry_start_in_canary": true,
       "bulkhead": "shared_btc_hyperliquid",
       "bulkhead_note": "Both sleeves trade BTC on hyperliquid/USDC, so they share the global S_struct fault-key bulkhead.  The contention is intentional and visible in the audit reasons (CAPPED_BY_S_STRUCT); sleeves are otherwise isolated.",
       "forensics": {
         "chain_valid": true,
-        "head_hash": "1a04db04cd32385da4341c3f75f2ad2cf5a68e573a00aa330c8c5c7f697b7a96",
+        "head_hash": "9c397646126a63d373d2c6f5e7c63b462a00cce273eccc1c8a1b48c558bd41cd",
         "events": 404,
         "evaluations": 10,
         "actions": {
@@ -718,9 +759,8 @@
           "ALLOW": 5
         },
         "reasons": {
-          "CAPPED_BY_S_STRUCT": 2,
-          "REDUCE_ONLY_ALWAYS_ALLOWED": 5,
-          "CAPPED_BY_S_PRICE": 3
+          "CAPPED_BY_S_PRICE": 5,
+          "REDUCE_ONLY_ALWAYS_ALLOWED": 5
         },
         "canary_triggers": 0,
         "clock_skew_rejects": 0,
@@ -742,6 +782,30 @@
     "Trend is a long-only single-asset BTC sleeve; ETH/SOL are transfer checks only.",
     "Carry is a delta-neutral funding model on daily funding only: spot-perp basis, short-leg margin, and liquidation are NOT modeled; the 10/50/100 bps basis sensitivity is the only basis proxy.",
     "Paper replay assumes full fills at the modeled price with no queue position, funding timing jitter, or liquidation.",
-    "The audit head hash is run-specific (wall-clock timestamps) and is integrity evidence, not a byte-reproducible value."
-  ]
+    "The audit head hash is run-specific (wall-clock timestamps) and is integrity evidence, not a byte-reproducible value.",
+    "Stage 4 deployment plans (X-Ray, min_s_price, vol_floor, Canary state) are derived strictly from in-sample trade returns; the holdout X-Ray is a diagnostic only and never feeds Stage 5."
+  ],
+  "metrics_sha256": "58cec047a96cb5daca321808311b0977cb48ba9d6c5d8424c0a8dc6ca51dfa70",
+  "metrics_sha256_runs": [
+    "58cec047a96cb5daca321808311b0977cb48ba9d6c5d8424c0a8dc6ca51dfa70",
+    "58cec047a96cb5daca321808311b0977cb48ba9d6c5d8424c0a8dc6ca51dfa70"
+  ],
+  "forensics_verification": {
+    "chains": {
+      "trend_diagnostic": {
+        "chain_valid": true,
+        "tamper_exit_code": 1,
+        "head_hash": "62306f1b7a4ff45ea27ec6d64d141a5c1b567ce2fb59235e95bae9be808033d6",
+        "sha256": "1d2e9617553cf09481931c05b0b645ca5ae3341acf217bcd8b011946bccbbf87"
+      },
+      "dual_sleeve": {
+        "chain_valid": true,
+        "tamper_exit_code": 1,
+        "head_hash": "9c397646126a63d373d2c6f5e7c63b462a00cce273eccc1c8a1b48c558bd41cd",
+        "sha256": "a91cd82c95c4a1469a63243bc427c83490f7dbb62f352c2b56ab6ed816f916fd"
+      }
+    },
+    "clock_skew_rejects": 0,
+    "recon_halts": 0
+  }
 }

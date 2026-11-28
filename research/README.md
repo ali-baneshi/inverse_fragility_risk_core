@@ -30,9 +30,12 @@ data files.
 3. In-sample gates only: full ±30% neighbourhood plateau (edge neighbours probed
    at ±30%, not counted as trials), 2× friction, unmodified ETH/SOL transfer,
    top-3-outlier removal, minimum trade counts.
-4. One-shot holdout read of the frozen candidate, fed straight into `xray.py`
-   and `derive_deployment_plan`. No retuning after this point.
-5. Holdout replay through the frozen `RiskCore v0.2.3` + `SidecarEngine` +
+4. Deployment planning is derived strictly from **in-sample** trade returns via
+   `xray.py` + `derive_deployment_plan` (with `num_trials = M`). The one-shot
+   holdout is read as an out-of-sample diagnostic only (`holdout_xray`) and
+   never feeds the Stage 5 `RiskConfig` or Canary state. No retuning after this
+   point.
+5. Holdout replay through the frozen `RiskCore v0.2.4` + `SidecarEngine` +
    `Forensics`, with genuinely distinct runs: `trend_diagnostic_protected`,
    `carry_default_protected`, `carry_plan_protected` (the actual Stage 4 plan),
    and an isolated `dual_sleeve` run with a strictly monotonic intra-day clock.
@@ -44,9 +47,10 @@ data files.
   once on the holdout, was `DANGEROUS`, and was blocked pre-flight.
 - Concave carry: six cells passed every IS gate; the higher IS mean selected
   19.5% entry / 5.0% exit. That candidate produced **zero** holdout trades in
-  the most recent 381 days, so it is `BLOCKED_INSUFFICIENT_HOLDOUT_SAMPLE` and
-  has no out-of-sample evidence. The dual-sleeve replay is therefore effectively
-  trend-only in the shared window.
+  the most recent 381 days, so it has no out-of-sample evidence. Its Stage 5
+  plan is derived from in-sample returns only and is reported separately from
+  the empty holdout. The dual-sleeve replay is therefore effectively trend-only
+  in the shared window.
 
 `metrics_sha256` covers deterministic metrics only. The audit head hash is
 run-specific integrity evidence, not a reproducible byte value.
