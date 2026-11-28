@@ -142,6 +142,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         if start_canary:
             core.sleeves[sid].in_canary = True
             core.sleeves[sid].canary_entered_at = now
+            core.clock_high_water = now
 
     _atomic_write(Path(args.state), core.dump_state())
     print(f"Initialized RiskCore state at {args.state} with {len(core.sleeves)} sleeve(s).")
@@ -172,14 +173,23 @@ def cmd_eval(args: argparse.Namespace) -> None:
             positions.append(
                 Position(**{**raw_position, "risk_roots": _risk_roots_tuple(raw_position, "position")})
             )
-        core.on_snapshot(
-            timestamp=snap.get("timestamp", now),
-            confirmed_total_equity=snap["total_equity"],
-            positions=positions,
-            asset_daily_returns=snap.get("asset_daily_returns"),
-            sleeve_unrealized_pnl=snap.get("sleeve_unrealized_pnl"),
-            market_stress_mult=snap.get("market_stress_mult", 1.0),
-        )
+        snap_ts = _require_finite_now(snap.get("timestamp", now))
+        if snap_ts > now:
+            raise ValueError("snapshot timestamp may not be later than --now")
+        try:
+            core.on_snapshot(
+                timestamp=snap_ts,
+                confirmed_total_equity=snap["total_equity"],
+                positions=positions,
+                asset_daily_returns=snap.get("asset_daily_returns"),
+                sleeve_unrealized_pnl=snap.get("sleeve_unrealized_pnl"),
+                market_stress_mult=snap.get("market_stress_mult", 1.0),
+            )
+        except ValueError:
+            # A rejected snapshot may have flipped recon_mismatch / fault_halted
+            # in memory.  Persist that fail-closed state before exiting.
+            _atomic_write(state_path, core.dump_state())
+            raise
 
     intent_data = _strict_json_loads(args.intent, "intent")
     if not isinstance(intent_data, dict):
@@ -190,6 +200,13 @@ def cmd_eval(args: argparse.Namespace) -> None:
     dec = core.evaluate(intent, now=now)
     _atomic_write(state_path, core.dump_state())
     print(json.dumps(_json_safe(asdict(dec)), indent=2, allow_nan=False))
+
+
+def cmd_forensics(args: argparse.Namespace) -> None:
+    report = analyze_audit_log(Path(args.audit_log))
+    print_report(report)
+    if not report.chain_valid:
+        sys.exit(1)
 
 
 def main() -> None:
@@ -220,7 +237,7 @@ def main() -> None:
 
     p_f = sub.add_parser("forensics", help="Run Post-Flight Forensics & SHA-256 chain check on audit.jsonl")
     p_f.add_argument("audit_log", help="Path to audit.jsonl")
-    p_f.set_defaults(func=lambda a: print_report(analyze_audit_log(Path(a.audit_log))))
+    p_f.set_defaults(func=cmd_forensics)
 
     args = parser.parse_args()
     args.func(args)

@@ -3808,6 +3808,157 @@ def test_xray_caps_safe_fraction_without_losing_trades() -> None:
     assert "NO_LOSING_TRADES_OBSERVED" in report.flags
 
 
+
+def test_adapter_ambiguous_transport_keeps_reservation_and_halts() -> None:
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    exchange = _MockExchange(equity=10000.0)
+    guarded = GuardedExchange(exchange, core, strategy_id="A", venue="venue", collateral="USDC")
+    guarded.sync_snapshot({"BTC": 0.04}, now=1000.0)
+    exchange.fail_next = True
+    try:
+        guarded.create_order("BTC", "long", 100.0, 100.0, now=1001.0)
+    except ConnectionError:
+        pass
+    else:
+        raise AssertionError("ambiguous transport failure must propagate")
+    assert len(core.in_flight) == 1, "ambiguous failures must keep the reservation"
+    assert core.fault_halted is True and core.recon_mismatch is True
+    assert "AMBIGUOUS_TRANSPORT" in (core.fault_reason or "")
+
+
+def test_adapter_post_fill_reconciliation_failure_halts() -> None:
+    class BadFillExchange:
+        def fetch_total_equity(self) -> float:
+            return 10000.0
+
+        def fetch_positions(self) -> list[dict[str, object]]:
+            return []
+
+        def create_order(self, asset, side, qty, expected_price, reduce_only):
+            return {"fill_price": float("nan"), "realized_pnl": 0.0, "raw_return": 0.0}
+
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    guarded = GuardedExchange(
+        BadFillExchange(), core, strategy_id="A", venue="venue", collateral="USDC"
+    )
+    guarded.sync_snapshot({"BTC": 0.04}, now=1000.0)
+    try:
+        guarded.create_order("BTC", "long", 100.0, 100.0, now=1001.0)
+    except RuntimeError as exc:
+        assert "reconciliation" in str(exc)
+    else:
+        raise AssertionError("post-fill reconciliation failure must surface")
+    assert core.fault_halted is True
+    assert "POST_FILL_RECONCILIATION_FAILED" in (core.fault_reason or "")
+
+
+def test_adapter_forwards_horizon_and_risk_roots() -> None:
+    class MetaExchange:
+        def fetch_total_equity(self) -> float:
+            return 10000.0
+
+        def fetch_positions(self) -> list[dict[str, object]]:
+            return [
+                {
+                    "asset": "ETH",
+                    "side": "long",
+                    "notional": 100.0,
+                    "horizon_days": 3.0,
+                    "risk_roots": ["ETH"],
+                }
+            ]
+
+        def create_order(self, asset, side, qty, expected_price, reduce_only):
+            raise TimeoutError("ambiguous transport")
+
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    guarded = GuardedExchange(
+        MetaExchange(), core, strategy_id="A", venue="venue", collateral="USDC"
+    )
+    guarded.sync_snapshot({"ETH": 0.04}, now=1000.0)
+    assert core.positions[0].risk_roots == ("ETH",)
+    assert core.positions[0].horizon_days == 3.0
+    try:
+        guarded.create_order(
+            "ETH", "long", 100.0, 100.0, horizon_days=2.0, risk_roots=("ETH",), now=1001.0
+        )
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("ambiguous transport must propagate")
+    (reservation,) = core.in_flight.values()
+    assert reservation.risk_roots == ("ETH",)
+    assert reservation.horizon_days == 2.0
+
+
+def test_cli_forensics_exit_codes() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        cli = str(Path(__file__).resolve().parent / "cli.py")
+        valid = subprocess.run(
+            [sys.executable, cli, "forensics", str(audit_path)],
+            capture_output=True,
+            text=True,
+        )
+        assert valid.returncode == 0, valid.stderr
+        audit_path.write_text(
+            audit_path.read_text(encoding="utf-8").replace("10000.0", "9000.0", 1),
+            encoding="utf-8",
+        )
+        tampered = subprocess.run(
+            [sys.executable, cli, "forensics", str(audit_path)],
+            capture_output=True,
+            text=True,
+        )
+        assert tampered.returncode == 1, tampered.stdout
+
+
+def test_cli_eval_persists_fail_closed_state_on_rejected_snapshot() -> None:
+    cli = str(Path(__file__).resolve().parent / "cli.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        state_path = Path(tmp) / "state.json"
+        init = subprocess.run(
+            [sys.executable, cli, "init", "--state", str(state_path), "--sleeve", "A:10000",
+             "--now", "1000"],
+            capture_output=True,
+            text=True,
+        )
+        assert init.returncode == 0, init.stderr
+        intent = json.dumps(
+            {
+                "strategy_id": "A", "asset": "BTC", "venue": "hyperliquid",
+                "collateral": "USDC", "side": "long", "desired_notional": 100.0,
+            }
+        )
+        good_snapshot = json.dumps(
+            {"timestamp": 1001.0, "total_equity": 10000.0, "positions": []}
+        )
+        ok = subprocess.run(
+            [sys.executable, cli, "eval", "--state", str(state_path), "--intent", intent,
+             "--snapshot", good_snapshot, "--now", "1001"],
+            capture_output=True,
+            text=True,
+        )
+        assert ok.returncode == 0, ok.stderr
+        backwards = json.dumps(
+            {"timestamp": 1000.0, "total_equity": 10000.0, "positions": []}
+        )
+        rejected = subprocess.run(
+            [sys.executable, cli, "eval", "--state", str(state_path), "--intent", intent,
+             "--snapshot", backwards, "--now", "1001"],
+            capture_output=True,
+            text=True,
+        )
+        assert rejected.returncode != 0
+        persisted = json.loads(state_path.read_text(encoding="utf-8"))
+        assert persisted["fault_halted"] is True
+        assert persisted["recon_mismatch"] is True
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -3891,6 +4042,11 @@ def run_hardening_tests() -> None:
     test_paper_fetch_book_rejects_unsorted_levels()
     test_paper_session_rejects_non_finite_parameters()
     test_adapter_consecutive_orders_and_adverse_short_slippage()
+    test_adapter_ambiguous_transport_keeps_reservation_and_halts()
+    test_adapter_post_fill_reconciliation_failure_halts()
+    test_adapter_forwards_horizon_and_risk_roots()
+    test_cli_forensics_exit_codes()
+    test_cli_eval_persists_fail_closed_state_on_rejected_snapshot()
     test_adapter_partial_close_does_not_count_for_canary()
     test_cli_eval_rejects_non_finite_now_and_json()
     test_cli_init_rejects_malformed_plan_and_sleeve()

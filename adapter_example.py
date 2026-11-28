@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from risk_core import Decision, Position, RiskConfig, RiskCore, TradeIntent
+from sidecar import LocalMonotonicClock
 
 
 class RiskRejectedError(RuntimeError):
@@ -39,9 +40,10 @@ class GuardedExchange:
         self.strategy_id = strategy_id
         self.venue = venue
         self.collateral = collateral
+        self.clock = LocalMonotonicClock()
 
     def sync_snapshot(self, asset_daily_returns: Optional[Dict[str, float]] = None, now: Optional[float] = None) -> None:
-        ts = now if now is not None else time.time()
+        ts = now if now is not None else self.clock()
         equity = float(self.exchange.fetch_total_equity())
         raw_positions = self.exchange.fetch_positions()
         positions = [
@@ -52,6 +54,8 @@ class GuardedExchange:
                 collateral=self.collateral,
                 side=p["side"],
                 notional=float(p["notional"]),
+                horizon_days=float(p.get("horizon_days", 1.0)),
+                risk_roots=tuple(p.get("risk_roots", ())),
             )
             for p in raw_positions
         ]
@@ -78,9 +82,10 @@ class GuardedExchange:
         horizon_days: float = 1.0,
         reduce_only: bool = False,
         is_final_close: Optional[bool] = None,
+        risk_roots: tuple = (),
         now: Optional[float] = None,
     ) -> Dict[str, Any]:
-        ts = now if now is not None else time.time()
+        ts = now if now is not None else self.clock()
         if is_final_close is None:
             is_final_close = reduce_only
         if not isinstance(is_final_close, bool):
@@ -104,6 +109,7 @@ class GuardedExchange:
             desired_notional=desired_notional,
             horizon_days=horizon_days,
             reduce_only=reduce_only,
+            risk_roots=tuple(risk_roots),
         )
         decision = self.core.evaluate(intent, now=ts)
         if decision.action == "REJECT":
@@ -114,28 +120,46 @@ class GuardedExchange:
             fill = self.exchange.create_order(
                 asset=asset, side=side, qty=qty, expected_price=expected_price, reduce_only=reduce_only
             )
+        except (TimeoutError, ConnectionError) as exc:
+            # Ambiguous transport failure: the venue may have filled.  Keep the
+            # reservation and halt new risk until an operator reconciles.
+            self.core.mark_fault(
+                f"AMBIGUOUS_TRANSPORT_{type(exc).__name__}:{asset}:{side}"
+            )
+            raise
         except Exception:
-            # Critical: never leak In-Flight reservations when the exchange API fails!
+            # Definite pre-submission / venue rejection: release the reservation.
             if decision.order_id:
                 self.core.on_cancel(decision.order_id)
             raise
 
-        self.core.on_fill(
-            order_id=decision.order_id,
-            strategy_id=self.strategy_id,
-            realized_pnl=float(fill.get("realized_pnl", 0.0)),
-            raw_return=float(fill.get("raw_return", 0.0)),
-            timestamp=ts,
-            expected_price=expected_price,
-            actual_price=float(fill["fill_price"]),
-            asset=asset,
-            side=side,
-            is_close=reduce_only,
-            counts_for_canary=is_final_close,
-            released_unrealized_pnl=(
-                fill.get("released_unrealized_pnl") if reduce_only else None
-            ),
-        )
+        try:
+            self.core.on_fill(
+                order_id=decision.order_id,
+                strategy_id=self.strategy_id,
+                realized_pnl=float(fill.get("realized_pnl", 0.0)),
+                raw_return=float(fill.get("raw_return", 0.0)),
+                timestamp=ts,
+                expected_price=expected_price,
+                actual_price=float(fill["fill_price"]),
+                asset=asset,
+                side=side,
+                is_close=reduce_only,
+                counts_for_canary=is_final_close,
+                released_unrealized_pnl=(
+                    fill.get("released_unrealized_pnl") if reduce_only else None
+                ),
+            )
+        except Exception as exc:
+            # The exchange already filled but the core could not record it.
+            # Never leak a silent in-flight reservation: halt and surface it.
+            self.core.mark_fault(
+                f"POST_FILL_RECONCILIATION_FAILED_{type(exc).__name__}:{asset}:{side}"
+            )
+            raise RuntimeError(
+                "exchange fill succeeded but RiskCore rejected the fill; "
+                "operator reconciliation required"
+            ) from exc
         return {"decision": decision, "fill": fill}
 
 
@@ -183,14 +207,19 @@ def _demo() -> None:
     assert res1["decision"].action == "RESIZE" and res1["decision"].approved_notional == 3000.0
     print(f"[1] Oversized BTC order  -> auto-resized to ${res1['decision'].approved_notional:.2f} before exchange call")
 
-    # 2. Exchange API error cleanly rolls back In-Flight reservation (zero leak!)
+    # 2. Ambiguous transport failure keeps the reservation and halts new risk.
     raw_ex.fail_next = True
     try:
         safe_ex.create_order("BTC", "long", desired_notional=1000.0, expected_price=100000.0, now=t + 2)
     except ConnectionError:
         pass
-    assert len(core.in_flight) == 0
-    print(f"[2] Exchange 503 error   -> In-Flight cleanly rolled back (in_flight={len(core.in_flight)})")
+    assert len(core.in_flight) == 1 and core.fault_halted is True
+    print(f"[2] Exchange 503 error   -> In-Flight retained + fault halt (in_flight={len(core.in_flight)})")
+    # Operator reconciles: release the unconfirmed reservation and acknowledge.
+    for order_id in list(core.in_flight):
+        core.on_cancel(order_id)
+    core.acknowledge_fault("demo reconciliation: order never filled")
+    safe_ex.sync_snapshot({"BTC": 0.04}, now=t + 2.5)
 
     # 3. Sudden 4% slippage on exchange triggers Reality-Gap Canary automatically!
     raw_ex.slippage_pct = 0.04
