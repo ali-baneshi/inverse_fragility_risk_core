@@ -15,7 +15,6 @@ import hashlib
 import http.client
 import json
 import math
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -103,7 +102,7 @@ def fetch_daily_candles(coin: str, days: int = 2001) -> List[Dict[str, Any]]:
     candles = [
         candle
         for candle in data
-        if isinstance(candle, dict) and candle.get("i") == "1d" and int(candle["T"]) <= now_ms
+        if isinstance(candle, dict) and candle.get("i") == "1d" and int(candle["T"]) < now_ms
     ]
     candles.sort(key=lambda candle: int(candle["t"]))
     return candles
@@ -309,8 +308,6 @@ def main() -> None:
     manifest = fetch_snapshot()
     print(json.dumps(manifest["funding_window"], indent=2))
     print(f"wrote {len(manifest['datasets'])} datasets to {DATA_DIR}")
-    if len(sys.argv) > 1:
-        return
 
 
 if __name__ == "__main__":

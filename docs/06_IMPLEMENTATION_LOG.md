@@ -1070,3 +1070,26 @@ Findings and fixes:
 Regressions added to `test_hardening.py`: partial-close release contract, full UUID reservation identity, sidecar audit-failure rollback, conflicting persisted config, blank-line/Canary-fill/sizing forensics, and X-Ray trim plus zero-loss flag.
 
 Verification: `python3 test_hardening.py` passed; `python3 test_invariants.py` completed 5,000 steps with zero violations; `python3 test_fault_injection.py` passed all drills; `python3 run_all.py` passed all 11 suites; `python3 pipeline_demo.py` kept the baseline (Honest Trend raw $134,729 / protected $27,872; Tail-Bomb blocked; Overfit Scalper cold-start Canary). The Phase 1 commit is tagged `v0.2.2`.
+
+---
+
+## 36. Post-Audit Phase 2 — Path A Research Harness Corrections
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T17:30:00+0330 |
+| UTC time | 2026-11-28T14:00:00Z |
+| Checkpoint | `fix(research): remove look-ahead and align Path A replay accounting` |
+
+Findings and fixes:
+
+- **Look-ahead leak.** Stage 5 passed `asset_returns[index]` into the snapshot before evaluating the open at `bars[index].open`. It now passes `asset_returns[max(0, index - 1)]`; a regression captures every snapshot observation and proves `[0.10, 0.20, 0.30]` becomes `[0.10, 0.10, 0.20]`.
+- **Dead dual-sleeve parameter and contradictory docstring.** Removed the unused `trend_bars` argument and replaced the discarded `carry_config` with explicit `dual_config`. Stage 5 passes the carry plan config when deployable. The docstring now states that both sleeves intentionally share the global BTC/hyperliquid/USDC `S_struct` bulkhead.
+- **Trend fee mismatch.** Added one exact `_trend_net_return` helper used by both `trend_trades` and `_replay`; the exit fee is charged on exit notional rather than entry notional.
+- **Same-day action overwrite.** Daily plans are now ordered lists. Exits are processed before entries, and same-day entry/exit collisions are counted in `same_day_skipped` instead of silently overwritten.
+- **Stage 5 metadata.** Added `sweep_every`, the active dual-sleeve config, and an explicit carry risk representation note. The shared fault key remains documented rather than pretending the sleeves have independent `S_struct` capacity.
+- **Plateau and dead code.** Trend plateau neighbors use `max(1, int(round(v)))`; removed the dead `_neighbors` helper and the dead `fetch_public_data` argument branch. The closed-candle predicate is now consistently `T < now_ms`.
+
+Regressions added to `research/test_research.py`: no current-close look-ahead, explicit dual config wiring, exact trend fee parity, and same-day action ordering.
+
+Verification: `python3 research/test_research.py` passed; `python3 run_all.py` passed all 11 suites.

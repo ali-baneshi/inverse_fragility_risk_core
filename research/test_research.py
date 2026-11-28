@@ -14,6 +14,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -132,7 +133,7 @@ def test_same_day_collision_is_clock_clean() -> None:
     carry_trade = research.Trade(2, 6, days[2], days[6], 0.005)
     with tempfile.TemporaryDirectory() as tmp:
         out = research._run_dual(
-            Path(tmp), bars, [trend_trade], bars, [carry_trade],
+            Path(tmp), [trend_trade], bars, [carry_trade],
             None, False, 0.0007, [0.0] * len(bars),
         )
         f = out["forensics"]
@@ -140,6 +141,69 @@ def test_same_day_collision_is_clock_clean() -> None:
         assert f["clock_skew_rejects"] == 0, f
         assert f["recon_halts"] == 0, f
         assert f["evaluations"] >= 4
+
+
+def test_snapshot_never_uses_current_close_return() -> None:
+    bars = [
+        research.DailyBar(f"2024-03-0{i}", 100.0, 101.0, 99.0, 100.0, 1000.0, 0.0001)
+        for i in range(1, 4)
+    ]
+    seen = []
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = type("Engine", (), {})()
+        with patch.object(
+            research,
+            "_snapshot",
+            side_effect=lambda *args: seen.append(args[-1]),
+        ):
+            research._replay(
+                engine,
+                bars,
+                "BTC",
+                {},
+                {},
+                0.0007,
+                1_700_000_000.0,
+                [0.10, 0.20, 0.30],
+            )
+    assert seen == [0.10, 0.10, 0.20]
+
+
+def test_dual_sleeve_uses_explicit_config() -> None:
+    bars = [
+        research.DailyBar(f"2024-04-0{i}", 100.0, 101.0, 99.0, 100.0, 1000.0, 0.0001)
+        for i in range(1, 5)
+    ]
+    days = [bar.day for bar in bars]
+    trend_trade = research.Trade(0, 2, days[0], days[2], 0.01)
+    carry_trade = research.Trade(0, 2, days[0], days[2], 0.005)
+    cfg = research.RiskConfig(min_s_price=12.0)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = research._run_dual(
+            Path(tmp), [trend_trade], bars, [carry_trade],
+            cfg, False, 0.0007, [0.0] * len(bars),
+        )
+    assert out["config"]["min_s_price"] == 12.0
+    assert out["sweep_every"] == 30
+    assert "shared" in out["carry_risk_representation"]
+
+
+def test_trend_fee_parity_and_same_day_actions() -> None:
+    assert research._trend_net_return(100.0, 200.0, 0.0007) == (
+        (200.0 - 100.0 - 100.0 * 0.0007 - 200.0 * 0.0007) / 100.0
+    )
+    assert research._trend_net_return(100.0, 50.0, 0.0007) == (
+        (50.0 - 100.0 - 100.0 * 0.0007 - 50.0 * 0.0007) / 100.0
+    )
+    days = ["d0", "d1", "d2", "d3", "d4"]
+    trades = [
+        research.Trade(1, 1, "d1", "d1", 0.01),
+        research.Trade(1, 2, "d1", "d2", 0.02),
+        research.Trade(2, 3, "d2", "d3", 0.03),
+    ]
+    actions, skipped = research._plans_on_timeline(trades, days, "trend")
+    assert skipped == 1
+    assert [a["action"] for a in actions[2]] == ["exit", "enter"]
 
 
 def test_full_harness_on_synthetic_fixture() -> None:
@@ -182,6 +246,9 @@ def run_research_tests() -> None:
     test_last_bar_exit_no_indexerror()
     test_t_stat_matches_xray_formula()
     test_same_day_collision_is_clock_clean()
+    test_snapshot_never_uses_current_close_return()
+    test_dual_sleeve_uses_explicit_config()
+    test_trend_fee_parity_and_same_day_actions()
     test_full_harness_on_synthetic_fixture()
     if (research.DATA_DIR / "manifest.json").exists():
         manifest = fetch_public_data.verify_snapshot()

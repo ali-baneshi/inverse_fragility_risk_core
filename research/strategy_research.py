@@ -21,7 +21,7 @@ import json
 import math
 import statistics
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -219,6 +219,16 @@ class Trade:
     ret: float
 
 
+def _trend_net_return(entry_price: float, exit_price: float, cost_per_side: float) -> float:
+    """Exact linear net return with entry and exit fees on their own notionals."""
+    if entry_price <= 0.0:
+        raise ValueError("entry_price must be positive")
+    gross = exit_price - entry_price
+    entry_fee = entry_price * cost_per_side
+    exit_fee = exit_price * cost_per_side
+    return (gross - entry_fee - exit_fee) / entry_price
+
+
 def trend_trades(
     bars: Sequence[DailyBar], entry_n: int, exit_n: int, cost_per_side: float
 ) -> List[Trade]:
@@ -234,7 +244,9 @@ def trend_trades(
             lower = min(bar.low for bar in bars[i - exit_n : i])
             if bars[i].close < lower:
                 exit_idx = i + 1
-                ret = bars[exit_idx].open / bars[entry_idx].open - 1.0 - 2.0 * cost_per_side
+                ret = _trend_net_return(
+                    bars[entry_idx].open, bars[exit_idx].open, cost_per_side
+                )
                 trades.append(
                     Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret)
                 )
@@ -307,20 +319,6 @@ def _in_segment(
                 )
             )
     return kept
-
-
-def _neighbors(
-    rows: Sequence[Any], cols: Sequence[Any], i: int, j: int
-) -> List[Tuple[Any, Any]]:
-    out = []
-    for di in (-1, 0, 1):
-        for dj in (-1, 0, 1):
-            if di == 0 and dj == 0:
-                continue
-            ni, nj = i + di, j + dj
-            if 0 <= ni < len(rows) and 0 <= nj < len(cols):
-                out.append((rows[ni], cols[nj]))
-    return out
 
 
 # ------------------------------------------------------------------------ stage 3
@@ -479,7 +477,18 @@ def stage3(
 
     trend_ok = [
         (key, cell) for key, cell in trend_grid.items()
-        if _eligible(cell, 20, _plateau(trend_grid, key, TREND_ENTRY, TREND_EXIT, trend_compute, int))
+        if _eligible(
+            cell,
+            20,
+            _plateau(
+                trend_grid,
+                key,
+                TREND_ENTRY,
+                TREND_EXIT,
+                trend_compute,
+                lambda v: max(1, int(round(v))),
+            ),
+        )
     ]
     carry_ok = [
         (key, cell) for key, cell in carry_grid.items()
@@ -522,7 +531,14 @@ def stage3(
                 "entry_n": key[0], "exit_n": key[1],
                 "stats": cell["stats"], "stress_mean": cell["stress"]["mean"],
                 "siblings": {coin: sib["mean"] for coin, sib in cell["siblings"].items()},
-                "plateau": _plateau(trend_grid, key, TREND_ENTRY, TREND_EXIT, trend_compute, int),
+                "plateau": _plateau(
+                    trend_grid,
+                    key,
+                    TREND_ENTRY,
+                    TREND_EXIT,
+                    trend_compute,
+                    lambda v: max(1, int(round(v))),
+                ),
                 "eligible": any(key == k for k, _ in trend_ok),
             }
             for key, cell in trend_grid.items()
@@ -668,7 +684,17 @@ def _replay(
     for index in range(len(bars)):
         day_ts = start_ts + index * DAY_SEC
         cursor = day_ts
-        _snapshot(engine, books, bars, index, coin, day_ts, asset_returns[index])
+        # Today's close is unknowable at today's open.  Feed only the last
+        # completed return; index 0 has no prior completed observation.
+        _snapshot(
+            engine,
+            books,
+            bars,
+            index,
+            coin,
+            day_ts,
+            asset_returns[max(0, index - 1)],
+        )
 
         if sweep_every and index > 0 and index % sweep_every == 0:
             code, health = engine.handle("/health", {}, now=nxt())
@@ -687,130 +713,136 @@ def _replay(
                         sweeps += 1
 
         for sid, book in books.items():
-            plan = plans[sid].get(index)
-            if plan is None:
-                continue
-            if plan["action"] == "enter" and book.position is None:
-                sleeve = engine.core.sleeves[sid]
-                desired = max(0.0, sleeve.equity)
-                side = "long" if plan["kind"] == "trend" else "short"
-                code, decision = engine.handle(
-                    "/evaluate",
-                    {
-                        "intent": {
+            day_actions = plans[sid].get(index, [])
+            # A day can contain both an exit and an entry.  Exits must settle
+            # before new risk is opened on the same date.
+            ordered = sorted(
+                day_actions, key=lambda action: 0 if action["action"] == "exit" else 1
+            )
+            for plan in ordered:
+                if plan["action"] == "enter" and book.position is None:
+                    sleeve = engine.core.sleeves[sid]
+                    desired = max(0.0, sleeve.equity)
+                    side = "long" if plan["kind"] == "trend" else "short"
+                    code, decision = engine.handle(
+                        "/evaluate",
+                        {
+                            "intent": {
+                                "strategy_id": sid,
+                                "asset": coin,
+                                "venue": "hyperliquid",
+                                "collateral": "USDC",
+                                "side": side,
+                                "desired_notional": desired,
+                                "horizon_days": 1.0,
+                            }
+                        },
+                        now=nxt(),
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"replay entry rejected: {decision}")
+                    if decision["action"] not in ("ALLOW", "RESIZE", "CANARY") or decision["approved_notional"] <= 0:
+                        continue
+                    approved = decision["approved_notional"]
+                    if plan["kind"] == "trend":
+                        price = bars[index].open
+                        entry_fee = approved * cost
+                        book.cash -= entry_fee
+                        book.position = {
+                            "kind": "trend", "qty": approved / price,
+                            "entry_price": price, "entry_idx": index,
+                            "entry_notional": approved,
+                        }
+                        realized = -entry_fee
+                    else:
+                        entry_cost = approved * 2.0 * cost
+                        book.cash -= entry_cost
+                        book.position = {
+                            "kind": "carry", "notional": approved, "entry_idx": index,
+                            "entry_cost": entry_cost, "funding": 0.0,
+                        }
+                        realized = -entry_cost
+                    code, payload = engine.handle(
+                        "/fill",
+                        {
+                            "order_id": decision["order_id"],
                             "strategy_id": sid,
-                            "asset": coin,
-                            "venue": "hyperliquid",
-                            "collateral": "USDC",
+                            "realized_pnl": realized,
+                            "raw_return": 0.0,
+                            "is_close": False,
+                            "counts_for_canary": False,
                             "side": side,
-                            "desired_notional": desired,
-                            "horizon_days": 1.0,
-                        }
-                    },
-                    now=nxt(),
-                )
-                if code != 200:
-                    raise RuntimeError(f"replay entry rejected: {decision}")
-                if decision["action"] not in ("ALLOW", "RESIZE", "CANARY") or decision["approved_notional"] <= 0:
-                    continue
-                approved = decision["approved_notional"]
-                if plan["kind"] == "trend":
-                    price = bars[index].open
-                    entry_fee = approved * cost
-                    book.cash -= entry_fee
-                    book.position = {
-                        "kind": "trend", "qty": approved / price,
-                        "entry_price": price, "entry_idx": index,
-                        "entry_notional": approved,
-                    }
-                    realized = -entry_fee
-                else:
-                    entry_cost = approved * 2.0 * cost
-                    book.cash -= entry_cost
-                    book.position = {
-                        "kind": "carry", "notional": approved, "entry_idx": index,
-                        "entry_cost": entry_cost, "funding": 0.0,
-                    }
-                    realized = -entry_cost
-                code, payload = engine.handle(
-                    "/fill",
-                    {
-                        "order_id": decision["order_id"],
-                        "strategy_id": sid,
-                        "realized_pnl": realized,
-                        "raw_return": 0.0,
-                        "is_close": False,
-                        "counts_for_canary": False,
-                        "side": side,
-                    },
-                    now=nxt(),
-                )
-                if code != 200:
-                    raise RuntimeError(f"replay entry fill rejected: {payload}")
-            elif plan["action"] == "exit" and book.position is not None:
-                position = book.position
-                code, decision = engine.handle(
-                    "/evaluate",
-                    {
-                        "intent": {
+                        },
+                        now=nxt(),
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"replay entry fill rejected: {payload}")
+                elif plan["action"] == "exit" and book.position is not None:
+                    position = book.position
+                    code, decision = engine.handle(
+                        "/evaluate",
+                        {
+                            "intent": {
+                                "strategy_id": sid,
+                                "asset": coin,
+                                "venue": "hyperliquid",
+                                "collateral": "USDC",
+                                "side": "short" if position["kind"] == "trend" else "long",
+                                "desired_notional": (
+                                    position["qty"] * bars[index].open
+                                    if position["kind"] == "trend"
+                                    else position["notional"]
+                                ),
+                                "horizon_days": 1.0,
+                                "reduce_only": True,
+                            }
+                        },
+                        now=nxt(),
+                    )
+                    if code != 200 or decision["action"] != "ALLOW":
+                        continue
+                    if position["kind"] == "trend":
+                        price = bars[index].open
+                        gross = position["qty"] * (price - position["entry_price"])
+                        exit_fee = position["qty"] * price * cost
+                        net = gross - exit_fee
+                        released = engine.core.sleeves[sid].unrealized_pnl
+                        raw_return = _trend_net_return(
+                            position["entry_price"], price, cost
+                        )
+                        book.cash += net
+                    else:
+                        exit_cost = position["notional"] * 2.0 * cost
+                        shock = position["notional"] * CARRY_BASIS_SHOCK_BPS / 10_000.0
+                        net = -exit_cost - shock
+                        released = 0.0
+                        raw_return = (
+                            position["funding"] - 4.0 * cost * position["notional"] - shock
+                        ) / max(position["notional"], 1e-12)
+                        book.cash += net
+                    code, payload = engine.handle(
+                        "/fill",
+                        {
                             "strategy_id": sid,
-                            "asset": coin,
-                            "venue": "hyperliquid",
-                            "collateral": "USDC",
+                            "realized_pnl": net,
+                            "raw_return": raw_return,
+                            "is_close": True,
+                            "counts_for_canary": True,
+                            "released_unrealized_pnl": released,
                             "side": "short" if position["kind"] == "trend" else "long",
-                            "desired_notional": (
-                                position["qty"] * bars[index].open
-                                if position["kind"] == "trend"
-                                else position["notional"]
-                            ),
-                            "horizon_days": 1.0,
-                            "reduce_only": True,
+                        },
+                        now=nxt(),
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"replay exit fill rejected: {payload}")
+                    book.trades.append(
+                        {
+                            "entry_day": bars[position["entry_idx"]].day,
+                            "exit_day": bars[index].day,
+                            "return": raw_return,
                         }
-                    },
-                    now=nxt(),
-                )
-                if code != 200 or decision["action"] != "ALLOW":
-                    continue
-                if position["kind"] == "trend":
-                    price = bars[index].open
-                    gross = position["qty"] * (price - position["entry_price"])
-                    exit_fee = position["entry_notional"] * cost
-                    net = gross - exit_fee
-                    released = engine.core.sleeves[sid].unrealized_pnl
-                    raw_return = price / position["entry_price"] - 1.0 - 2.0 * cost
-                    book.cash += net
-                else:
-                    exit_cost = position["notional"] * 2.0 * cost
-                    shock = position["notional"] * CARRY_BASIS_SHOCK_BPS / 10_000.0
-                    net = -exit_cost - shock
-                    released = 0.0
-                    raw_return = (
-                        position["funding"] - 4.0 * cost * position["notional"] - shock
-                    ) / max(position["notional"], 1e-12)
-                    book.cash += net
-                code, payload = engine.handle(
-                    "/fill",
-                    {
-                        "strategy_id": sid,
-                        "realized_pnl": net,
-                        "raw_return": raw_return,
-                        "is_close": True,
-                        "counts_for_canary": True,
-                        "released_unrealized_pnl": released,
-                        "side": "short" if position["kind"] == "trend" else "long",
-                    },
-                    now=nxt(),
-                )
-                if code != 200:
-                    raise RuntimeError(f"replay exit fill rejected: {payload}")
-                book.trades.append(
-                    {
-                        "entry_day": bars[position["entry_idx"]].day,
-                        "exit_day": bars[index].day,
-                        "return": raw_return,
-                    }
-                )
-                book.position = None
+                    )
+                    book.position = None
         # Carry funding accrues on every day the delta-neutral position is held.
         for sid, book in books.items():
             position = book.position
@@ -846,18 +878,25 @@ def _replay(
 
 def _plans_on_timeline(
     trades: Sequence[Trade], timeline_days: Sequence[str], kind: str
-) -> Dict[int, Dict[str, Any]]:
+) -> Tuple[Dict[int, List[Dict[str, Any]]], int]:
     day_to_idx = {day: i for i, day in enumerate(timeline_days)}
-    actions: Dict[int, Dict[str, Any]] = {}
+    actions: Dict[int, List[Dict[str, Any]]] = {}
+    same_day_skipped = 0
     for trade in trades:
         if trade.entry_day not in day_to_idx or trade.exit_day not in day_to_idx:
             continue
         entry_i = day_to_idx[trade.entry_day]
         exit_i = day_to_idx[trade.exit_day]
+        if entry_i == exit_i:
+            # A zero-day trade cannot be represented as an open followed by a
+            # close on the same daily bar.  Count it explicitly instead of
+            # silently overwriting one action with the other.
+            same_day_skipped += 1
+            continue
         if entry_i < exit_i:
-            actions[entry_i] = {"action": "enter", "kind": kind}
-            actions[exit_i] = {"action": "exit", "kind": kind}
-    return actions
+            actions.setdefault(entry_i, []).append({"action": "enter", "kind": kind})
+            actions.setdefault(exit_i, []).append({"action": "exit", "kind": kind})
+    return actions, same_day_skipped
 
 
 def _raw_metrics(trades: Sequence[Trade], start_equity: float) -> Dict[str, Any]:
@@ -949,7 +988,8 @@ def _run_single(
     )
     books = {sid: _Book(sid, START_EQUITY)}
     timeline_days = [bar.day for bar in bars]
-    plans = {sid: _plans_on_timeline(trades, timeline_days, kind)}
+    timeline, same_day_skipped = _plans_on_timeline(trades, timeline_days, kind)
+    plans = {sid: timeline}
     asset_returns = _daily_returns(bars)
     replay_info = _replay(
         engine, bars, "BTC", books, plans, cost, start_ts, asset_returns, sweep_every
@@ -964,6 +1004,8 @@ def _run_single(
         "protected": protected,
         "vault_sweeps": replay_info["vault_sweeps"],
         "vault_total": replay_info["vault_total"],
+        "same_day_skipped": same_day_skipped,
+        "sweep_every": sweep_every,
         "forensics": _forensics_block(report, audit_path),
         "start_in_canary": start_in_canary,
     }
@@ -971,22 +1013,23 @@ def _run_single(
 
 def _run_dual(
     results_dir: Path,
-    trend_bars: Sequence[DailyBar],
     trend_trades_oos: Sequence[Trade],
     carry_bars: Sequence[DailyBar],
     carry_trades_oos: Sequence[Trade],
-    carry_config: Optional[RiskConfig],
+    dual_config: Optional[RiskConfig],
     carry_start_in_canary: bool,
     cost: float,
     carry_is_returns: Sequence[float],
 ) -> Dict[str, Any]:
     """Isolated dual-sleeve replay on the shared (carry) OOS window.
 
-    Trend and carry sit in separate sleeves with distinct fault keys, so
-    ``S_struct`` is not silently shared.  Carry honours its Stage 4 Canary
-    state; trend runs under the default config as a diagnostic.
+    Both sleeves trade BTC on hyperliquid/USDC, so they intentionally share
+    the global ``S_struct`` fault-key bulkhead.  One ``RiskConfig`` applies to
+    both sleeves; ``dual_config`` is the carry plan's config when deployable,
+    otherwise the default.  Carry honours its Stage 4 Canary state; trend runs
+    as a diagnostic under the same global config.
     """
-    engine, audit_path = _fresh_engine(results_dir, "dual_sleeve", None)
+    engine, audit_path = _fresh_engine(results_dir, "dual_sleeve", dual_config)
     trend_sid = "trend_convex"
     carry_sid = "carry_concave"
     start_ts = 1_700_000_000.0
@@ -1003,10 +1046,13 @@ def _run_dual(
         carry_sid: _Book(carry_sid, START_EQUITY),
     }
     timeline_days = [bar.day for bar in carry_bars]
-    plans = {
-        trend_sid: _plans_on_timeline(trend_trades_oos, timeline_days, "trend"),
-        carry_sid: _plans_on_timeline(carry_trades_oos, timeline_days, "carry"),
-    }
+    trend_timeline, trend_skipped = _plans_on_timeline(
+        trend_trades_oos, timeline_days, "trend"
+    )
+    carry_timeline, carry_skipped = _plans_on_timeline(
+        carry_trades_oos, timeline_days, "carry"
+    )
+    plans = {trend_sid: trend_timeline, carry_sid: carry_timeline}
     asset_returns = _daily_returns(carry_bars)
     replay_info = _replay(
         engine, carry_bars, "BTC", books, plans, cost, start_ts, asset_returns, sweep_every=30
@@ -1019,6 +1065,14 @@ def _run_dual(
         "carry": _book_metrics(books[carry_sid], START_EQUITY),
         "vault_sweeps": replay_info["vault_sweeps"],
         "vault_total": replay_info["vault_total"],
+        "same_day_skipped": trend_skipped + carry_skipped,
+        "sweep_every": 30,
+        "config": asdict(engine.core.cfg),
+        "carry_risk_representation": (
+            "carry is modeled as a short BTC position with the shared "
+            "BTC/hyperliquid/USDC fault key; spot-perp basis and short-leg "
+            "liquidation are not modeled"
+        ),
         "carry_start_in_canary": carry_start_in_canary,
         "bulkhead": "shared_btc_hyperliquid",
         "bulkhead_note": (
@@ -1277,7 +1331,7 @@ def stage5_replay(
     # Isolated dual-sleeve replay on the shared carry OOS window.
     if carry_oos_bars:
         out["dual_sleeve"] = _run_dual(
-            results_dir, trend_oos_bars, trend_oos, carry_oos_bars, carry_oos,
+            results_dir, trend_oos, carry_oos_bars, carry_oos,
             carry_cfg, carry_start_in_canary, cost, carry_is_returns,
         )
     return out
