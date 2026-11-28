@@ -31,7 +31,9 @@ from hyperliquid_paper import (
     _last_mid,
     _seed_volatility,
     _snapshot,
+    _stats,
     momentum_bps,
+    run_paper_session,
     simulate_market_fill,
     simulate_market_fill_by_qty,
 )
@@ -2453,6 +2455,201 @@ def test_xray_top3_trim_and_no_losing_trades_flag() -> None:
     assert report.mean_without_top3 == (0.01 + 0.02 + 0.03) / 3.0
 
 
+def test_paper_stats_quantiles_are_ordered_for_small_samples() -> None:
+    for size in (1, 2, 3, 20, 100):
+        values = [float(index) for index in range(size)]
+        stats = _stats(values)
+        assert stats["n"] == size
+        assert stats["min"] <= stats["median"] <= stats["p95"] <= stats["max"]
+    two = _stats([1.0, 5.0])
+    assert two["p95"] == 4.8
+    assert _stats([]) == {"n": 0}
+
+
+def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(3500.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker = broker
+        session.last_context = MarketContext(
+            coin="BTC",
+            received_at=3500.0,
+            mark_px=100.0,
+            mid_px=100.0,
+            funding_hourly=0.0001,
+            abs_funding_annual=0.0,
+            open_interest=1.0,
+            day_notional_volume=1.0,
+            oi_to_volume=1.0,
+            stress_mult=1.0,
+            latency_ms=1.0,
+        )
+        session.last_context_at = 3500.0
+        first_book = _paper_book(3500.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        assert session._apply_hourly_funding(first_book) == 0.0
+        second_book = _paper_book(3700.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        applied = session._apply_hourly_funding(second_book)
+        # Short 10 BTC at mid 100.05 with +0.01% hourly funding receives
+        # 10 * 100.05 * 0.0001.
+        expected_funding = 10.0 * 100.05 * 0.0001
+        assert abs(applied - expected_funding) < 1e-12
+        assert abs(broker.funding_total - expected_funding) < 1e-12
+        assert session.funding_fills == 1
+        _snapshot(
+            engine,
+            broker,
+            second_book,
+            "BTC",
+            "A",
+            1.0,
+            1.0,
+            3700.0,
+        )
+        sleeve = engine.core.sleeves["A"]
+        assert abs(broker.cash - sleeve.equity) < 1e-9
+
+
+def test_paper_volatility_refreshes_on_day_rollover() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(86_400.0)
+        client = _ScriptedBookClient(clock, [100.0, 100.0])
+        engine, broker = _paper_engine(tmp)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        before = engine.core.vols["BTC"].sigma_fast
+        assert session._observe_market_volatility(
+            _paper_book(86_400.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        ) is None
+        observed = session._observe_market_volatility(
+            _paper_book(172_800.0, 120.0, 120.1, ((120.0, 10.0),), ((120.1, 10.0),))
+        )
+        expected_return = 120.05 / 100.05 - 1.0
+        assert observed is not None and abs(observed - expected_return) < 1e-12
+        _snapshot(
+            engine,
+            broker,
+            _paper_book(172_800.0, 120.0, 120.1, ((120.0, 10.0),), ((120.1, 10.0),)),
+            "BTC",
+            "A",
+            1.0,
+            1.0,
+            172_800.0,
+            asset_daily_return=observed,
+        )
+        assert engine.core.vols["BTC"].sigma_fast != before
+
+
+def test_paper_end_of_run_rejects_backwards_exchange_time() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        clock = _FakeClock(1000.0)
+        client = _ScriptedBookClient(clock, [100.0])
+        engine, broker = _paper_engine(tmp)
+        entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
+        _open_short(engine, broker, entry_book)
+        session = PaperSession(
+            engine,
+            client,
+            _paper_config(tmp),
+            Path(tmp) / "ticks.jsonl",
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        session.broker = broker
+        session.last_exchange_time_ms = int(1_000_000_000.0)
+        clock.now = 1002.0
+        with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
+            session._close_at_end(ticks_file)
+        assert session.error is not None
+        assert "backwards" in session.error
+        assert session.broker.position is not None
+
+
+def test_paper_fetch_book_rejects_unsorted_levels() -> None:
+    client = HyperliquidPublicClient(timeout_sec=1.0)
+    bad_bids = {
+        "coin": "BTC",
+        "levels": [
+            [{"px": "100.0", "sz": "1.0"}, {"px": "100.5", "sz": "1.0"}],
+            [{"px": "101.0", "sz": "1.0"}],
+        ],
+        "time": 1_000_000,
+    }
+    with patch.object(HyperliquidPublicClient, "_post", return_value=(bad_bids, 1.0)):
+        try:
+            client.fetch_book("BTC")
+        except ValueError as exc:
+            assert "descending" in str(exc)
+        else:
+            raise AssertionError("unsorted bids must be rejected")
+    bad_asks = {
+        "coin": "BTC",
+        "levels": [
+            [{"px": "99.0", "sz": "1.0"}],
+            [{"px": "101.0", "sz": "1.0"}, {"px": "100.5", "sz": "1.0"}],
+        ],
+        "time": 1_000_000,
+    }
+    with patch.object(HyperliquidPublicClient, "_post", return_value=(bad_asks, 1.0)):
+        try:
+            client.fetch_book("BTC")
+        except ValueError as exc:
+            assert "ascending" in str(exc)
+        else:
+            raise AssertionError("unsorted asks must be rejected")
+
+
+def test_paper_session_rejects_non_finite_parameters() -> None:
+    import argparse
+
+    base = dict(
+        coin="BTC",
+        strategy_id="A",
+        equity=10000.0,
+        duration=900.0,
+        poll_sec=2.0,
+        context_sec=10.0,
+        lookback_sec=300.0,
+        max_hold_sec=120.0,
+        fee_bps=5.0,
+        horizon_days=1.0,
+        seed_days=130,
+        timeout_sec=10.0,
+        stale_action_sec=10.0,
+        book_freshness_sec=5.0,
+        context_stale_sec=60.0,
+        max_retries=3,
+        backoff_base_sec=1.0,
+        backoff_max_sec=8.0,
+        out_dir="/tmp/does-not-matter",
+        clean=False,
+    )
+    for field in ("duration", "poll_sec", "context_sec", "lookback_sec", "max_hold_sec"):
+        args = argparse.Namespace(**{**base, field: float("nan")})
+        try:
+            run_paper_session(args)
+        except ValueError as exc:
+            assert field in str(exc)
+        else:
+            raise AssertionError(f"{field}=NaN must be rejected")
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -2527,6 +2724,12 @@ def run_hardening_tests() -> None:
     test_sidecar_rejects_conflicting_config_on_load()
     test_forensics_blank_lines_canary_entries_and_sizing_shave()
     test_xray_top3_trim_and_no_losing_trades_flag()
+    test_paper_stats_quantiles_are_ordered_for_small_samples()
+    test_paper_hourly_funding_keeps_ledger_gap_zero()
+    test_paper_volatility_refreshes_on_day_rollover()
+    test_paper_end_of_run_rejects_backwards_exchange_time()
+    test_paper_fetch_book_rejects_unsorted_levels()
+    test_paper_session_rejects_non_finite_parameters()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

@@ -420,6 +420,77 @@ def drill_forensics_chain(tmp: str) -> None:
         raise AssertionError("sidecar appended to a tampered audit log")
 
 
+def drill_funding_boundary_zero_gap(tmp: str) -> None:
+    """An hourly funding cashflow must move broker and core ledgers together."""
+    engine = _engine(tmp)
+    broker = PaperBroker(cash=10000.0)
+    book = _book(1001.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+    entry = engine.handle(
+        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1001.0
+    )[1]
+    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
+    position = _apply_entry(
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0
+    )
+    assert position is not None
+    _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
+
+    class _NoClient:
+        def fetch_book(self, coin: str) -> BookSnapshot:
+            raise AssertionError("funding drill must not fetch a live book")
+
+        def fetch_context(self, coin: str) -> MarketContext:
+            raise AssertionError("funding drill must not fetch live context")
+
+    session = PaperSession(
+        engine,
+        _NoClient(),
+        PaperConfig(
+            coin="BTC",
+            strategy_id="A",
+            equity=10000.0,
+            duration=10.0,
+            poll_sec=1.0,
+            context_sec=100.0,
+            lookback_sec=1.0,
+            max_hold_sec=100.0,
+            fee_bps=0.0,
+            horizon_days=1.0,
+            stale_action_sec=1.0,
+            book_freshness_sec=5.0,
+            context_stale_sec=100.0,
+            out_dir=Path(tmp),
+        ),
+        Path(tmp) / "ticks.jsonl",
+        clock=lambda: 3700.0,
+    )
+    session.broker = broker
+    session.last_context = MarketContext(
+        coin="BTC",
+        received_at=3500.0,
+        mark_px=100.0,
+        mid_px=100.0,
+        funding_hourly=-0.0002,
+        abs_funding_annual=0.0,
+        open_interest=1.0,
+        day_notional_volume=1.0,
+        oi_to_volume=1.0,
+        stress_mult=1.0,
+        latency_ms=1.0,
+    )
+    session._apply_hourly_funding(book)
+    boundary_book = _book(3700.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+    applied = session._apply_hourly_funding(boundary_book)
+    # Long BTC with negative hourly funding receives qty*mid*0.0002.
+    expected_funding = position.qty * boundary_book.mid * 0.0002
+    assert abs(applied - expected_funding) < 1e-12
+    sleeve = engine.core.sleeves["A"]
+    assert abs(broker.cash - sleeve.equity) < 1e-9
+    _snapshot(engine, broker, boundary_book, "BTC", "A", 1.0, 1.0, 3700.0)
+    assert engine.core.recon_mismatch is False
+    assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
+
+
 def run_fault_injection_drills() -> None:
     drills = (
         drill_s_price_binding,
@@ -429,6 +500,7 @@ def run_fault_injection_drills() -> None:
         drill_stale_pending_after_outage,
         drill_frozen_book_lease,
         drill_forensics_chain,
+        drill_funding_boundary_zero_gap,
     )
     for drill in drills:
         with tempfile.TemporaryDirectory() as tmp:

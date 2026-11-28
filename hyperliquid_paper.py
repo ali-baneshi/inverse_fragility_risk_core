@@ -50,11 +50,15 @@ def _stats(values: Sequence[float]) -> Dict[str, Any]:
     if not finite:
         return {"n": 0}
     ordered = sorted(finite)
+    position = 0.95 * (len(ordered) - 1)
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    p95 = ordered[lower] + (position - lower) * (ordered[upper] - ordered[lower])
     return {
         "n": len(ordered),
         "min": round(ordered[0], 6),
         "median": round(statistics.median(ordered), 6),
-        "p95": round(ordered[min(len(ordered) - 1, int(0.95 * (len(ordered) - 1)))], 6),
+        "p95": round(p95, 6),
         "max": round(ordered[-1], 6),
         "mean": round(statistics.fmean(ordered), 6),
     }
@@ -141,6 +145,8 @@ class PaperPosition:
     exit_slippage_qty_weighted_sum: float = 0.0
     exit_fills: int = 0
     entry_levels_consumed: int = 0
+    entry_partial: bool = False
+    funding_cashflow: float = 0.0
     exit_levels_consumed: int = 0
     exit_fills_detail: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -296,6 +302,10 @@ class HyperliquidPublicClient:
         asks = parse_levels(levels[1])
         if not bids or not asks:
             raise ValueError("l2Book returned an empty side")
+        if any(bids[i][0] < bids[i + 1][0] for i in range(len(bids) - 1)):
+            raise ValueError("l2Book bids must be in descending price order")
+        if any(asks[i][0] > asks[i + 1][0] for i in range(len(asks) - 1)):
+            raise ValueError("l2Book asks must be in ascending price order")
         bid = bids[0][0]
         ask = asks[0][0]
         if bid >= ask:
@@ -543,6 +553,7 @@ class PaperBroker:
     cash: float
     position: Optional[PaperPosition] = None
     drift_total: float = 0.0
+    funding_total: float = 0.0
 
     def apply_entry(self, position: PaperPosition, fee: float) -> None:
         if self.position is not None:
@@ -566,6 +577,17 @@ class PaperBroker:
         self.cash += amount
         self.drift_total += amount
 
+    def apply_funding(self, amount: float) -> None:
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+            raise ValueError("funding amount must be finite")
+        amount = float(amount)
+        if not math.isfinite(amount):
+            raise ValueError("funding amount must be finite")
+        self.cash += amount
+        self.funding_total += amount
+        if self.position is not None:
+            self.position.funding_cashflow += amount
+
     def mark(self, mid: float) -> Tuple[float, float]:
         return _position_mark(self.position, mid)
 
@@ -583,6 +605,7 @@ def _snapshot(
     stress_mult: float,
     horizon_days: float,
     now: float,
+    asset_daily_return: Optional[float] = None,
 ) -> Tuple[float, float]:
     notional, unrealized = broker.mark(book.mid)
     positions = []
@@ -601,16 +624,15 @@ def _snapshot(
     confirmed_equity = broker.confirmed_equity(book.mid)
     if confirmed_equity < 0.0:
         raise RuntimeError("paper equity became negative; refusing to fabricate a solvent snapshot")
-    code, payload = engine.handle(
-        "/snapshot",
-        {
-            "total_equity": confirmed_equity,
-            "positions": [asdict(item) for item in positions],
-            "sleeve_unrealized_pnl": {strategy_id: unrealized},
-            "market_stress_mult": stress_mult,
-        },
-        now=now,
-    )
+    snapshot_payload: Dict[str, Any] = {
+        "total_equity": confirmed_equity,
+        "positions": [asdict(item) for item in positions],
+        "sleeve_unrealized_pnl": {strategy_id: unrealized},
+        "market_stress_mult": stress_mult,
+    }
+    if asset_daily_return is not None:
+        snapshot_payload["asset_daily_returns"] = {coin: asset_daily_return}
+    code, payload = engine.handle("/snapshot", snapshot_payload, now=now)
     if code != 200:
         raise RuntimeError(f"snapshot rejected: {payload}")
     return confirmed_equity, unrealized
@@ -668,6 +690,7 @@ def _apply_entry(
         entry_ts=book.received_at,
         entry_slippage_bps=slippage_bps,
         entry_levels_consumed=fill.levels_consumed,
+        entry_partial=fill.partial,
     )
     broker.apply_entry(position, entry_fee)
     return position
@@ -708,7 +731,7 @@ def _apply_exit(
     entry_fee_alloc = position.initial_fee * filled_qty / max(position.initial_qty, 1e-12)
     raw_return = (net_pnl - entry_fee_alloc) / max(filled_qty * position.entry_price, 1e-12)
     is_final = (qty_before - filled_qty) <= 1e-12
-    marked_unrealized = engine.core.sleeves[strategy_id].unrealized_pnl
+    _, marked_unrealized = broker.mark(book.mid)
     released = (
         marked_unrealized
         if is_final
@@ -768,7 +791,12 @@ def _apply_exit(
     if remaining is not None:
         return remaining, None, fill_info
 
-    total_net = position.gross_pnl - position.initial_fee - position.exit_fee
+    total_net = (
+        position.gross_pnl
+        - position.initial_fee
+        - position.exit_fee
+        + position.funding_cashflow
+    )
     trade = {
         "side": position.side,
         "entry_ts": _local_iso(position.entry_ts),
@@ -788,6 +816,7 @@ def _apply_exit(
         "exit_fills": list(position.exit_fills_detail),
         "gross_pnl": round(position.gross_pnl, 8),
         "fees": round(position.initial_fee + position.exit_fee, 8),
+        "funding": round(position.funding_cashflow, 8),
         "net_pnl": round(total_net, 8),
         "return_pct": round(total_net / max(position.initial_notional, 1e-12) * 100.0, 6),
         "exit_reason": reason,
@@ -928,6 +957,14 @@ class PaperSession:
         self.stale_context_ticks = 0
         self.pending_expired = 0
         self.stale_book_ticks = 0
+        self.last_utc_day: Optional[int] = None
+        self.day_open_mid: Optional[float] = None
+        self.intraday_peak_mid: Optional[float] = None
+        self.last_shock_ts = 0.0
+        self.latest_daily_return: Optional[float] = None
+        self.last_funding_hour: Optional[int] = None
+        self.funding_cashflow = 0.0
+        self.funding_fills = 0
         self.started_at = 0.0
         self.ended_at = 0.0
 
@@ -935,6 +972,94 @@ class PaperSession:
         self.ticks.append(record)
         ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
         ticks_file.flush()
+
+    def _observe_market_volatility(self, book: BookSnapshot) -> Optional[float]:
+        """Feed at most one realized observation per tick.
+
+        A UTC-day rollover uses the prior day's open-to-current move.  Inside a
+        day, a peak-to-current shock is observed at most once per hour and only
+        when it exceeds the current daily volatility estimate.  This avoids
+        treating every two-second noise tick as a daily observation.
+        """
+        utc_day = int(book.received_at // 86_400.0)
+        if self.last_utc_day is None:
+            self.last_utc_day = utc_day
+            self.day_open_mid = book.mid
+            self.intraday_peak_mid = book.mid
+            return None
+
+        candidate: Optional[float] = None
+        if utc_day != self.last_utc_day:
+            if self.day_open_mid is not None and self.day_open_mid > 0.0:
+                candidate = book.mid / self.day_open_mid - 1.0
+            self.last_utc_day = utc_day
+            self.day_open_mid = book.mid
+            self.intraday_peak_mid = book.mid
+        else:
+            if self.intraday_peak_mid is None or self.intraday_peak_mid <= 0.0:
+                self.intraday_peak_mid = book.mid
+            self.intraday_peak_mid = max(self.intraday_peak_mid, book.mid)
+            shock = abs(book.mid / self.intraday_peak_mid - 1.0)
+            current_sigma = max(
+                self.engine.core.sigma_eff(self.cfg.coin, 1.0),
+                self.engine.core.cfg.vol_floor,
+            )
+            if (
+                shock >= current_sigma
+                and book.received_at - self.last_shock_ts >= 3600.0
+            ):
+                candidate = shock
+                self.last_shock_ts = book.received_at
+                self.intraday_peak_mid = book.mid
+
+        if candidate is not None and math.isfinite(candidate):
+            self.latest_daily_return = float(candidate)
+        return self.latest_daily_return
+
+    def _apply_hourly_funding(self, book: BookSnapshot) -> float:
+        """Apply one signed funding cashflow per crossed UTC hour."""
+        hour = int(book.received_at // 3600.0)
+        if self.last_funding_hour is None:
+            self.last_funding_hour = hour
+            return 0.0
+        if hour <= self.last_funding_hour:
+            return 0.0
+        rate = (
+            self.last_context.funding_hourly
+            if self.last_context is not None
+            else None
+        )
+        position = self.broker.position
+        total = 0.0
+        if rate is not None and position is not None:
+            if not math.isfinite(rate):
+                raise ValueError("funding rate must be finite")
+            signed_notional = position.qty * book.mid * (
+                1.0 if position.side == "long" else -1.0
+            )
+            for _ in range(self.last_funding_hour + 1, hour + 1):
+                amount = -signed_notional * rate
+                if not math.isfinite(amount):
+                    raise ValueError("funding cashflow must be finite")
+                self.broker.apply_funding(amount)
+                code, payload = self.engine.handle(
+                    "/fill",
+                    {
+                        "strategy_id": self.cfg.strategy_id,
+                        "realized_pnl": amount,
+                        "raw_return": 0.0,
+                        "is_close": False,
+                        "counts_for_canary": False,
+                    },
+                    now=book.received_at,
+                )
+                if code != 200:
+                    raise RuntimeError(f"funding fill rejected: {payload}")
+                total += amount
+                self.funding_cashflow += amount
+                self.funding_fills += 1
+        self.last_funding_hour = hour
+        return total
 
     def run(self) -> None:
         self.started_at = self.clock()
@@ -1029,6 +1154,11 @@ class PaperSession:
             self.stale_context_ticks += 1
         stress_mult = self.last_context.stress_mult if self.last_context is not None else 1.0
 
+        # Funding must be booked before the snapshot that confirms equity so the
+        # broker ledger and the core sleeve ledger move together.
+        self._apply_hourly_funding(book)
+        daily_return = self._observe_market_volatility(book)
+
         confirmed_equity, unrealized = _snapshot(
             self.engine,
             self.broker,
@@ -1038,6 +1168,7 @@ class PaperSession:
             stress_mult,
             self.cfg.horizon_days,
             book.received_at,
+            asset_daily_return=daily_return,
         )
         self.equity_curve.append(confirmed_equity)
 
@@ -1103,6 +1234,9 @@ class PaperSession:
                         )
                         action_record["filled_notional"] = (
                             position.initial_notional if position is not None else 0.0
+                        )
+                        action_record["partial"] = (
+                            position.entry_partial if position is not None else None
                         )
                 self.pending_action = None
             else:
@@ -1275,6 +1409,12 @@ class PaperSession:
             action_record: Dict[str, Any] = {}
             try:
                 final_book = self.client.fetch_book(self.cfg.coin)
+                if final_book.exchange_time_ms < self.last_exchange_time_ms:
+                    raise RuntimeError(
+                        "end-of-run book exchange time moved backwards: "
+                        f"{final_book.exchange_time_ms} < {self.last_exchange_time_ms}"
+                    )
+                self.last_exchange_time_ms = final_book.exchange_time_ms
                 stress_mult = (
                     self.last_context.stress_mult if self.last_context is not None else 1.0
                 )
@@ -1343,6 +1483,15 @@ class PaperSession:
                     action_record["remaining_qty"] = fill_info["remaining_qty"]
                 if trade is not None:
                     self.trades.append(trade)
+                if remaining is not None:
+                    self.pending_action = {
+                        **(self.pending_action or {}),
+                        "kind": "exit",
+                        "exit_reason": "END_OF_RUN",
+                        "decision_mid": final_book.mid,
+                        "decision_ts": final_book.received_at,
+                        "partial": True,
+                    }
                 confirmed_equity, _ = _snapshot(
                     self.engine,
                     self.broker,
@@ -1427,6 +1576,22 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         raise ValueError("context_stale_sec must be positive")
     if args.max_retries < 0 or args.backoff_base_sec <= 0.0 or args.backoff_max_sec <= 0.0:
         raise ValueError("retry and backoff parameters must be non-negative and positive")
+    for field in (
+        "duration",
+        "poll_sec",
+        "context_sec",
+        "lookback_sec",
+        "max_hold_sec",
+        "timeout_sec",
+        "stale_action_sec",
+        "book_freshness_sec",
+        "context_stale_sec",
+        "backoff_base_sec",
+        "backoff_max_sec",
+    ):
+        value = getattr(args, field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"{field} must be finite")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     state_path = out_dir / "state.json"
@@ -1575,7 +1740,12 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
                 "displayed L2 book VWAP; exits walk by target quantity; "
                 "partial exits retry on subsequent ticks"
             ),
-            "funding_payments": "not simulated",
+            "funding_payments": (
+                "hourly Hyperliquid funding applied on each crossed UTC hour; "
+                "long pays positive funding, short receives it; booked to the "
+                "broker ledger and mirrored through /fill with "
+                "is_close=False, counts_for_canary=False"
+            ),
             "broker_ledger": "independent cash ledger updated only by paper fills, fees, and injected drift",
             "stress_neutral_fields": {
                 "spread_vs_normal": 1.0,
@@ -1596,6 +1766,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         },
         "risk": {
             "sigma_eff": _stats(sigma_values),
+            "latest_daily_return": session.latest_daily_return,
             "s_price_entry_decisions": _stats(entry_s_price),
             "s_price_exit_decisions": _stats(exit_s_price),
             "s_price_on_decisions": _stats(entry_s_price + exit_s_price),
@@ -1614,6 +1785,8 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
             "independent": True,
             "cash": round(session.broker.cash, 8),
             "drift_total": round(session.broker.drift_total, 8),
+            "funding_total": round(session.broker.funding_total, 8),
+            "funding_fills": session.funding_fills,
             "confirmed_equity": round(
                 session.broker.confirmed_equity(last_mid), 8
             )

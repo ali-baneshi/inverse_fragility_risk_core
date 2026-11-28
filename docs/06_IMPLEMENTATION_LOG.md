@@ -1093,3 +1093,27 @@ Findings and fixes:
 Regressions added to `research/test_research.py`: no current-close look-ahead, explicit dual config wiring, exact trend fee parity, and same-day action ordering.
 
 Verification: `python3 research/test_research.py` passed; `python3 run_all.py` passed all 11 suites.
+
+---
+
+## 37. Post-Audit Phase 3 — Paper Runner Quantiles, Volatility, and Funding
+
+| Field | Value |
+| :--- | :--- |
+| Local time | 2026-11-28T08:06:00+0330 |
+| UTC time | 2026-11-28T04:36:00Z |
+| Checkpoint | `fix(paper): correct quantiles, volatility refresh, and funding accounting` |
+
+Findings and fixes:
+
+- **`_stats` p95 inversion on small samples.** The old index formula returned the minimum for `n = 2`, so `p95 < median` could appear in a live summary. Replaced it with R-7 linear interpolation: `pos = 0.95 * (n - 1)`, `lo = floor(pos)`, `hi = ceil(pos)`.
+- **Frozen volatility during sessions.** `_snapshot` now accepts an optional `asset_daily_return` and forwards it as `asset_daily_returns`. `PaperSession._observe_market_volatility` emits one realized observation per UTC-day rollover plus an hourly-rate-limited intraday shock that must exceed the current daily volatility, so two-second noise cannot masquerade as a daily return.
+- **Hourly funding is now simulated.** `PaperBroker.apply_funding` books a signed cashflow to cash and to the open position. `PaperSession._apply_hourly_funding` applies one cashflow per crossed UTC hour using `-signed_notional * funding_hourly` (a long pays positive funding) and mirrors it through `/fill` with `is_close=False, counts_for_canary=False`, so the broker ledger and core sleeve ledger stay aligned and Canary counters are untouched.
+- **End-of-run close hardening.** `_close_at_end` rejects a final book whose `exchange_time_ms` moved backwards, and after a partial exit it refreshes `pending_action` with the new `decision_mid`/`decision_ts` so retries keep a genuine decision reference.
+- **Adapter decoupling.** `_apply_exit` now derives the released unrealized mark from `broker.mark(book.mid)` instead of reading `engine.core.sleeves[...]` internals. Entry action records carry `partial`.
+- **L2 sort validation and CLI finiteness.** `fetch_book` rejects bids that are not descending and asks that are not ascending. `run_paper_session` rejects non-finite timing parameters (`duration`, `poll_sec`, `context_sec`, `lookback_sec`, `max_hold_sec`, `timeout_sec`, `stale_action_sec`, `book_freshness_sec`, `context_stale_sec`, `backoff_base_sec`, `backoff_max_sec`).
+- **Summary honesty.** `paper_assumptions.funding_payments` documents the hourly model, and the summary reports `latest_daily_return`, `broker.funding_total`, `broker.funding_fills`, and per-trade `funding`.
+
+Regressions added to `test_hardening.py`: ordered quantiles for `n = 1, 2, 3, 20, 100`, funding cashflow with zero broker/core gap, day-rollover volatility refresh, backwards end-of-run exchange time, unsorted L2 rejection, and non-finite session parameters. `test_fault_injection.py` gains `drill_funding_boundary_zero_gap`, which proves the ledger gap stays zero across a funding boundary.
+
+Verification: `python3 test_hardening.py` passed; `python3 test_fault_injection.py` passed all eight drills; `python3 run_all.py` passed all 11 suites.
