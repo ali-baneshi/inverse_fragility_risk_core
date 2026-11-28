@@ -190,6 +190,7 @@ class _Fuzzer:
             "clock_attack": 0,
             "reduce_eval": 0,
             "lease_reject": 0,
+            "fault_halt": 0,
             "recon_halt": 0,
             "canary": 0,
             "canary_zero": 0,
@@ -232,6 +233,11 @@ class _Fuzzer:
             # max(0.0, ledger_total), not silently clear the mismatch flag.
             expected = abs(conf_eq - max(0.0, ledger_total)) > 1e-6
         assert self.core.recon_mismatch == expected
+        if self.core.fault_halted:
+            # A valid reconciled snapshot is the operator's recovery evidence;
+            # the sticky fault still requires an explicit acknowledgement.
+            self.core.acknowledge_fault("fuzzer reconciled snapshot")
+            self.counts["fault_halt"] += 1
         self.counts["snap"] += 1
         if stress > 1.0:
             self.counts["stress_gt1"] += 1
@@ -388,6 +394,9 @@ class _Fuzzer:
         assert self.core.cfg == before_cfg
         assert {k: v.floor for k, v in self.core.sleeves.items()} == before_floors
         assert {k: v.in_canary for k, v in self.core.sleeves.items()} == before_canary
+        if self.core.fault_halted:
+            self.core.acknowledge_fault("fuzzer restart recovery")
+            self.counts["fault_halt"] += 1
         if before_clock is not None:
             _expect_value_error(
                 self.core.on_snapshot,
@@ -457,6 +466,7 @@ class _Fuzzer:
         stale_before = self.core.last_snapshot_ts is None or (
             self.now - self.core.last_snapshot_ts
         ) > self.core.cfg.lease_ttl_sec
+        fault_before = self.core.fault_halted
         recon_before = self.core.recon_mismatch
         pre_active = self.core.positions + list(self.core.in_flight.values())
         pre_struct = self.core._max_struct_ratio(pre_active, self.core.total_equity)
@@ -476,6 +486,10 @@ class _Fuzzer:
         if stale_before:
             assert dec.action == "REJECT" and dec.reason == "STALE_TELEMETRY_LEASE_EXPIRED", dec
             self.counts["lease_reject"] += 1
+            return
+        if fault_before:
+            assert dec.action == "REJECT" and dec.reason == "FAULT_HALT_OPERATOR_RESET_REQUIRED", dec
+            self.counts["fault_halt"] += 1
             return
         if recon_before:
             assert dec.action == "REJECT" and dec.reason == "RECONCILIATION_MISMATCH_HALT", dec

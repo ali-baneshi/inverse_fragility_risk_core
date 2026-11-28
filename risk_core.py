@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import uuid
@@ -108,7 +109,7 @@ class Position:
     side: str               # "long" or "short"
     notional: float
     horizon_days: float = 1.0
-    risk_roots: Tuple[str, ...] = ()  # Optional Look-Through fault domains (e.g. ("root:ETH", "proto:lido"))
+    risk_roots: Tuple[str, ...] = ()  # Optional Look-Through domains: ("ETH",) or ("root:ETH",)
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,7 @@ class TradeIntent:
     desired_notional: float
     horizon_days: float = 1.0
     reduce_only: bool = False  # True when closing/shrinking an existing position
-    risk_roots: Tuple[str, ...] = ()  # Optional Look-Through fault domains for DeFi legos
+    risk_roots: Tuple[str, ...] = ()  # Optional Look-Through domains for DeFi legos
 
 
 @dataclass(frozen=True)
@@ -179,8 +180,39 @@ class RiskCore:
         # silently rewinding a timelock or a Canary clock.
         self.clock_high_water: Optional[float] = None
         self.recon_mismatch: bool = False
+        self.fault_halted: bool = False
+        self.fault_reason: Optional[str] = None
         self.pending_cfg: Optional[RiskConfig] = None
         self.pending_cfg_activates_at: float = 0.0
+
+    def snapshot_runtime_state(self) -> Dict[str, Any]:
+        """Capture every in-memory field for transactional sidecar rollback."""
+        return copy.deepcopy(self.__dict__)
+
+    def restore_runtime_state(self, state: Dict[str, Any]) -> None:
+        """Restore a runtime checkpoint without using fail-closed disk loading."""
+        if not isinstance(state, dict):
+            raise ValueError("runtime state must be a dictionary")
+        self.__dict__.clear()
+        self.__dict__.update(copy.deepcopy(state))
+
+    def mark_fault(self, reason: str) -> None:
+        """Enter a sticky fail-closed halt that requires explicit operator recovery."""
+        self.fault_reason = _require_text(reason, "fault_reason")
+        self.fault_halted = True
+        self.recon_mismatch = True
+
+    def acknowledge_fault(self, reason: str) -> None:
+        """Clear the sticky fault flag after an audited operator acknowledgement.
+
+        Reconciliation drift is intentionally left for the next authoritative
+        snapshot to resolve.
+        """
+        _require_text(reason, "reason")
+        if not self.fault_halted:
+            raise ValueError("core is not fault-halted")
+        self.fault_halted = False
+        self.fault_reason = None
 
     def register_sleeve(self, strategy_id: str, allocated_equity: float) -> None:
         _require_text(strategy_id, "strategy_id")
@@ -263,6 +295,7 @@ class RiskCore:
             raise ValueError("config update requires an accepted snapshot clock")
         if self.clock_high_water is not None and now < self.clock_high_water:
             raise ValueError("config update timestamp moved backwards")
+        self._maybe_activate_pending_config(self.last_snapshot_ts)
         is_loosening = (
             new_cfg.min_s_price < self.cfg.min_s_price
             or new_cfg.max_s_struct > self.cfg.max_s_struct
@@ -330,8 +363,8 @@ class RiskCore:
             raise ValueError("position.horizon_days must be positive")
         _validate_risk_roots(position.risk_roots)
 
-    def _fail_closed(self, message: str) -> None:
-        self.recon_mismatch = True
+    def _fail_closed(self, message: str, reason: str) -> None:
+        self.mark_fault(reason)
         raise ValueError(message)
 
     def sigma_eff(self, asset: str, horizon_days: float = 1.0) -> float:
@@ -409,7 +442,7 @@ class RiskCore:
             if market_stress_mult < 1.0:
                 raise ValueError("market_stress_mult must be >= 1.0")
         except ValueError as exc:
-            self._fail_closed(f"Invalid snapshot: {exc}")
+            self._fail_closed(f"Invalid snapshot: {exc}", "INVALID_SNAPSHOT")
 
         self.clock_high_water = timestamp
         self._maybe_activate_pending_config(timestamp)
@@ -547,7 +580,7 @@ class RiskCore:
             else:
                 release = 0.0
         except ValueError as exc:
-            self._fail_closed(f"Invalid fill: {exc}")
+            self._fail_closed(f"Invalid fill: {exc}", "INVALID_FILL")
 
         self.clock_high_water = timestamp
         if order_id is not None:
@@ -570,7 +603,12 @@ class RiskCore:
         if expected_price is not None and actual_price is not None and side is not None:
             adverse = actual_price > expected_price if side == "long" else actual_price < expected_price
             slip = abs(actual_price - expected_price) / expected_price if adverse else 0.0
-            ref_vol = self.sigma_eff(asset, 1.0) if asset else self.cfg.vol_floor
+            v = self.vols.get(asset) if asset else None
+            ref_vol = (
+                max(v.sigma_fast, v.sigma_slow, self.cfg.vol_floor)
+                if v is not None
+                else self.cfg.vol_floor
+            )
             if slip > self.cfg.max_slippage_vol_mult * ref_vol:
                 self._enter_canary(s, enter_ts, restart=True)
                 return
@@ -615,8 +653,16 @@ class RiskCore:
 
     def _check_floor_breach(self, sleeve: SleeveState, timestamp: float) -> None:
         eff_eq = sleeve.equity + min(0.0, sleeve.unrealized_pnl)
-        if (eff_eq - sleeve.floor) <= 0.02 * max(sleeve.equity, 1.0):
+        if (eff_eq - sleeve.floor) <= self._floor_breach_buffer(sleeve.equity):
             self._enter_canary(sleeve, timestamp)
+
+    def _floor_breach_buffer(self, equity: float) -> float:
+        """Scale-safe breach buffer that cannot trap a high-floor sleeve at birth."""
+        equity = max(0.0, equity)
+        return min(
+            0.02 * equity,
+            0.25 * (1.0 - self.cfg.initial_floor_ratio) * equity,
+        )
 
     def _portfolio_dollar_vol(self, positions: List[Position]) -> float:
         v_long = sum(p.notional * self.sigma_eff(p.asset, p.horizon_days) for p in positions if p.side == "long")
@@ -624,7 +670,8 @@ class RiskCore:
         return max(v_long, v_short) + self.cfg.hedge_alpha * min(v_long, v_short)
 
     def _fault_keys(self, asset: str, venue: str, collateral: str, risk_roots: Tuple[str, ...]) -> Tuple[str, ...]:
-        return (f"asset:{asset}", f"venue:{venue}", f"coll:{collateral}") + tuple(f"root:{r}" for r in risk_roots)
+        roots = tuple(r if ":" in r else f"root:{r}" for r in risk_roots)
+        return (f"asset:{asset}", f"venue:{venue}", f"coll:{collateral}") + roots
 
     def _max_struct_ratio(self, positions: List[Position], total_eq: float) -> float:
         if total_eq <= 0 or not positions:
@@ -674,10 +721,14 @@ class RiskCore:
         # becomes the larger side and the marginal cost changes from
         # alpha*sig to sig.  Solve both linear regimes and take the one the
         # cushion actually reaches.
-        if own <= opposite and max_dollar_vol < (1.0 + alpha) * opposite:
+        if (
+            own <= opposite
+            and max_dollar_vol < (1.0 + alpha) * opposite
+            and alpha * sig > 0.0
+        ):
             capacity = (max_dollar_vol - opposite - alpha * own) / (alpha * sig)
         else:
-            capacity = (max_dollar_vol - own - alpha * opposite) / sig
+            capacity = (max_dollar_vol - own - alpha * opposite) / sig if sig > 0.0 else 0.0
         return max(0.0, min(intent.desired_notional, capacity))
 
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:
@@ -707,6 +758,11 @@ class RiskCore:
         if self.last_snapshot_ts is None or (now - self.last_snapshot_ts) > self.cfg.lease_ttl_sec:
             return Decision("REJECT", 0.0, 0.0, 0.0, "STALE_TELEMETRY_LEASE_EXPIRED")
 
+        if self.fault_halted:
+            return Decision(
+                "REJECT", 0.0, 0.0, 0.0, "FAULT_HALT_OPERATOR_RESET_REQUIRED"
+            )
+
         # Time-gated transitions advance only with confirmed snapshots.
         self._maybe_activate_pending_config(self.last_snapshot_ts)
 
@@ -727,7 +783,7 @@ class RiskCore:
         # Conservative mark-to-market: negative unrealized PnL immediately shrinks cushion
         eff_eq = s.equity + min(0.0, s.unrealized_pnl)
         cushion = max(0.0, eff_eq - s.floor)
-        if cushion <= 0.02 * max(s.equity, 1.0):
+        if cushion <= self._floor_breach_buffer(s.equity):
             self._check_floor_breach(s, self.last_snapshot_ts)
 
         if s.in_canary:
@@ -795,6 +851,8 @@ class RiskCore:
             "pending_cfg_activates_at": self.pending_cfg_activates_at,
             "clock_high_water": self.clock_high_water,
             "recon_mismatch": self.recon_mismatch,
+            "fault_halted": self.fault_halted,
+            "fault_reason": self.fault_reason,
         }
         return json.dumps(payload, allow_nan=False)
 
@@ -813,6 +871,12 @@ class RiskCore:
         recon_mismatch = data.get("recon_mismatch", False)
         if not isinstance(recon_mismatch, bool):
             raise ValueError("state.recon_mismatch must be a boolean")
+        fault_halted = data.get("fault_halted", False)
+        if not isinstance(fault_halted, bool):
+            raise ValueError("state.fault_halted must be a boolean")
+        fault_reason = data.get("fault_reason")
+        if fault_reason is not None:
+            _require_text(fault_reason, "state.fault_reason")
         pending_cfg = data.get("pending_cfg")
         if pending_cfg is not None:
             if not isinstance(pending_cfg, dict):
@@ -863,6 +927,8 @@ class RiskCore:
             core.sleeves = sleeves
             core.vols = vols
             core.recon_mismatch = recon_mismatch
+            core.fault_halted = fault_halted
+            core.fault_reason = fault_reason
             clock_high_water = data.get("clock_high_water")
             if clock_high_water is not None:
                 core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")

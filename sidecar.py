@@ -32,6 +32,7 @@ POST_ROUTES = {
     "/capital_flow",
     "/config",
     "/seed_returns",
+    "/acknowledge_fault",
 }
 
 
@@ -128,7 +129,7 @@ class SidecarEngine:
         self.last_audit_hash = digest
 
     def _commit(
-        self, pre_state: str, event: str, payload: Dict[str, Any]
+        self, pre_state: Dict[str, Any], event: str, payload: Dict[str, Any]
     ) -> Tuple[int, Dict[str, Any]]:
         """Audit first, then persist; roll back memory if either step fails.
 
@@ -141,8 +142,8 @@ class SidecarEngine:
             self._audit(event, payload)
             self._persist_atomic()
         except Exception as exc:
-            self.core = RiskCore.load_state(pre_state)
-            self.core.recon_mismatch = True
+            self.core.restore_runtime_state(pre_state)
+            self.core.mark_fault(f"COMMIT_FAILED:{event}")
             return 500, {"error": f"commit failed: {exc}"}
         return 200, {}
 
@@ -152,7 +153,7 @@ class SidecarEngine:
         payload: Dict[str, Any],
         *,
         fail_closed: bool = False,
-        pre_state: Optional[str] = None,
+        pre_state: Optional[Dict[str, Any]] = None,
     ) -> Tuple[int, Dict[str, Any]]:
         """Reject a request, restoring any partially mutated core state.
 
@@ -164,19 +165,19 @@ class SidecarEngine:
         clean HTTP 500 instead of an unhandled exception.
         """
         if pre_state is not None:
-            self.core = RiskCore.load_state(pre_state)
+            self.core.restore_runtime_state(pre_state)
         if fail_closed:
-            self.core.recon_mismatch = True
+            self.core.mark_fault(f"REJECTED:{event}")
         try:
             self._audit(event, payload)
         except Exception as exc:
-            self.core.recon_mismatch = True
+            self.core.mark_fault(f"AUDIT_FAILED:{event}")
             return 500, {"error": f"reject audit failed: {exc}"}
         if fail_closed:
             try:
                 self._persist_atomic()
             except Exception as exc:
-                self.core.recon_mismatch = True
+                self.core.mark_fault(f"REJECT_PERSIST_FAILED:{event}")
                 return 500, {"error": f"reject persist failed: {exc}"}
         return 400, {"error": payload.get("error", "rejected")}
 
@@ -204,20 +205,25 @@ class SidecarEngine:
         value.  A ``now`` or ``timestamp`` field inside the request body is
         never used as a clock authority.
         """
-        if now is None:
-            now = self.clock()
-        if isinstance(now, bool):
-            return 400, {"error": "invalid server clock"}
-        try:
-            now = float(now)
-            if not math.isfinite(now):
-                raise ValueError("server clock must be finite")
-        except (TypeError, ValueError):
-            return 400, {"error": "invalid server clock"}
         if not isinstance(body, dict):
             return self.reject_malformed(route, "request body must be a JSON object")
 
         with self.lock:
+            if now is None:
+                now = self.clock()
+            if isinstance(now, bool):
+                return 400, {"error": "invalid server clock"}
+            try:
+                now = float(now)
+                if not math.isfinite(now):
+                    raise ValueError("server clock must be finite")
+            except (TypeError, ValueError):
+                return 400, {"error": "invalid server clock"}
+            return self._handle_locked(route, body, now)
+
+    def _handle_locked(
+        self, route: str, body: Dict[str, Any], now: float
+    ) -> Tuple[int, Dict[str, Any]]:
             if route == "/health":
                 return 200, {
                     "status": "ok",
@@ -229,20 +235,22 @@ class SidecarEngine:
                     },
                     "in_flight_count": len(self.core.in_flight),
                     "recon_mismatch": self.core.recon_mismatch,
+                    "fault_halted": self.core.fault_halted,
+                    "fault_reason": self.core.fault_reason,
                     "last_snapshot_ts": self.core.last_snapshot_ts,
                     "market_stress_mult": self.core.market_stress_mult,
                     "cfg": asdict(self.core.cfg),
                 }
 
             if route == "/capital_flow":
-                pre_state: Optional[str] = None
+                pre_state: Optional[Dict[str, Any]] = None
                 try:
                     sid = body["strategy_id"]
                     delta = body["delta_amount"]
                     is_sweep = body.get("is_vault_sweep", False)
                     if not isinstance(is_sweep, bool):
                         raise ValueError("is_vault_sweep must be a boolean")
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     self.core.record_capital_flow(sid, delta, is_vault_sweep=is_sweep)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
@@ -264,7 +272,7 @@ class SidecarEngine:
                 try:
                     sid = body["strategy_id"]
                     eq = body["equity"]
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     self.core.register_sleeve(sid, eq)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
@@ -284,7 +292,7 @@ class SidecarEngine:
                 try:
                     asset = body["asset"]
                     returns = body["returns"]
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     self.core.observe_returns(asset, returns)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
@@ -326,7 +334,7 @@ class SidecarEngine:
                         positions.append(
                             Position(**{**raw_position, "risk_roots": tuple(roots)})
                         )
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     self.core.on_snapshot(
                         timestamp=now,
                         confirmed_total_equity=body["total_equity"],
@@ -375,7 +383,7 @@ class SidecarEngine:
                     self.core.validate_intent(intent)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject("evaluate_rejected", {"error": str(exc)})
-                pre_state = self.core.dump_state()
+                pre_state = self.core.snapshot_runtime_state()
                 dec = self.core.evaluate(intent, now=now)
                 code, error = self._commit(
                     pre_state,
@@ -400,7 +408,7 @@ class SidecarEngine:
                     is_close = body.get("is_close", True)
                     counts_for_canary = body.get("counts_for_canary", True)
                     released = body.get("released_unrealized_pnl")
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     self.core.on_fill(
                         order_id=order_id,
                         strategy_id=strategy_id,
@@ -454,7 +462,7 @@ class SidecarEngine:
                 pre_state = None
                 try:
                     oid = body["order_id"]
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     self.core.on_cancel(oid)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
@@ -472,7 +480,7 @@ class SidecarEngine:
                     if not isinstance(updates, dict):
                         raise ValueError("updates must be an object")
                     new_cfg = replace(self.core.cfg, **updates)
-                    pre_state = self.core.dump_state()
+                    pre_state = self.core.snapshot_runtime_state()
                     status = self.core.request_config_update(new_cfg, now=now)
                 except (TypeError, ValueError) as exc:
                     return self._reject(
@@ -486,6 +494,25 @@ class SidecarEngine:
                 if code != 200:
                     return code, error
                 return 200, {"status": status, "active_cfg": asdict(self.core.cfg)}
+
+            if route == "/acknowledge_fault":
+                pre_state = None
+                try:
+                    reason = body["reason"]
+                    pre_state = self.core.snapshot_runtime_state()
+                    self.core.acknowledge_fault(reason)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "acknowledge_fault_rejected",
+                        {"error": str(exc)},
+                        pre_state=pre_state,
+                    )
+                code, error = self._commit(
+                    pre_state, "acknowledge_fault", {"reason": reason}
+                )
+                if code != 200:
+                    return code, error
+                return 200, {"ok": True, "fault_halted": False}
 
             return 404, {"error": f"Unknown route: {route}"}
 
@@ -511,7 +538,7 @@ def make_handler(engine: SidecarEngine):
                 self._send(404, {"error": f"Unknown route: {path}"})
                 return
             try:
-                code, res = engine.handle(path, {}, now=engine.clock())
+                code, res = engine.handle(path, {})
             except Exception as exc:
                 code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)
@@ -556,7 +583,7 @@ def make_handler(engine: SidecarEngine):
                 code, res = engine.reject_malformed(path, f"invalid JSON body: {exc}")
             else:
                 try:
-                    code, res = engine.handle(path, body, now=engine.clock())
+                    code, res = engine.handle(path, body)
                 except Exception as exc:
                     code, res = 500, {"error": f"internal error: {exc}"}
             self._send(code, res)

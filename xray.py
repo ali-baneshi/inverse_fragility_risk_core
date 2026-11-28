@@ -153,6 +153,10 @@ def run_xray(
     # then tighten via Inverse Bootstrap Solver so P(hit ruin_dd) <= 5%!
     single_hit_cap = (0.40 * ruin_dd / abs(worst)) if worst < 0 else 1.0
     safe_f = min(0.25 * best_f, single_hit_cap, 1.0)
+    if worst >= 0:
+        # A positive-only sample cannot prove a downside bound.  Keep the
+        # unproven-edge exposure cap even when empirical Kelly is unbounded.
+        safe_f = min(safe_f, 0.15)
     if lab_noise:
         safe_f = min(safe_f, 0.15)  # Unproven edge -> force tiny exposure!
 

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -266,6 +267,8 @@ def main() -> None:
     args = parser.parse_args()
     rep = analyze_audit_log(Path(args.audit_log))
     print_report(rep)
+    if not rep.chain_valid:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

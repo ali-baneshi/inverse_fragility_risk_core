@@ -2862,13 +2862,23 @@ def test_seed_returns_is_atomic_and_sidecar_restores_pre_state() -> None:
 def test_recon_mismatch_roundtrip_legacy_and_strict_state_json() -> None:
     core = _fresh_core()
     core.recon_mismatch = True
+    core.fault_halted = True
+    core.fault_reason = "TEST_FAULT"
     raw = core.dump_state()
     assert json.loads(raw)["recon_mismatch"] is True
-    assert RiskCore.load_state(raw).recon_mismatch is True
+    loaded = RiskCore.load_state(raw)
+    assert loaded.recon_mismatch is True
+    assert loaded.fault_halted is True
+    assert loaded.fault_reason == "TEST_FAULT"
 
     legacy = json.loads(raw)
     legacy.pop("recon_mismatch")
-    assert RiskCore.load_state(json.dumps(legacy)).recon_mismatch is False
+    legacy.pop("fault_halted")
+    legacy.pop("fault_reason")
+    legacy_loaded = RiskCore.load_state(json.dumps(legacy))
+    assert legacy_loaded.recon_mismatch is False
+    assert legacy_loaded.fault_halted is False
+    assert legacy_loaded.fault_reason is None
 
     for bad_value in (1, "true", None):
         bad = {**json.loads(raw), "recon_mismatch": bad_value}
@@ -2903,6 +2913,7 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
 
         restarted = SidecarEngine(state_path, audit_path)
         assert restarted.core.recon_mismatch is True
+        assert restarted.core.fault_halted is True
         code, payload = restarted.handle(
             "/snapshot", {"total_equity": 10000.0, "positions": []}, now=1003.0
         )
@@ -3418,6 +3429,307 @@ def test_cli_init_rejects_non_boolean_plan_flags() -> None:
         assert not state_path.exists()
 
 
+def test_sidecar_rejected_routes_preserve_runtime_state() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle(
+            "/snapshot",
+            {
+                "total_equity": 10000.0,
+                "positions": [
+                    {
+                        "strategy_id": "A",
+                        "asset": "BTC",
+                        "venue": "venue",
+                        "collateral": "USDC",
+                        "side": "long",
+                        "notional": 100.0,
+                    }
+                ],
+                "market_stress_mult": 1.5,
+            },
+            now=1001.0,
+        )
+        code, decision = engine.handle(
+            "/evaluate",
+            {
+                "intent": {
+                    "strategy_id": "A",
+                    "asset": "BTC",
+                    "venue": "venue",
+                    "collateral": "USDC",
+                    "side": "long",
+                    "desired_notional": 100.0,
+                }
+            },
+            now=1002.0,
+        )
+        assert code == 200 and decision["order_id"]
+        before = engine.core.snapshot_runtime_state()
+        rejected = [
+            ("/cancel", {"order_id": 123}),
+            ("/config", {"updates": {"min_s_price": "bad"}}),
+            ("/capital_flow", {"strategy_id": "missing", "delta_amount": -1.0}),
+            ("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}),
+            ("/seed_returns", {"asset": "BTC", "returns": [0.1, float("nan")]}),
+        ]
+        for route, body in rejected:
+            code, payload = engine.handle(route, body, now=1003.0)
+            assert code == 400, (route, payload)
+            after = engine.core.snapshot_runtime_state()
+            for key in (
+                "positions",
+                "in_flight",
+                "last_snapshot_ts",
+                "market_stress_mult",
+                "sleeves",
+                "vols",
+                "cfg",
+                "clock_high_water",
+            ):
+                assert after[key] == before[key], (route, key)
+            assert after["fault_halted"] is False
+
+
+def test_sidecar_concurrent_http_clock_is_lock_ordered() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        errors: list[BaseException] = []
+
+        def worker(worker_id: int) -> None:
+            try:
+                for _ in range(8):
+                    connection = http.client.HTTPConnection(host, port, timeout=3.0)
+                    connection.request("GET", "/health")
+                    response = connection.getresponse()
+                    assert response.status == 200
+                    response.read()
+                    connection.close()
+                    connection = http.client.HTTPConnection(host, port, timeout=3.0)
+                    body = json.dumps({"total_equity": 10000.0, "positions": []})
+                    connection.request(
+                        "POST",
+                        "/snapshot",
+                        body=body,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    response = connection.getresponse()
+                    assert response.status == 200
+                    response.read()
+                    connection.close()
+                    connection = http.client.HTTPConnection(host, port, timeout=3.0)
+                    intent = {
+                        "intent": {
+                            "strategy_id": "A",
+                            "asset": "BTC",
+                            "venue": "venue",
+                            "collateral": "USDC",
+                            "side": "long",
+                            "desired_notional": 10.0,
+                        }
+                    }
+                    connection.request(
+                        "POST",
+                        "/evaluate",
+                        body=json.dumps(intent),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    response = connection.getresponse()
+                    decision = json.loads(response.read())
+                    assert response.status == 200, decision
+                    connection.close()
+                    oid = decision.get("order_id")
+                    if oid and worker_id % 2:
+                        connection = http.client.HTTPConnection(host, port, timeout=3.0)
+                        connection.request(
+                            "POST",
+                            "/fill",
+                            body=json.dumps(
+                                {
+                                    "order_id": oid,
+                                    "strategy_id": "A",
+                                    "realized_pnl": 0.0,
+                                    "raw_return": 0.0,
+                                    "is_close": False,
+                                    "counts_for_canary": False,
+                                    "asset": "BTC",
+                                    "side": "long",
+                                }
+                            ),
+                            headers={"Content-Type": "application/json"},
+                        )
+                        response = connection.getresponse()
+                        assert response.status == 200
+                        response.read()
+                        connection.close()
+                    elif oid:
+                        connection = http.client.HTTPConnection(host, port, timeout=3.0)
+                        connection.request(
+                            "POST",
+                            "/cancel",
+                            body=json.dumps({"order_id": oid}),
+                            headers={"Content-Type": "application/json"},
+                        )
+                        response = connection.getresponse()
+                        assert response.status == 200
+                        response.read()
+                        connection.close()
+            except BaseException as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for worker_thread in workers:
+            worker_thread.start()
+        for worker_thread in workers:
+            worker_thread.join(timeout=20.0)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
+        assert not errors, errors
+        report = analyze_audit_log(Path(tmp) / "audit.jsonl")
+        assert report.chain_valid is True
+        assert report.clock_skew_rejects == 0
+        assert engine.core.recon_mismatch is False
+        assert engine.core.fault_halted is False
+
+
+def test_sticky_fault_halt_survives_snapshot_and_requires_ack() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        code, _ = engine.handle(
+            "/fill",
+            {"strategy_id": "A", "realized_pnl": float("nan"), "raw_return": 0.0},
+            now=1002.0,
+        )
+        assert code == 400
+        assert engine.core.fault_halted is True
+        code, _ = engine.handle(
+            "/snapshot", {"total_equity": 10000.0, "positions": []}, now=1003.0
+        )
+        assert code == 200
+        assert engine.core.fault_halted is True
+        intent = {
+            "strategy_id": "A",
+            "asset": "BTC",
+            "venue": "venue",
+            "collateral": "USDC",
+            "side": "long",
+            "desired_notional": 10.0,
+        }
+        code, decision = engine.handle("/evaluate", {"intent": intent}, now=1004.0)
+        assert code == 200
+        assert decision["reason"] == "FAULT_HALT_OPERATOR_RESET_REQUIRED"
+        code, decision = engine.handle(
+            "/evaluate", {"intent": {**intent, "reduce_only": True}}, now=1005.0
+        )
+        assert code == 200 and decision["action"] == "ALLOW"
+        code, _ = engine.handle("/acknowledge_fault", {"reason": ""}, now=1006.0)
+        assert code == 400
+        code, payload = engine.handle(
+            "/acknowledge_fault", {"reason": "operator reviewed ledger"}, now=1007.0
+        )
+        assert code == 200, payload
+        assert engine.core.fault_halted is False
+        code, decision = engine.handle("/evaluate", {"intent": intent}, now=1008.0)
+        assert code == 200
+        assert decision["reason"] != "FAULT_HALT_OPERATOR_RESET_REQUIRED"
+
+
+def test_risk_root_normalization_and_high_floor_ratio() -> None:
+    core = RiskCore(RiskConfig(initial_floor_ratio=0.99, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    assert core.sleeves["A"].in_canary is False
+    assert core._fault_keys("BTC", "venue", "USDC", ("ETH",)) == core._fault_keys(
+        "BTC", "venue", "USDC", ("root:ETH",)
+    )
+    assert "root:root:ETH" not in core._fault_keys("BTC", "venue", "USDC", ("root:ETH",))
+
+
+def test_price_capacity_handles_zero_hedge_alpha() -> None:
+    core = RiskCore(RiskConfig(hedge_alpha=0.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    decision = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), now=1001.0
+    )
+    assert decision.action in ("ALLOW", "RESIZE", "REJECT")
+
+
+def test_slippage_brake_uses_unstressed_volatility() -> None:
+    core = RiskCore(RiskConfig(vol_floor=0.04, max_slippage_vol_mult=0.5))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04}, market_stress_mult=3.0)
+    core.on_fill(
+        None,
+        "A",
+        0.0,
+        0.0,
+        1001.0,
+        expected_price=100.0,
+        actual_price=103.0,
+        asset="BTC",
+        side="long",
+        is_close=False,
+        counts_for_canary=False,
+    )
+    assert core.sleeves["A"].in_canary is True
+
+
+def test_pending_config_activates_before_loosening_decision() -> None:
+    cfg = RiskConfig(config_timelock_sec=100.0)
+    core = RiskCore(cfg)
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [])
+    assert core.request_config_update(replace(cfg, min_s_price=5.0), 1001.0).startswith(
+        "TIMELOCKED"
+    )
+    core.on_snapshot(1101.0, 10000.0, [])
+    assert core.cfg.min_s_price == 5.0
+    assert core.request_config_update(replace(core.cfg, min_s_price=6.0), 1101.0) == (
+        "APPLIED_IMMEDIATELY"
+    )
+
+
+def test_forensics_cli_exit_codes() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        valid = subprocess.run(
+            [sys.executable, "forensics.py", str(audit_path)],
+            capture_output=True,
+            text=True,
+        )
+        assert valid.returncode == 0, valid.stderr
+        audit_path.write_text(
+            audit_path.read_text(encoding="utf-8").replace("10000.0", "9000.0", 1),
+            encoding="utf-8",
+        )
+        tampered = subprocess.run(
+            [sys.executable, "forensics.py", str(audit_path)],
+            capture_output=True,
+            text=True,
+        )
+        assert tampered.returncode == 1, tampered.stdout
+
+
+def test_xray_caps_safe_fraction_without_losing_trades() -> None:
+    report = run_xray("all_positive", [0.01, 0.02, 0.015, 0.03, 0.012], num_trials=1)
+    assert report.safe_left_f <= 0.15
+    assert "NO_LOSING_TRADES_OBSERVED" in report.flags
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -3516,6 +3828,15 @@ def run_hardening_tests() -> None:
     test_paper_summary_includes_canary_fill_entries()
     test_reference_bot_short_exit_fee_uses_exit_notional()
     test_cli_init_rejects_non_boolean_plan_flags()
+    test_sidecar_rejected_routes_preserve_runtime_state()
+    test_sidecar_concurrent_http_clock_is_lock_ordered()
+    test_sticky_fault_halt_survives_snapshot_and_requires_ack()
+    test_risk_root_normalization_and_high_floor_ratio()
+    test_price_capacity_handles_zero_hedge_alpha()
+    test_slippage_brake_uses_unstressed_volatility()
+    test_pending_config_activates_before_loosening_decision()
+    test_forensics_cli_exit_codes()
+    test_xray_caps_safe_fraction_without_losing_trades()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 
