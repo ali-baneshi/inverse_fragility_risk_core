@@ -1286,8 +1286,14 @@ def stage5_replay(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", default=None, help="override results directory")
+    parser.add_argument("--clean", action="store_true", help="purge prior raw audit/state files first")
     args = parser.parse_args()
-    metrics = run(Path(args.out_dir) if args.out_dir else None)
+    results_dir = Path(args.out_dir) if args.out_dir else RESULTS_DIR
+    if args.clean and results_dir.exists():
+        for pattern in ("*.jsonl", "*_state.json"):
+            for stale in results_dir.glob(pattern):
+                stale.unlink()
+    metrics = run(results_dir)
     print(json.dumps(
         {
             "dataset": metrics["dataset"],

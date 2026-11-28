@@ -11,6 +11,8 @@ from pathlib import Path
 from forensics import analyze_audit_log
 from sidecar import SidecarEngine
 
+SUITE_COUNT = 11
+
 
 def _run_script(cmd: list[str], label: str) -> None:
     t0 = time.perf_counter()
@@ -56,7 +58,8 @@ def main() -> None:
     _run_script([py, "reference_bot.py"], "1-Year Dual-Sleeve Reference Bot")
     _check_sidecar_hash_chain()
     _run_script([py, "research/test_research.py"], "Path A Real-Data Research (offline)")
-    print("\nALL 10 VERIFICATION SUITES PASSED CLEANLY.")
+    _run_script([py, "test_hygiene.py"], "Repository Hygiene & Doc-Drift Gate")
+    print(f"\nALL {SUITE_COUNT} VERIFICATION SUITES PASSED CLEANLY.")
 
 
 if __name__ == "__main__":

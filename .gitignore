@@ -7,3 +7,12 @@ venv/
 .mypy_cache/
 .ruff_cache/
 .DS_Store
+
+# Runtime artifacts & bulky raw data (retention policy: only compact dated
+# summaries under reports/ are tracked; raw logs/data are ephemeral).
+live_run*/
+artifacts/
+research/data/*.json
+research/results/*.jsonl
+research/results/*_state.json
+research/results/path_a_summary.json

@@ -1433,6 +1433,10 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
     audit_path = out_dir / "audit.jsonl"
     ticks_path = out_dir / "ticks.jsonl"
     summary_path = out_dir / "live_run_summary.json"
+    if getattr(args, "clean", False):
+        for stale in (state_path, audit_path, ticks_path, summary_path, out_dir / "run.log"):
+            if stale.exists():
+                stale.unlink()
     if state_path.exists() or audit_path.exists() or ticks_path.exists():
         raise FileExistsError(
             f"{out_dir} already contains a paper run; choose a fresh --out-dir"
@@ -1682,6 +1686,7 @@ def main() -> None:
     parser.add_argument("--backoff-base-sec", type=float, default=0.5)
     parser.add_argument("--backoff-max-sec", type=float, default=8.0)
     parser.add_argument("--out-dir", default="artifacts/live_latest")
+    parser.add_argument("--clean", action="store_true", help="purge prior raw run files in --out-dir first")
     args = parser.parse_args()
     run_paper_session(args)
 

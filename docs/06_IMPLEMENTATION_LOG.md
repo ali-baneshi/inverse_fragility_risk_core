@@ -977,3 +977,36 @@ Results on the committed real dataset (honest, not tuned): neither sleeve passes
 Regressions added to `research/test_research.py`: last-bar carry exit, sample-std `t_stat` equal to the X-Ray formula, same-day Trend+Carry collision with `clock_skew_rejects == 0`, and a full 5-stage harness run on a deterministic synthetic fixture (deterministic `metrics_sha256`, valid chains, `clock_skew_rejects == 0`, `recon_halts == 0`, `seed_returns` present, plan wiring present, no absolute paths). The suite now runs fully offline without committed `research/data`.
 
 Verification: `python3 research/test_research.py` passed; `python3 run_all.py` all 10 suites; real-data `strategy_research.py` deterministic across two runs (`metrics_sha256` identical), all Stage 5 chains valid with `clock_skew_rejects=0`, `recon_halts=0`.
+
+---
+
+## 33. Post-Audit Phase 3 — Artifact Hygiene, Repo Bloat Cleanup & Offline CI
+
+| Field | Value |
+| Local time | 2026-11-28T14:30:00+0330 |
+| UTC time | 2026-11-28T11:00:00Z |
+| Checkpoint | `chore(repo): purge raw artifacts, add retention policy and hygiene gate` |
+
+Repository bloat: the tracked tree was ~12 MB, of which >95% was raw historical JSONs and multi-run live logs. Removed from git and the working tree: `live_run/`, `live_run_v2/`, `live_run_v3/`, `live_run_v4/`, `research/data/*.json`, `research/results/*.jsonl`, `research/results/*_state.json`, `research/results/path_a_summary.json`, and all `__pycache__/`. Tracked size after cleanup: **663,903 bytes across 34 files** (was 12,537,505 bytes).
+
+Historical live evidence retained as compact metrics (forensics re-verified before deletion; all chains valid, `clock_skew_rejects=0`, `recon_halts=0`):
+
+| Run | Duration s | Ticks | Evals | s_struct n | Trades | Net PnL | Ledger gap | Head (12) |
+|-----|-----------:|------:|------:|-----------:|-------:|--------:|-----------:|-----------|
+| live_run | 901.9 | 448 | 6 | 6 | 3 | −11.67 | n/a | a419a72e08b1 |
+| live_run_v2 | 902.0 | 429 | 12 | 11 | 6 | −21.09 | 0.0 | 209034627b25 |
+| live_run_v3 | 900.5 | 451 | 8 | 8 | 4 | −12.76 | 0.0 | d06101128d97 |
+| live_run_v4 | 1801.6 | 781 | 28 | 28 | 14 | −51.94 | 0.0 | 63b4cac37455 |
+
+Retention policy and tooling:
+
+- `.gitignore` now ignores `live_run*/`, `artifacts/`, `research/data/*.json`, `research/results/*.jsonl`, `research/results/*_state.json`, and the old results summary.
+- `research/fetch_public_data.py --clean` purges raw dataset JSONs before fetching.
+- `research/strategy_research.py --clean` purges prior raw audit/state files before running.
+- `hyperliquid_paper.py --clean` purges prior raw run files in `--out-dir` before running.
+- `reports/` holds only compact, dated, verified summaries (< 25 KB, no absolute paths).
+- `research/test_research.py` now runs the full 5-stage harness on a deterministic synthetic fixture, so `run_all.py` is 100% offline with zero committed data files.
+
+New `test_hygiene.py` wired into `run_all.py` (now **11 suites**) enforces: no tracked file > 250 KB; no tracked `ticks.jsonl`/`audit.jsonl` or `__pycache__`; no home-directory absolute paths in tracked JSON/Markdown; tracked working-tree size < 1 MB; and the suite count quoted in `docs/05` matches `run_all.SUITE_COUNT`.
+
+Verification: `python3 run_all.py` -> all 11 suites passed; `python3 test_hygiene.py` -> `HYGIENE PASSED (tracked size 663903 bytes across 34 files)`.

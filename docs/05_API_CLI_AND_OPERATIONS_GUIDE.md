@@ -23,7 +23,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer with populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks | Verification |
 | `test_hardening.py` | Focused fail-closed, audit-chain, slippage, and paper-fill regressions | Verification |
 | `test_fault_injection.py` | Deterministic offline drills for cap binding, reconciliation drift, Canary probation, stale actions, frozen books, and tamper detection | Verification |
-| `run_all.py` | Single-command CI runner executing all 9 verification suites | Verification |
+| `run_all.py` | Single-command CI runner executing all 11 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
 | `docs/01..05_*.md` | Full English documentation suite | Documentation |
