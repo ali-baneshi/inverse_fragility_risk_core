@@ -221,6 +221,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             "/fill",
                             {
                                 "order_id": dec["order_id"],
+                                "filled_notional": dec["approved_notional"],
                                 "strategy_id": "trend_convex",
                                 "realized_pnl": -entry_fee,
                                 "raw_return": 0.0,
@@ -319,6 +320,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                         "/fill",
                         {
                             "order_id": dec["order_id"],
+                            "filled_notional": carry_notional,
                             "strategy_id": "carry_concave",
                             "realized_pnl": -entry_fee,
                             "raw_return": 0.0,

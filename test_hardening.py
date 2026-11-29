@@ -817,6 +817,7 @@ def test_sidecar_stress_passthrough_and_fill_audit() -> None:
             "/fill",
             {
                 "order_id": decision["order_id"],
+                "filled_notional": decision["approved_notional"] * 1.001,
                 "strategy_id": "A",
                 "realized_pnl": -0.5,
                 "raw_return": 0.0,
@@ -2095,6 +2096,7 @@ def test_entry_fill_is_counted_before_next_snapshot() -> None:
     assert first.action == "ALLOW" and first.approved_notional == 3000.0
     core.on_fill(
         first.order_id, "A", 0.0, 0.0, 1002.0,
+        filled_notional=3000.0,
         expected_price=100.0, actual_price=100.0, asset="BTC", side="long",
         is_close=False, counts_for_canary=False,
     )
@@ -2116,6 +2118,7 @@ def test_entry_fill_is_counted_before_next_snapshot() -> None:
     assert a.action == "ALLOW" and a.approved_notional == 3000.0
     core.on_fill(
         a.order_id, "A", 0.0, 0.0, 2002.0,
+        filled_notional=3000.0,
         expected_price=100.0, actual_price=100.0, asset="BTC", side="long",
         is_close=False, counts_for_canary=False,
     )
@@ -3732,6 +3735,7 @@ def test_sidecar_concurrent_http_clock_is_lock_ordered() -> None:
                             body=json.dumps(
                                 {
                                     "order_id": oid,
+                                    "filled_notional": decision["approved_notional"],
                                     "strategy_id": "A",
                                     "realized_pnl": 0.0,
                                     "raw_return": 0.0,
@@ -4235,6 +4239,7 @@ def test_in_flight_survives_dump_and_load() -> None:
     reborn.on_snapshot(1002.0, 10000.0, [], {"BTC": 0.04})
     reborn.on_fill(
         decision.order_id, "A", realized_pnl=1.0, raw_return=0.01, timestamp=1002.0,
+        filled_notional=decision.approved_notional,
         is_close=False, counts_for_canary=False,
     )
     assert decision.order_id not in reborn.in_flight

@@ -6,7 +6,7 @@ import copy
 import json
 import math
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
@@ -539,6 +539,7 @@ class RiskCore:
         counts_for_canary: bool = True,
         released_unrealized_pnl: Optional[float] = None,
         trade_realized_pnl: Optional[float] = None,
+        filled_notional: Optional[float] = None,
     ) -> None:
         """Release an in-flight reservation and update the realized sleeve ledger.
 
@@ -562,6 +563,10 @@ class RiskCore:
         ``trade_realized_pnl`` is the completed trade's net PnL, including
         earlier fills, fees, and funding. When supplied, its sign is checked
         against ``raw_return`` instead of the final fill's PnL.
+
+        ``filled_notional`` is required for a reservation-backed opening fill.
+        It is the actual executed quantity times its execution price. Settle
+        the reservation only after any unfilled remainder is no longer live.
         """
         try:
             _require_text(strategy_id, "strategy_id")
@@ -611,6 +616,13 @@ class RiskCore:
                     raise ValueError("Fill strategy_id does not match the in-flight order")
                 if asset is not None and in_flight_position.asset != asset:
                     raise ValueError("Fill asset does not match the in-flight order")
+
+            if not is_close and in_flight_position is not None:
+                filled_notional = _require_finite(filled_notional, "filled_notional")
+                if filled_notional <= 0.0:
+                    raise ValueError("filled_notional must be positive")
+            elif filled_notional is not None:
+                raise ValueError("filled_notional requires a reservation-backed opening fill")
 
             inferred_side = in_flight_position.side if in_flight_position is not None else None
             if side is not None:
@@ -703,7 +715,10 @@ class RiskCore:
         # of entries could then each be sized against an empty book and breach
         # S_price / S_struct.  The next snapshot replaces this list wholesale.
         if not is_close and in_flight_position is not None:
-            self.positions.append(in_flight_position)
+            self.positions.append(replace(
+                in_flight_position,
+                notional=max(in_flight_position.notional, filled_notional),
+            ))
 
         heartbeat = self.last_snapshot_ts if self.last_snapshot_ts is not None else timestamp
         # Fail-safe asymmetry: entering/restarting Canary must never be backdated

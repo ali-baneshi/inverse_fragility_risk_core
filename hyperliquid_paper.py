@@ -698,6 +698,7 @@ def _apply_entry(
             "raw_return": 0.0,
             "expected_price": decision_mid,
             "actual_price": fill.price,
+            "filled_notional": fill.notional,
             "asset": coin,
             "side": side,
             "is_close": False,

@@ -846,6 +846,7 @@ def _replay(
                         "/fill",
                         {
                             "order_id": decision["order_id"],
+                            "filled_notional": approved,
                             "strategy_id": sid,
                             "realized_pnl": realized,
                             "raw_return": 0.0,

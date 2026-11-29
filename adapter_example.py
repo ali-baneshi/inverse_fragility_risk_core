@@ -30,7 +30,8 @@ class GuardedExchange:
     This example assumes `create_order` returns a complete fill. Exchange integrations may raise
     `ExchangeOrderRejectedError` only when they know the order was not executed. All other order
     submission exceptions require reconciliation. Production adapters must handle partial fills,
-    order-status polling, cancel/replace, and reconciliation before calling `on_fill`.
+    order-status polling, cancel/replace, and reconciliation before calling `on_fill`, and ensure
+    that no unfilled order remainder is live when releasing its reservation.
     """
 
     def __init__(
@@ -163,6 +164,7 @@ class GuardedExchange:
                     fill.get("released_unrealized_pnl") if reduce_only else None
                 ),
                 trade_realized_pnl=fill.get("trade_realized_pnl"),
+                filled_notional=qty * float(fill["fill_price"]) if not reduce_only else None,
             )
         except Exception as exc:
             # The exchange already filled but the core could not record it.
@@ -222,7 +224,7 @@ def _demo() -> None:
     core, raw_ex, safe_ex = fresh()
     res1 = safe_ex.create_order("BTC", "long", desired_notional=8000.0, expected_price=100000.0, now=5001.0)
     assert res1["decision"].action == "RESIZE" and res1["decision"].approved_notional == 3000.0
-    assert [p.notional for p in core.positions] == [3000.0], "filled entry must be tracked immediately"
+    assert math.isclose(core.positions[0].notional, 3003.0), "filled entry must be tracked immediately"
     print(f"[1] Oversized BTC order  -> auto-resized to ${res1['decision'].approved_notional:.2f} before exchange call")
 
     # 2. Ambiguous transport failure keeps the reservation and halts new risk.
@@ -247,7 +249,7 @@ def _demo() -> None:
     raw_ex.slippage_pct = 0.04
     safe_ex.create_order("BTC", "long", desired_notional=1000.0, expected_price=100000.0, now=5001.0)
     assert core.sleeves["trend_A"].in_canary is True
-    assert [p.notional for p in core.positions] == [1000.0]
+    assert math.isclose(core.positions[0].notional, 1040.0)
     try:
         safe_ex.create_order("BTC", "long", desired_notional=2000.0, expected_price=100000.0, now=5002.0)
         raise AssertionError("canary over-cap entry should have been rejected")

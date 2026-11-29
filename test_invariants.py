@@ -272,6 +272,7 @@ class _Fuzzer:
             timestamp=self.now,
             expected_price=expected,
             actual_price=actual,
+            filled_notional=order["notional"] * actual / expected,
             asset=order["asset"],
             side=order["side"],
             is_close=False,

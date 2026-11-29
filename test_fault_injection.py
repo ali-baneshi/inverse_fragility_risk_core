@@ -157,6 +157,7 @@ def drill_canary_probation(tmp: str) -> None:
         "/fill",
         {
             "order_id": entry["order_id"],
+            "filled_notional": entry["approved_notional"] * 1.05,
             "strategy_id": "A",
             "realized_pnl": -0.5,
             "raw_return": 0.0,
@@ -385,6 +386,7 @@ def drill_forensics_chain(tmp: str) -> None:
         "/fill",
         {
             "order_id": entry["order_id"],
+            "filled_notional": entry["approved_notional"],
             "strategy_id": "A",
             "realized_pnl": 12.5,
             "raw_return": 0.01,

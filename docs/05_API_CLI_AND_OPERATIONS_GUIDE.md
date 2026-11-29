@@ -174,8 +174,10 @@ if sweep > 0:
 core.validate_intent(TradeIntent(...))  # raises ValueError on malformed input
 ```
 
-Contract notes for the frozen `v0.2.4` core:
+Contract notes for the current core, including post-`v0.2.4` fixes:
 
+- Reservation-backed opening fills require `filled_notional`, the actual executed quantity multiplied by its execution price. This is an interface change: omitted, non-finite, or non-positive values halt the core and leave the reservation unsettled. Supply it to `RiskCore.on_fill` or `/fill`; do not supply it for closes or reservation-free funding cashflows. Settle the reservation only when any unfilled remainder is no longer live. Until the next snapshot, the recorded position uses the greater of the reservation and the executed notional.
+- Execution notional records the opening fill, not subsequent market-price changes. Supply timely authoritative position snapshots to keep all exposure marks current. Slippage can cause an already executed fill to exceed a limit; the gate accounts for it when evaluating later orders, but cannot reverse the fill.
 - `total_equity` between snapshots is conservative: `sum(equity + min(0.0, unrealized_pnl))`. Unrealized losses shrink capacity immediately; unconfirmed unrealized gains never inflate it. Reconciliation inside `on_snapshot` still compares the exact marked ledger against confirmed equity.
 - Entering or restarting Canary uses `max(last_snapshot_ts, fill_timestamp)`, so an old heartbeat can never backdate `canary_entered_at` and collapse the wall-time unlock gate to seconds.
 - `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
