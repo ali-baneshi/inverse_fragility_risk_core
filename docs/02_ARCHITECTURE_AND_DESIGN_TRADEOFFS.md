@@ -52,6 +52,8 @@ $$\sigma_{\text{eff}}(a, H) = \max\big(\sigma_{\text{fast}},\; \sigma_{\text{slo
 - $H$: Expected holding horizon in days (scales risk smoothly across intraday vs. multi-day swing horizons).
 - $M_{\text{stress}} \ge 1.0$: Optional external market-fragility multiplier (default `1.0`; e.g., populated by `market_stress.py`).
 
+Volatility estimates use stripped, uppercased asset identities, matching structural asset identity. Snapshot return maps reject duplicate canonical identities. Legacy state aliases are merged at load by taking the maximum of each fast and slow estimate; this may temporarily restrict sizing but avoids discarding a higher stored estimate.
+
 ### 3.2 Portfolio $1\sigma$ Dollar Volatility (Zero Covariance Matrix)
 $$V_{\text{long}} = \sum_{i \in \text{Long}} N_i\,\sigma_{\text{eff}}(a_i, H_i), \qquad V_{\text{short}} = \sum_{j \in \text{Short}} N_j\,\sigma_{\text{eff}}(a_j, H_j)$$
 $$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot \min(V_{\text{long}}, V_{\text{short}}) \qquad (\alpha = 0.25)$$

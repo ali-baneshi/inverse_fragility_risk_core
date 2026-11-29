@@ -465,6 +465,7 @@ class SidecarEngine:
                     returns = body["returns"]
                     pre_state = self.core.snapshot_runtime_state()
                     self.core.observe_returns(asset, returns)
+                    vol_state = self.core.get_vol_state(asset)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         "seed_returns_rejected",
@@ -477,16 +478,16 @@ class SidecarEngine:
                     {
                         "asset": asset,
                         "n_returns": len(returns),
-                        "sigma_fast": self.core.vols[asset].sigma_fast,
-                        "sigma_slow": self.core.vols[asset].sigma_slow,
+                        "sigma_fast": vol_state.sigma_fast,
+                        "sigma_slow": vol_state.sigma_slow,
                     },
                 )
                 if code != 200:
                     return code, error
                 return 200, {
                     "ok": True,
-                    "sigma_fast": self.core.vols[asset].sigma_fast,
-                    "sigma_slow": self.core.vols[asset].sigma_slow,
+                    "sigma_fast": vol_state.sigma_fast,
+                    "sigma_slow": vol_state.sigma_slow,
                 }
 
             if route == "/snapshot":

@@ -1081,7 +1081,7 @@ class PaperSession:
             down_shock = abs(book.mid / self.intraday_peak_mid - 1.0)
             up_shock = abs(book.mid / self.intraday_trough_mid - 1.0)
             shock = max(down_shock, up_shock)
-            vol_state = self.engine.core.vols.get(self.cfg.coin)
+            vol_state = self.engine.core.get_vol_state(self.cfg.coin)
             if vol_state is not None:
                 current_sigma = max(
                     vol_state.sigma_fast,
@@ -1882,8 +1882,8 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
             "candle_latency_ms": round(candle_latency_ms, 3),
             "seed_via": "sidecar /seed_returns",
             "exchange_status": status,
-            "sigma_fast": round(engine.core.vols[args.coin].sigma_fast, 10),
-            "sigma_slow": round(engine.core.vols[args.coin].sigma_slow, 10),
+            "sigma_fast": round(engine.core.get_vol_state(args.coin).sigma_fast, 10),
+            "sigma_slow": round(engine.core.get_vol_state(args.coin).sigma_slow, 10),
         },
         "config": asdict(engine.core.cfg),
         "paper_assumptions": {

@@ -404,13 +404,18 @@ class RiskCore:
         self.mark_fault(reason)
         raise ValueError(message)
 
+    def get_vol_state(self, asset: str) -> Optional[VolState]:
+        """Return the volatility estimate for the canonical asset identity."""
+        return self.vols.get(_canonical_asset(asset))
+
     def sigma_eff(self, asset: str, horizon_days: float = 1.0) -> float:
-        v = self.vols.get(asset)
+        v = self.get_vol_state(asset)
         daily = max(v.sigma_fast, v.sigma_slow, self.cfg.vol_floor) if v else max(0.05, self.cfg.vol_floor)
         return daily * self.market_stress_mult * math.sqrt(max(horizon_days, 1e-4))
 
     def _observe_return(self, asset: str, daily_return: float) -> None:
         obs = abs(_require_finite(daily_return, f"asset_daily_returns[{asset}]"))
+        asset = _canonical_asset(asset)
         if asset not in self.vols:
             base = max(obs, self.cfg.vol_floor)
             self.vols[asset] = VolState(sigma_fast=base, sigma_slow=base)
@@ -464,8 +469,12 @@ class RiskCore:
             if asset_daily_returns is not None:
                 if not isinstance(asset_daily_returns, dict):
                     raise ValueError("asset_daily_returns must be a dictionary")
+                canonical_assets = set()
                 for asset, ret in asset_daily_returns.items():
-                    _require_text(asset, "asset_daily_returns key")
+                    canonical_asset = _canonical_asset(asset)
+                    if canonical_asset in canonical_assets:
+                        raise ValueError("asset_daily_returns contains duplicate asset identities")
+                    canonical_assets.add(canonical_asset)
                     _require_finite(ret, f"asset_daily_returns[{asset}]")
             if sleeve_unrealized_pnl is not None:
                 if not isinstance(sleeve_unrealized_pnl, dict):
@@ -729,7 +738,7 @@ class RiskCore:
         if expected_price is not None and actual_price is not None and side is not None:
             adverse = actual_price > expected_price if side == "long" else actual_price < expected_price
             slip = abs(actual_price - expected_price) / expected_price if adverse else 0.0
-            v = self.vols.get(asset) if asset else None
+            v = self.get_vol_state(asset) if asset else None
             ref_vol = (
                 max(v.sigma_fast, v.sigma_slow, self.cfg.vol_floor)
                 if v is not None
@@ -1082,7 +1091,7 @@ class RiskCore:
                 sleeves[strategy_id] = sleeve
             vols: Dict[str, VolState] = {}
             for asset, raw_vol in data["vols"].items():
-                _require_text(asset, "state volatility key")
+                canonical_asset = _canonical_asset(asset)
                 if not isinstance(raw_vol, dict):
                     raise ValueError("state volatility entries must be JSON objects")
                 vol = VolState(**raw_vol)
@@ -1090,7 +1099,12 @@ class RiskCore:
                 _require_finite(vol.sigma_slow, "vol.sigma_slow")
                 if vol.sigma_fast < 0.0 or vol.sigma_slow < 0.0:
                     raise ValueError("volatility values must be non-negative")
-                vols[asset] = vol
+                existing = vols.get(canonical_asset)
+                if existing is None:
+                    vols[canonical_asset] = vol
+                else:
+                    existing.sigma_fast = max(existing.sigma_fast, vol.sigma_fast)
+                    existing.sigma_slow = max(existing.sigma_slow, vol.sigma_slow)
             core.sleeves = sleeves
             core.vols = vols
             raw_in_flight = data.get("in_flight", {})
