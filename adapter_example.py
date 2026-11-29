@@ -17,14 +17,20 @@ class RiskRejectedError(RuntimeError):
         self.decision = decision
 
 
+class ExchangeOrderRejectedError(RuntimeError):
+    """The exchange definitively rejected an order without executing it."""
+
+
 class GuardedExchange:
     """
     Drop-in wrapper around any CCXT-style exchange client (`fetch_balance`, `fetch_positions`, `create_order`).
     Zero strategy rewrites: intercepts orders Ex-Ante, resizes/blocks safely, cleans up In-Flight on errors,
     and feeds realized slippage directly into RiskCore's Reality-Gap brake.
 
-    This example assumes `create_order` returns a complete fill. Production adapters must handle
-    partial fills, order-status polling, cancel/replace, and reconciliation before calling `on_fill`.
+    This example assumes `create_order` returns a complete fill. Exchange integrations may raise
+    `ExchangeOrderRejectedError` only when they know the order was not executed. All other order
+    submission exceptions require reconciliation. Production adapters must handle partial fills,
+    order-status polling, cancel/replace, and reconciliation before calling `on_fill`.
     """
 
     def __init__(
@@ -120,17 +126,14 @@ class GuardedExchange:
             fill = self.exchange.create_order(
                 asset=asset, side=side, qty=qty, expected_price=expected_price, reduce_only=reduce_only
             )
-        except (TimeoutError, ConnectionError) as exc:
-            # Ambiguous transport failure: the venue may have filled.  Keep the
-            # reservation and halt new risk until an operator reconciles.
+        except ExchangeOrderRejectedError:
+            if decision.order_id:
+                self.core.on_cancel(decision.order_id)
+            raise
+        except Exception as exc:
             self.core.mark_fault(
                 f"AMBIGUOUS_TRANSPORT_{type(exc).__name__}:{asset}:{side}"
             )
-            raise
-        except Exception:
-            # Definite pre-submission / venue rejection: release the reservation.
-            if decision.order_id:
-                self.core.on_cancel(decision.order_id)
             raise
 
         try:
