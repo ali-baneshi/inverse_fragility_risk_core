@@ -22,8 +22,8 @@ from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from xray import run_xray
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    """Write state through a same-directory temp file and atomic replace."""
+def _atomic_write(path: Path, text: str, *, create_only: bool = False) -> None:
+    """Write through a same-directory temp file and publish atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     try:
@@ -31,7 +31,16 @@ def _atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
+        if create_only:
+            try:
+                os.link(tmp_name, path)
+            except FileExistsError as exc:
+                raise FileExistsError(
+                    f"state already exists: {path}; choose a new --state path"
+                ) from exc
+            os.unlink(tmp_name)
+        else:
+            os.replace(tmp_name, path)
         dir_fd = os.open(path.parent, os.O_RDONLY)
         try:
             os.fsync(dir_fd)
@@ -156,7 +165,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         if start_canary:
             core.start_canary(sid, now)
 
-    _atomic_write(Path(args.state), core.dump_state())
+    _atomic_write(Path(args.state), core.dump_state(), create_only=True)
     print(f"Initialized RiskCore state at {args.state} with {len(core.sleeves)} sleeve(s).")
 
 

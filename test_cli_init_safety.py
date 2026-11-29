@@ -1,0 +1,140 @@
+"""Regression tests for create-only CLI state initialization."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import cli
+from risk_core import RiskCore
+from sidecar import SidecarEngine
+
+
+CLI = Path(__file__).resolve().parent / "cli.py"
+
+
+class CliInitSafetyTests(unittest.TestCase):
+    def command(self, state):
+        return [sys.executable, str(CLI), "init", "--state", str(state),
+                "--sleeve", "A:10000", "--now", "1000"]
+
+    def run_init(self, state):
+        return subprocess.run(self.command(state), capture_output=True, text=True)
+
+    def test_existing_halted_state_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            core = RiskCore()
+            core.register_sleeve("A", 10000.0)
+            core.start_canary("A", 1000.0)
+            core.mark_fault("operator reconciliation required")
+            original = core.dump_state().encode()
+            state.write_bytes(original)
+
+            result = self.run_init(state)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("state already exists", result.stderr)
+            self.assertEqual(state.read_bytes(), original)
+            restored = RiskCore.load_state(state.read_text())
+            self.assertTrue(restored.fault_halted)
+            self.assertTrue(restored.sleeves["A"].in_canary)
+            self.assertEqual(list(Path(tmp).iterdir()), [state])
+
+    def test_new_state_can_be_initialized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "nested" / "state.json"
+            result = self.run_init(state)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            restored = RiskCore.load_state(state.read_text())
+            self.assertEqual(restored.sleeves["A"].equity, 10000.0)
+            self.assertEqual(list(state.parent.iterdir()), [state])
+
+    def test_existing_sidecar_state_and_audit_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, audit = Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"
+            engine = SidecarEngine(state, audit, clock=lambda: 1000.0)
+            engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+            engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
+            _, decision = engine.handle("/evaluate", {"intent": {
+                "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+                "side": "long", "desired_notional": 1000.0,
+            }}, now=1000.0)
+            engine.mark_fault("operator reconciliation required", now=1000.0)
+            original_state, original_audit = state.read_bytes(), audit.read_bytes()
+
+            result = self.run_init(state)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(state.read_bytes(), original_state)
+            self.assertEqual(audit.read_bytes(), original_audit)
+            restarted = SidecarEngine(state, audit, clock=lambda: 1000.0)
+            self.assertIsNone(restarted.startup_integrity_halt)
+            self.assertTrue(restarted.core.fault_halted)
+            self.assertIn(decision["order_id"], restarted.core.in_flight)
+
+    def test_malformed_file_and_symlinks_are_not_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            malformed = root / "malformed.json"
+            malformed.write_text("not JSON")
+            self.assertNotEqual(self.run_init(malformed).returncode, 0)
+            self.assertEqual(malformed.read_text(), "not JSON")
+
+            for name, target in (("live", malformed), ("dangling", root / "missing.json")):
+                with self.subTest(name=name):
+                    link = root / name
+                    link.symlink_to(target)
+                    self.assertNotEqual(self.run_init(link).returncode, 0)
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(os.readlink(link), str(target))
+            self.assertFalse((root / "missing.json").exists())
+            self.assertEqual(malformed.read_text(), "not JSON")
+            self.assertEqual({path.name for path in root.iterdir()}, {"malformed.json", "live", "dangling"})
+
+            directory = root / "existing-directory"
+            directory.mkdir()
+            self.assertNotEqual(self.run_init(directory).returncode, 0)
+            self.assertTrue(directory.is_dir())
+
+    def test_concurrent_initializers_publish_exactly_one_complete_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            processes = [subprocess.Popen(self.command(state), stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, text=True) for _ in range(4)]
+            outputs = [process.communicate(timeout=15) for process in processes]
+            self.assertEqual(sorted(process.returncode for process in processes), [0, 2, 2, 2], outputs)
+            self.assertEqual(json.loads(state.read_text())["sleeves"]["A"]["equity"], 10000.0)
+            self.assertEqual(list(Path(tmp).iterdir()), [state])
+
+    def test_publish_failure_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            with patch("cli.os.link", side_effect=OSError("link failed")):
+                with self.assertRaisesRegex(OSError, "link failed"):
+                    cli._atomic_write(state, "{}", create_only=True)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_directory_sync_failure_keeps_published_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            original_fsync = os.fsync
+            calls = []
+
+            def fail_directory_sync(fd):
+                calls.append(fd)
+                if len(calls) == 2:
+                    raise OSError("directory sync failed")
+                original_fsync(fd)
+
+            with patch("cli.os.fsync", side_effect=fail_directory_sync):
+                with self.assertRaisesRegex(OSError, "directory sync failed"):
+                    cli._atomic_write(state, '{"complete": true}', create_only=True)
+            self.assertEqual(json.loads(state.read_text()), {"complete": True})
+            self.assertEqual(list(Path(tmp).iterdir()), [state])
+
+
+if __name__ == "__main__":
+    unittest.main()
