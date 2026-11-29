@@ -42,7 +42,7 @@ class CliInitSafetyTests(unittest.TestCase):
             restored = RiskCore.load_state(state.read_text())
             self.assertTrue(restored.fault_halted)
             self.assertTrue(restored.sleeves["A"].in_canary)
-            self.assertEqual(list(Path(tmp).iterdir()), [state])
+            self.assertEqual(set(Path(tmp).iterdir()), {state, state.with_name(state.name + ".lock")})
 
     def test_new_state_can_be_initialized(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,7 +51,7 @@ class CliInitSafetyTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             restored = RiskCore.load_state(state.read_text())
             self.assertEqual(restored.sleeves["A"].equity, 10000.0)
-            self.assertEqual(list(state.parent.iterdir()), [state])
+            self.assertEqual(set(state.parent.iterdir()), {state, state.with_name(state.name + ".lock")})
 
     def test_existing_sidecar_state_and_audit_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,10 +70,12 @@ class CliInitSafetyTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(state.read_bytes(), original_state)
             self.assertEqual(audit.read_bytes(), original_audit)
+            engine.close()
             restarted = SidecarEngine(state, audit, clock=lambda: 1000.0)
             self.assertIsNone(restarted.startup_integrity_halt)
             self.assertTrue(restarted.core.fault_halted)
             self.assertIn(decision["order_id"], restarted.core.in_flight)
+            restarted.close()
 
     def test_malformed_file_and_symlinks_are_not_replaced(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,7 +94,7 @@ class CliInitSafetyTests(unittest.TestCase):
                     self.assertEqual(os.readlink(link), str(target))
             self.assertFalse((root / "missing.json").exists())
             self.assertEqual(malformed.read_text(), "not JSON")
-            self.assertEqual({path.name for path in root.iterdir()}, {"malformed.json", "live", "dangling"})
+            self.assertEqual({path.name for path in root.iterdir()}, {"malformed.json", "malformed.json.lock", "missing.json.lock", "live", "dangling"})
 
             directory = root / "existing-directory"
             directory.mkdir()
@@ -107,7 +109,7 @@ class CliInitSafetyTests(unittest.TestCase):
             outputs = [process.communicate(timeout=15) for process in processes]
             self.assertEqual(sorted(process.returncode for process in processes), [0, 2, 2, 2], outputs)
             self.assertEqual(json.loads(state.read_text())["sleeves"]["A"]["equity"], 10000.0)
-            self.assertEqual(list(Path(tmp).iterdir()), [state])
+            self.assertEqual(set(Path(tmp).iterdir()), {state, state.with_name(state.name + ".lock")})
 
     def test_publish_failure_removes_temporary_file(self):
         with tempfile.TemporaryDirectory() as tmp:

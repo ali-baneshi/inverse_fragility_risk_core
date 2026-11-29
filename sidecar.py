@@ -12,6 +12,7 @@ import socket
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log
+from file_ownership import acquire_file_ownership
 from json_utils import json_safe as _json_safe
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 
@@ -114,8 +116,43 @@ class SidecarEngine:
         *,
         config: Optional[RiskConfig] = None,
         clock: Optional[Callable[[], float]] = None,
+        _ownership: Optional[ExitStack] = None,
     ) -> None:
+        state_path = Path(state_path).resolve()
+        audit_path = Path(audit_path).resolve() if audit_path is not None else None
+        if audit_path is not None and state_path == audit_path:
+            raise ValueError("state and audit paths must be different")
         self.lock = threading.Lock()
+        self._ownership = _ownership if _ownership is not None else acquire_file_ownership(
+            [state_path, audit_path] if audit_path is not None else [state_path]
+        )
+        self._closed = False
+        try:
+            self._initialize(state_path, audit_path, config=config, clock=clock)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        with self.lock:
+            if not self._closed:
+                self._closed = True
+                self._ownership.close()
+
+    def __enter__(self) -> "SidecarEngine":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        self.close()
+
+    def _initialize(
+        self,
+        state_path: Path,
+        audit_path: Optional[Path] = None,
+        *,
+        config: Optional[RiskConfig] = None,
+        clock: Optional[Callable[[], float]] = None,
+    ) -> None:
         self.state_path = state_path
         self.audit_path = audit_path
         self.clock = clock if clock is not None else LocalMonotonicClock()
@@ -275,6 +312,8 @@ class SidecarEngine:
         """Audit a request whose JSON body could not be parsed."""
         event = route.strip("/").replace("/", "_") + "_rejected"
         with self.lock:
+            if self._closed:
+                return 503, {"error": "sidecar engine is closed"}
             if self.startup_integrity_halt is not None:
                 return 503, {
                     "error": "startup integrity halt",
@@ -291,6 +330,8 @@ class SidecarEngine:
     ) -> Tuple[int, Dict[str, Any]]:
         """Audited sticky fault transition for adapters and paper runners."""
         with self.lock:
+            if self._closed:
+                return 503, {"error": "sidecar engine is closed"}
             if self.startup_integrity_halt is not None:
                 return 503, {
                     "error": "startup integrity halt",
@@ -331,6 +372,8 @@ class SidecarEngine:
             return self.reject_malformed(route, "request body must be a JSON object")
 
         with self.lock:
+            if self._closed:
+                return 503, {"error": "sidecar engine is closed"}
             if self.startup_integrity_halt is not None and route != "/health":
                 return 503, {
                     "error": "startup integrity halt",
@@ -901,19 +944,19 @@ def main() -> None:
             flush=True,
         )
 
-    engine = SidecarEngine(Path(args.state), Path(args.audit) if args.audit else None)
-    server = BoundedThreadingHTTPServer(
-        (args.host, args.port),
-        make_handler(engine, auth),
-        max_workers=args.max_workers,
-    )
-    print(f"RiskCore Sidecar listening on http://{args.host}:{args.port} (state={args.state}, audit={args.audit})")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    with SidecarEngine(Path(args.state), Path(args.audit) if args.audit else None) as engine:
+        server = BoundedThreadingHTTPServer(
+            (args.host, args.port),
+            make_handler(engine, auth),
+            max_workers=args.max_workers,
+        )
+        print(f"RiskCore Sidecar listening on http://{args.host}:{args.port} (state={args.state}, audit={args.audit})")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
 
 
 if __name__ == "__main__":

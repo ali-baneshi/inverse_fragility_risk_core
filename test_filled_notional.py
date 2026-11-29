@@ -108,6 +108,7 @@ class FilledNotionalTests(unittest.TestCase):
             }, now=1000.0)
             self.assertEqual(code, 200)
             self.assertEqual(engine.core.sleeves["A"].equity, 10001.0)
+            engine.close()
 
     def test_missing_sidecar_notional_persists_fault_and_reservation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,10 +125,12 @@ class FilledNotionalTests(unittest.TestCase):
                 "raw_return": 0.0, "is_close": False, "counts_for_canary": False,
             }, now=1000.0)
             self.assertEqual(code, 400)
+            engine.close()
             restarted = SidecarEngine(state_path, audit_path, clock=lambda: 1000.0)
             self.assertTrue(restarted.core.fault_halted)
             self.assertIn(decision["order_id"], restarted.core.in_flight)
             self.assertEqual(restarted.core.sleeves["A"].equity, 10000.0)
+            restarted.close()
 
 
 if __name__ == "__main__":

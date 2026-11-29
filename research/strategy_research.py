@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from forensics import analyze_audit_log
+from file_ownership import acquire_file_ownership
 from json_utils import json_safe as _json_safe
 from pipeline_demo import derive_deployment_plan
 from risk_core import Position, RiskConfig
@@ -1048,10 +1049,15 @@ def _fresh_engine(
 ) -> Tuple[SidecarEngine, Path]:
     audit_path = results_dir / f"path_a_{name}_audit.jsonl"
     state_path = results_dir / f"path_a_{name}_state.json"
-    for stale in (audit_path, state_path):
-        if stale.exists():
-            stale.unlink()
-    return SidecarEngine(state_path, audit_path, config=config), audit_path
+    ownership = acquire_file_ownership([state_path, audit_path])
+    try:
+        for stale in (audit_path, state_path):
+            if stale.exists():
+                stale.unlink()
+        return SidecarEngine(state_path, audit_path, config=config, _ownership=ownership), audit_path
+    except BaseException:
+        ownership.close()
+        raise
 
 
 def _run_single(
@@ -1093,6 +1099,7 @@ def _run_single(
     report = analyze_audit_log(audit_path)
     raw = _raw_metrics(trades, START_EQUITY)
     protected = _book_metrics(books[sid], START_EQUITY)
+    engine.close()
     return {
         "window_start": bars[0].day if bars else None,
         "window_end": bars[-1].day if bars else None,
@@ -1159,6 +1166,7 @@ def _run_dual(
         sweep_every=30, history=history_bars,
     )
     report = analyze_audit_log(audit_path)
+    engine.close()
     return {
         "window_start": carry_bars[0].day if carry_bars else None,
         "window_end": carry_bars[-1].day if carry_bars else None,
@@ -1498,8 +1506,9 @@ def main() -> None:
     args = parser.parse_args()
     results_dir = Path(args.out_dir) if args.out_dir else RESULTS_DIR
     if args.clean and results_dir.exists():
-        for pattern in ("*.jsonl", "*_state.json"):
-            for stale in results_dir.glob(pattern):
+        stale_files = [stale for pattern in ("*.jsonl", "*_state.json") for stale in results_dir.glob(pattern)]
+        with acquire_file_ownership(stale_files):
+            for stale in stale_files:
                 stale.unlink()
     metrics = run(results_dir)
     print(json.dumps(

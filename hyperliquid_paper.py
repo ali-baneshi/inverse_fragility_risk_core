@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log, print_report
+from file_ownership import acquire_file_ownership
 from json_utils import json_safe as _json_safe
 from json_utils import reject_nonfinite_constant as _reject_nonfinite_json
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
@@ -1709,6 +1710,12 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
+    out_dir = Path(args.out_dir)
+    with acquire_file_ownership([out_dir / "state.json", out_dir / "audit.jsonl"]) as ownership:
+        return _run_paper_session_owned(args, ownership)
+
+
+def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[str, Any]:
     if not args.coin.strip() or not args.strategy_id.strip():
         raise ValueError("coin and strategy_id must be non-empty")
     if args.equity <= 0.0 or not math.isfinite(args.equity):
@@ -1774,7 +1781,7 @@ def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
         raise RuntimeError(f"Hyperliquid reports a special exchange status: {status}")
     candles, candle_latency_ms = client.fetch_daily_candles(args.coin, days=args.seed_days)
 
-    engine = SidecarEngine(state_path, audit_path, clock=clock)
+    engine = SidecarEngine(state_path, audit_path, clock=clock, _ownership=ownership)
     seed_now = clock()
     daily_returns = _seed_volatility(engine, candles, args.coin, seed_now)
     code, payload = engine.handle(

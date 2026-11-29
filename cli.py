@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import fcntl
 import json
 import math
 import os
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import List
 
 from forensics import analyze_audit_log, print_report
+from file_ownership import OwnershipError, acquire_file_ownership
 from json_utils import json_safe as _json_safe
 from pipeline_demo import derive_deployment_plan
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
@@ -165,7 +165,8 @@ def cmd_init(args: argparse.Namespace) -> None:
         if start_canary:
             core.start_canary(sid, now)
 
-    _atomic_write(Path(args.state), core.dump_state(), create_only=True)
+    with acquire_file_ownership([Path(args.state)]):
+        _atomic_write(Path(args.state), core.dump_state(), create_only=True)
     print(f"Initialized RiskCore state at {args.state} with {len(core.sleeves)} sleeve(s).")
 
 
@@ -176,7 +177,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     separate CLI invocations.  Use ``sidecar.py`` when concurrent callers need
     reservation semantics.
     """
-    state_path = Path(args.state)
+    state_path = Path(args.state).resolve()
     now = _require_finite_now(args.now if args.now is not None else time.time())
 
     snapshot_payload = None
@@ -205,10 +206,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
         **{**intent_data, "risk_roots": _risk_roots_tuple(intent_data, "intent")}
     )
 
-    lock_path = state_path.with_name(state_path.name + ".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+", encoding="utf-8") as lock_handle:
-        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+    with acquire_file_ownership([state_path]):
         raw_state = state_path.read_text(encoding="utf-8")
         state_payload = _strict_json_loads(raw_state, "state")
         if isinstance(state_payload, dict) and "_sidecar" in state_payload:
@@ -277,7 +275,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         args.func(args)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, OwnershipError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(2)
 

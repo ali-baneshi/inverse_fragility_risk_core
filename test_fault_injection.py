@@ -417,6 +417,7 @@ def drill_forensics_chain(tmp: str) -> None:
     assert tampered.chain_valid is False
     assert tampered.tamper_line == tampered_line
 
+    engine.close()
     try:
         SidecarEngine(Path(tmp) / "state2.json", audit_path)
     except RuntimeError:

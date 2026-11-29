@@ -870,6 +870,7 @@ def test_sidecar_refuses_tampered_audit_and_rejected_inputs() -> None:
             audit_path.read_text(encoding="utf-8").replace("10000.0", "9000.0"),
             encoding="utf-8",
         )
+        engine.close()
         try:
             SidecarEngine(state_path, audit_path)
         except RuntimeError:
@@ -1113,7 +1114,9 @@ def test_sidecar_http_boundaries_fail_closed_without_bricking_forensics() -> Non
         assert report.chain_valid is True
         assert report.rejected_events >= 7
         assert engine.core.recon_mismatch is False
-        SidecarEngine(state_path, audit_path)
+        engine.close()
+        with SidecarEngine(state_path, audit_path):
+            pass
 
 
 def test_synthetic_book_fills_and_momentum() -> None:
@@ -2558,13 +2561,15 @@ def test_sidecar_rejects_conflicting_config_on_load() -> None:
         state_path = Path(tmp) / "state.json"
         engine = SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0)
+        engine.close()
         try:
             SidecarEngine(state_path, config=RiskConfig(min_s_price=12.0))
         except ValueError:
             pass
         else:
             raise AssertionError("conflicting persisted config was silently ignored")
-        SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0))
+        with SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0)):
+            pass
 
 
 def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
@@ -3091,6 +3096,7 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
         assert code == 400, payload
         assert engine.core.recon_mismatch is True
 
+        engine.close()
         restarted = SidecarEngine(state_path, audit_path)
         assert restarted.core.recon_mismatch is True
         assert restarted.core.fault_halted is True
@@ -3099,7 +3105,9 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
         )
         assert code == 200, payload
         assert restarted.core.recon_mismatch is False
-        assert SidecarEngine(state_path, audit_path).core.recon_mismatch is False
+        restarted.close()
+        with SidecarEngine(state_path, audit_path) as checked:
+            assert checked.core.recon_mismatch is False
 
     with tempfile.TemporaryDirectory() as tmp:
         state_path = Path(tmp) / "state.json"
@@ -3113,7 +3121,9 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
             now=1002.0,
         )
         assert code == 400
-        assert SidecarEngine(state_path, audit_path).core.recon_mismatch is True
+        engine.close()
+        with SidecarEngine(state_path, audit_path) as checked:
+            assert checked.core.recon_mismatch is True
 
 
 def test_reject_malformed_audit_io_failure_returns_500() -> None:
