@@ -20,6 +20,7 @@ class XRayReport:
     tail_to_win_ratio: float           # |worst_trade| / avg_win
     mean_without_top3: float           # Mean return after stripping top 3 trades (lucky-outlier check)
     friction_break_even: float         # Extra round-trip cost per trade that kills edge to 0
+    friction_break_even_geometric: float  # Cost that makes mean log growth zero
     trades_for_95pct_proof: float      # Statistical Fog: trades needed to prove mu > 0 at 95%
     lab_noise_warning: bool            # True if Sharpe/t-stat looks explainable by multiple testing
     tail_bomb_warning: bool            # True if high win-rate + severe negative skew / hidden cliff
@@ -27,6 +28,10 @@ class XRayReport:
     safe_left_f: float                 # Conservative Left-of-Kelly fraction (0.25x empirical Kelly, capped)
     bootstrap_ruin_prob_at_1x: float   # Probability of hitting ruin_dd at 1.0x sizing
     bootstrap_ruin_prob_at_safe: float # Probability of hitting ruin_dd at safe_left_f sizing
+    bootstrap_block_length: int
+    bootstrap_n_sims: int
+    deflated_sharpe_prob: float
+    multiple_testing_threshold: float
     verdict: str
     flags: List[str]
 
@@ -42,19 +47,31 @@ def _geometric_growth(returns: Sequence[float], f: float) -> float:
 
 
 def _bootstrap_ruin_prob(
-    returns: Sequence[float], f: float, ruin_dd: float, n_sims: int = 500, seed: int = 42
+    returns: Sequence[float],
+    f: float,
+    ruin_dd: float,
+    n_sims: int = 2000,
+    seed: int = 42,
+    block_length: int = 1,
 ) -> float:
     if f <= 0:
         return 0.0
     rng = random.Random(seed)
     n = len(returns)
+    block_length = max(1, min(block_length, n))
     ruins = 0
     for _ in range(n_sims):
         eq = 1.0
         peak = 1.0
         hit = False
-        for _ in range(n):
-            r = returns[rng.randrange(n)]
+        path: List[float] = []
+        while len(path) < n:
+            start = rng.randrange(n)
+            for offset in range(block_length):
+                path.append(returns[(start + offset) % n])
+                if len(path) >= n:
+                    break
+        for r in path:
             eq *= max(0.0, 1.0 + f * r)
             if eq > peak:
                 peak = eq
@@ -64,6 +81,113 @@ def _bootstrap_ruin_prob(
         if hit:
             ruins += 1
     return ruins / n_sims
+
+
+def _normal_cdf(value: float) -> float:
+    return 0.5 * (1.0 + math.erf(value / math.sqrt(2.0)))
+
+
+def _deflated_sharpe_prob(
+    mean_r: float,
+    std_r: float,
+    skew: float,
+    kurtosis: float,
+    n: int,
+    num_trials: int,
+) -> float:
+    if std_r <= 1e-12 or n <= 1:
+        return 0.0
+    sharpe = mean_r / std_r
+    trials = max(num_trials, 1)
+    if trials > 1:
+        log_m = math.log(trials)
+        expected_max_z = math.sqrt(2.0 * log_m) - (
+            math.log(log_m) + math.log(4.0 * math.pi)
+        ) / (2.0 * math.sqrt(2.0 * log_m))
+    else:
+        expected_max_z = 0.0
+    expected_max_sharpe = expected_max_z / math.sqrt(n)
+    variance = (
+        1.0
+        - skew * sharpe
+        + ((kurtosis - 1.0) / 4.0) * sharpe * sharpe
+    ) / max(n - 1, 1)
+    if variance <= 0.0:
+        return 0.0
+    return _normal_cdf((sharpe - expected_max_sharpe) / math.sqrt(variance))
+
+
+def _geometric_friction_break_even(returns: Sequence[float]) -> float:
+    if not returns:
+        return 0.0
+    if sum(math.log(max(1e-12, 1.0 + r)) for r in returns) / len(returns) <= 0.0:
+        return 0.0
+    hi = min(1.0, 1.0 + min(returns) - 1e-9)
+    if hi <= 0.0:
+        return 0.0
+    lo = 0.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        growth = sum(math.log(max(1e-12, 1.0 + r - mid)) for r in returns)
+        if growth > 0.0:
+            lo = mid
+        else:
+            hi = mid
+    return max(0.0, lo)
+
+
+def _search_kelly(returns: Sequence[float], grid_hi: float) -> tuple[float, float]:
+    if grid_hi <= 0.0:
+        return 0.0, 0.0
+    low = max(grid_hi * 1e-4, 1e-12)
+    points = 80
+    if grid_hi <= low:
+        candidates = [grid_hi]
+    else:
+        ratio = grid_hi / low
+        candidates = [
+            low * (ratio ** (index / (points - 1))) for index in range(points)
+        ]
+    best_f = 0.0
+    best_g = 0.0
+    best_index = 0
+    for index, candidate in enumerate(candidates):
+        growth = _geometric_growth(returns, candidate)
+        if growth > best_g:
+            best_g = growth
+            best_f = candidate
+            best_index = index
+    if best_g <= 0.0:
+        return 0.0, 0.0
+    left = candidates[max(0, best_index - 1)]
+    right = candidates[min(len(candidates) - 1, best_index + 1)]
+    if right > left:
+        log_left = math.log(left)
+        log_right = math.log(right)
+        phi = (math.sqrt(5.0) - 1.0) / 2.0
+        x1 = log_right - phi * (log_right - log_left)
+        x2 = log_left + phi * (log_right - log_left)
+        f1 = math.exp(x1)
+        f2 = math.exp(x2)
+        g1 = _geometric_growth(returns, f1)
+        g2 = _geometric_growth(returns, f2)
+        for _ in range(40):
+            if g1 < g2:
+                log_left = x1
+                x1, x2 = x2, log_left + phi * (log_right - log_left)
+                f1, f2 = f2, math.exp(x2)
+                g1, g2 = g2, _geometric_growth(returns, f2)
+            else:
+                log_right = x2
+                x1, x2 = log_right - phi * (log_right - log_left), x1
+                f1, f2 = math.exp(x1), f1
+                g1, g2 = _geometric_growth(returns, f1), g1
+        refined_f = 0.5 * (f1 + f2)
+        refined_g = _geometric_growth(returns, refined_f)
+        if refined_g > best_g:
+            best_f = refined_f
+            best_g = refined_g
+    return best_f, best_g
 
 
 def run_xray(
@@ -106,6 +230,11 @@ def run_xray(
     var_r = sum((r - mean_r) ** 2 for r in trade_returns) / max(n - 1, 1)
     std_r = math.sqrt(max(var_r, 1e-12))
     skew = (sum(((r - mean_r) / std_r) ** 3 for r in trade_returns) / n) if std_r > 1e-9 else 0.0
+    kurtosis = (
+        sum(((r - mean_r) / std_r) ** 4 for r in trade_returns) / n
+        if std_r > 1e-9
+        else 3.0
+    )
 
     wins = [r for r in trade_returns if r > 0]
     win_rate = len(wins) / n
@@ -131,23 +260,19 @@ def run_xray(
     t_stat = (mean_r / std_r) * math.sqrt(n)
     # Expected max z-score of M independent noise trials is ~ sqrt(2 * ln(M))
     noise_threshold = math.sqrt(2.0 * math.log(max(num_trials, 1))) + 1.0 if num_trials > 1 else 1.645
-    lab_noise = t_stat < noise_threshold
+    deflated_sharpe = _deflated_sharpe_prob(
+        mean_r, std_r, skew, kurtosis, n, num_trials
+    )
+    lab_noise = t_stat < noise_threshold or deflated_sharpe < 0.95
 
     # 3. Inverse Friction Breaking Point: extra per-trade cost that zeroes mean_r
     friction_be = max(0.0, mean_r)
+    friction_be_geometric = _geometric_friction_break_even(trade_returns)
 
     # 4. Empirical Kelly peak directly on actual return distribution (captures f^3, f^4 fat tails!)
-    best_f = 0.0
-    best_g = 0.0
     max_possible_f = (0.95 / abs(worst)) if worst < 0 else 5.0
     grid_hi = min(5.0, max_possible_f)
-    steps = 200
-    for i in range(1, steps + 1):
-        cand_f = grid_hi * (i / steps)
-        g = _geometric_growth(trade_returns, cand_f)
-        if g > best_g:
-            best_g = g
-            best_f = cand_f
+    best_f, _best_g = _search_kelly(trade_returns, grid_hi)
 
     # Safe Left-of-Kelly: start at min(0.25x empirical Kelly, single-hit cap, 1.0),
     # then tighten via Inverse Bootstrap Solver so P(hit ruin_dd) <= 5%!
@@ -160,17 +285,47 @@ def run_xray(
     if lab_noise:
         safe_f = min(safe_f, 0.15)  # Unproven edge -> force tiny exposure!
 
-    ruin_1x = _bootstrap_ruin_prob(trade_returns, 1.0, ruin_dd)
-    if safe_f > 0 and _bootstrap_ruin_prob(trade_returns, safe_f, ruin_dd) > 0.05:
+    bootstrap_block_length = max(2, min(20, int(round(n ** (1.0 / 3.0)))))
+    bootstrap_n_sims = 2000
+    ruin_1x = _bootstrap_ruin_prob(
+        trade_returns,
+        1.0,
+        ruin_dd,
+        n_sims=bootstrap_n_sims,
+        seed=42,
+        block_length=bootstrap_block_length,
+    )
+    if safe_f > 0 and _bootstrap_ruin_prob(
+        trade_returns,
+        safe_f,
+        ruin_dd,
+        n_sims=bootstrap_n_sims,
+        seed=42,
+        block_length=bootstrap_block_length,
+    ) > 0.05:
         lo, hi = 0.0, safe_f
         for _ in range(14):
             mid = 0.5 * (lo + hi)
-            if _bootstrap_ruin_prob(trade_returns, mid, ruin_dd) <= 0.05:
+            if _bootstrap_ruin_prob(
+                trade_returns,
+                mid,
+                ruin_dd,
+                n_sims=bootstrap_n_sims,
+                seed=42,
+                block_length=bootstrap_block_length,
+            ) <= 0.05:
                 lo = mid
             else:
                 hi = mid
         safe_f = lo
-    ruin_safe = _bootstrap_ruin_prob(trade_returns, safe_f, ruin_dd)
+    ruin_safe = _bootstrap_ruin_prob(
+        trade_returns,
+        safe_f,
+        ruin_dd,
+        n_sims=bootstrap_n_sims,
+        seed=42,
+        block_length=bootstrap_block_length,
+    )
 
     flags: List[str] = []
     if mean_r <= 0:
@@ -206,6 +361,7 @@ def run_xray(
         tail_to_win_ratio=tail_to_win,
         mean_without_top3=mean_no_top3,
         friction_break_even=friction_be,
+        friction_break_even_geometric=friction_be_geometric,
         trades_for_95pct_proof=trades_needed,
         lab_noise_warning=lab_noise,
         tail_bomb_warning=tail_bomb,
@@ -213,6 +369,10 @@ def run_xray(
         safe_left_f=safe_f,
         bootstrap_ruin_prob_at_1x=ruin_1x,
         bootstrap_ruin_prob_at_safe=ruin_safe,
+        bootstrap_block_length=bootstrap_block_length,
+        bootstrap_n_sims=bootstrap_n_sims,
+        deflated_sharpe_prob=deflated_sharpe,
+        multiple_testing_threshold=noise_threshold,
         verdict=verdict,
         flags=flags,
     )
