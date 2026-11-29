@@ -206,4 +206,196 @@ contract ExAnteRiskGuardTest {
         vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
         guard.setOperator(address(0xBEEF));
     }
+
+    // ---- Phase 7: raiseSurvivalFloor ----
+
+    function testRaiseSurvivalFloorRaisesAndEmits() public {
+        uint256 before = guard.survivalFloor();
+        guard.raiseSurvivalFloor(before + 500e6);
+        require(guard.survivalFloor() == before + 500e6, "floor not raised");
+    }
+
+    function testRaiseSurvivalFloorRejectsLowering() public {
+        uint256 before = guard.survivalFloor();
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        guard.raiseSurvivalFloor(before - 1);
+    }
+
+    function testRaiseSurvivalFloorRejectsZero() public {
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        guard.raiseSurvivalFloor(0);
+    }
+
+    function testOnlyOwnerCanRaiseSurvivalFloor() public {
+        uint256 target = guard.survivalFloor() + 1;
+        vm.prank(OPERATOR);
+        vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
+        guard.raiseSurvivalFloor(target);
+    }
+
+    // ---- Phase 7: cancelVaultSweep ----
+
+    function testCancelVaultSweepClearsPending() public {
+        vm.warp(100);
+        guard.requestVaultSweep(10_000e6, 1_000e6);
+        require(guard.hasPendingVaultSweep(), "sweep not queued");
+        guard.cancelVaultSweep();
+        require(guard.hasPendingVaultSweep() == false, "sweep not cancelled");
+        require(guard.pendingVaultSweepAmount() == 0, "sweep amount not cleared");
+        vm.warp(100 + 48 hours);
+        vm.expectRevert(ExAnteRiskGuard.TimelockNotReady.selector);
+        guard.executeVaultSweep();
+    }
+
+    function testCancelVaultSweepRequiresPending() public {
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        guard.cancelVaultSweep();
+    }
+
+    function testOnlyOwnerCanCancelVaultSweep() public {
+        vm.warp(100);
+        guard.requestVaultSweep(10_000e6, 1_000e6);
+        vm.prank(OPERATOR);
+        vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
+        guard.cancelVaultSweep();
+    }
+
+    // ---- Phase 7: vault sweep floor validation ----
+
+    function testVaultSweepRejectsEquityBelowFloor() public {
+        uint256 floor = guard.survivalFloor();
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        guard.requestVaultSweep(floor - 1, 1);
+    }
+
+    function testVaultSweepStaleAfterFloorRaise() public {
+        vm.warp(100);
+        guard.requestVaultSweep(10_000e6, 1_000e6);
+        guard.raiseSurvivalFloor(2_000e6);
+        vm.warp(100 + 48 hours);
+        vm.expectRevert(ExAnteRiskGuard.StaleVaultSweep.selector);
+        guard.executeVaultSweep();
+    }
+
+    function testVaultSweepClearsSlotsOnExecute() public {
+        vm.warp(100);
+        guard.requestVaultSweep(10_000e6, 1_000e6);
+        vm.warp(100 + 48 hours);
+        guard.executeVaultSweep();
+        require(guard.pendingVaultSweepAmount() == 0, "sweep amount not cleared");
+        require(guard.pendingVaultFloor() == 0, "pending floor not cleared");
+        require(guard.pendingVaultBaseFloor() == 0, "base floor not cleared");
+    }
+
+    // ---- Phase 7: reduceOnly oversize ----
+
+    function testReduceOnlyOversizeReverts() public {
+        _trade(1_000e6, false, 10_000e6, 400, block.timestamp);
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        _trade(2_000e6, true, 10_000e6, 400, block.timestamp);
+    }
+
+    // ---- Phase 7: configurable hedgeAlphaBps ----
+
+    function testHedgeAlphaTightenIsImmediate() public {
+        require(guard.hedgeAlphaBps() == 2_500, "unexpected default hedge alpha");
+        guard.requestHedgeAlphaUpdate(3_000);
+        require(guard.hedgeAlphaBps() == 3_000, "tightening not immediate");
+        require(guard.hasPendingHedgeAlpha() == false, "tightening left a pending value");
+    }
+
+    function testHedgeAlphaLoosenIsTimelocked() public {
+        vm.warp(100);
+        guard.requestHedgeAlphaUpdate(1_000);
+        require(guard.hasPendingHedgeAlpha(), "loosening not queued");
+        require(guard.hedgeAlphaBps() == 2_500, "loosening applied immediately");
+        vm.expectRevert(ExAnteRiskGuard.TimelockNotReady.selector);
+        guard.activatePendingHedgeAlpha();
+        vm.warp(100 + 48 hours);
+        guard.activatePendingHedgeAlpha();
+        require(guard.hedgeAlphaBps() == 1_000, "loosening not applied after timelock");
+    }
+
+    function testHedgeAlphaRejectsAboveBps() public {
+        vm.expectRevert(ExAnteRiskGuard.InvalidConfig.selector);
+        guard.requestHedgeAlphaUpdate(10_001);
+    }
+
+    function testOnlyOwnerCanUpdateHedgeAlpha() public {
+        vm.prank(OPERATOR);
+        vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
+        guard.requestHedgeAlphaUpdate(3_000);
+    }
+
+    // ---- Phase 7: configurable maxOracleAge ----
+
+    function testMaxOracleAgeTightenIsImmediate() public {
+        guard.requestMaxOracleAgeUpdate(100);
+        require(guard.maxOracleAge() == 100, "tightening not immediate");
+        require(guard.hasPendingMaxOracleAge() == false, "tightening left a pending value");
+    }
+
+    function testMaxOracleAgeLoosenIsTimelocked() public {
+        vm.warp(100);
+        guard.requestMaxOracleAgeUpdate(600);
+        require(guard.hasPendingMaxOracleAge(), "loosening not queued");
+        require(guard.maxOracleAge() == 300, "loosening applied immediately");
+        vm.expectRevert(ExAnteRiskGuard.TimelockNotReady.selector);
+        guard.activatePendingMaxOracleAge();
+        vm.warp(100 + 48 hours);
+        guard.activatePendingMaxOracleAge();
+        require(guard.maxOracleAge() == 600, "loosening not applied after timelock");
+    }
+
+    function testMaxOracleAgeRejectsZero() public {
+        vm.expectRevert(ExAnteRiskGuard.InvalidConfig.selector);
+        guard.requestMaxOracleAgeUpdate(0);
+    }
+
+    // ---- Phase 7: venue approval hardening ----
+
+    function testSetVenueApprovalRejectsZeroAddress() public {
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        guard.setVenueApproval(address(0), true);
+    }
+
+    // ---- Phase 7: two-step ownership transfer ----
+
+    function testTwoStepOwnershipTransfer() public {
+        address newOwner = address(0xA11CE);
+        guard.transferOwnership(newOwner);
+        require(guard.pendingOwner() == newOwner, "pending owner not set");
+        require(guard.owner() != newOwner, "ownership changed before acceptance");
+        vm.prank(newOwner);
+        guard.acceptOwnership();
+        require(guard.owner() == newOwner, "ownership not transferred");
+        require(guard.pendingOwner() == address(0), "pending owner not cleared");
+    }
+
+    function testAcceptOwnershipOnlyPendingOwner() public {
+        guard.transferOwnership(address(0xA11CE));
+        vm.prank(address(0xBAD));
+        vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
+        guard.acceptOwnership();
+    }
+
+    function testTransferOwnershipRejectsZeroAddress() public {
+        vm.expectRevert(ExAnteRiskGuard.InvalidInput.selector);
+        guard.transferOwnership(address(0));
+    }
+
+    function testOnlyOwnerCanStartOwnershipTransfer() public {
+        vm.prank(OPERATOR);
+        vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
+        guard.transferOwnership(address(0xA11CE));
+    }
+
+    function testOldOwnerLosesRightsAfterTransfer() public {
+        address newOwner = address(0xA11CE);
+        guard.transferOwnership(newOwner);
+        vm.prank(newOwner);
+        guard.acceptOwnership();
+        vm.expectRevert(ExAnteRiskGuard.Unauthorized.selector);
+        guard.setOperator(address(0xBEEF));
+    }
 }
