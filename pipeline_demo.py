@@ -18,13 +18,19 @@ class DeploymentPlan:
     note: str
 
 
-def derive_deployment_plan(report: XRayReport, ruin_dd: float = 0.25) -> DeploymentPlan:
+def derive_deployment_plan(
+    report: XRayReport,
+    ruin_dd: float = 0.25,
+    max_s_struct: float = 0.30,
+) -> DeploymentPlan:
     """
     Bridge X-Ray -> RiskCore with an explicit sizing formula:
       At start, cushion = ruin_dd * E, and RiskCore sizes notional/E = (ruin_dd / min_s_price) / vol_floor.
       Solving for min_s_price so initial sizing matches X-Ray's Inverse-Bootstrap safe_left_f:
           min_s_price = ruin_dd / (safe_left_f * vol_floor)
     """
+    if not 0.0 < max_s_struct <= 1.0:
+        raise ValueError("max_s_struct must be in (0, 1]")
     if report.verdict == "DANGEROUS" or report.safe_left_f <= 1e-4:
         return DeploymentPlan(
             deploy=False,
@@ -37,7 +43,7 @@ def derive_deployment_plan(report: XRayReport, ruin_dd: float = 0.25) -> Deploym
     min_s_price = max(6.0, ruin_dd / (report.safe_left_f * vol_floor))
     cfg = RiskConfig(
         min_s_price=round(min_s_price, 2),
-        max_s_struct=0.90,  # single-strategy demo cap (30% used in multi-asset/venue setups)
+        max_s_struct=max_s_struct,
         initial_floor_ratio=1.0 - ruin_dd,
         vol_floor=round(vol_floor, 4),
         canary_ratio=0.05,
@@ -45,7 +51,22 @@ def derive_deployment_plan(report: XRayReport, ruin_dd: float = 0.25) -> Deploym
         canary_unlock_trades=15,
         canary_unlock_sec=86400.0,
     )
-    cold_start_canary = report.lab_noise_warning
+    cautionary_flags = (
+        "lab_noise_warning",
+        "tail_bomb_warning",
+        "LUCKY_OUTLIER_DEPENDENT",
+        "NO_LOSING_TRADES_OBSERVED",
+        "FRAGILE_TO_SLIPPAGE",
+    )
+    cold_start_canary = (
+        report.lab_noise_warning
+        or report.tail_bomb_warning
+        or any(
+            flag.startswith(name)
+            for flag in report.flags
+            for name in cautionary_flags
+        )
+    )
     note = (
         f"DEPLOY_COLD_START_CANARY (min_s_price={cfg.min_s_price}, vol_floor={cfg.vol_floor:.1%})"
         if cold_start_canary
@@ -78,8 +99,7 @@ def replay_oos(
     core = RiskCore(plan.config)
     core.register_sleeve("strat", 10000.0)
     if plan.start_in_canary:
-        core.sleeves["strat"].in_canary = True
-        core.sleeves["strat"].canary_entered_at = 0.0
+        core.start_canary("strat", 0.0)
 
     prot_peak = 10000.0
     prot_mdd = 0.0
@@ -144,7 +164,7 @@ def main() -> None:
 
     for title, is_rets, trials, kind in cases:
         rep = run_xray(title, is_rets, ruin_dd=0.25, num_trials=trials)
-        plan = derive_deployment_plan(rep, ruin_dd=0.25)
+        plan = derive_deployment_plan(rep, ruin_dd=0.25, max_s_struct=0.90)
 
         raw_fs, raw_dds, prot_fs, prot_dds = [], [], [], []
         for s in range(100):

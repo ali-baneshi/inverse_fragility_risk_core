@@ -173,6 +173,8 @@ class HyperliquidPublicClient:
         path: str = _INFO_PARTS.path or "/info",
         use_tls: bool = True,
         clock: Any = time.time,
+        sleep: Any = time.sleep,
+        max_response_bytes: int = 10_485_760,
     ) -> None:
         self.timeout_sec = timeout_sec
         self.max_retries = max_retries
@@ -183,11 +185,14 @@ class HyperliquidPublicClient:
         self.path = path
         self.use_tls = use_tls
         self.clock = clock
+        self.sleep = sleep
+        self.max_response_bytes = max_response_bytes
         self._conn: Optional[http.client.HTTPConnection] = None
         self.request_count = 0
         self.retry_count = 0
         self.reconnect_count = 0
         self.last_latency_ms = 0.0
+        self.spread_history: List[float] = []
 
     def _connection(self) -> http.client.HTTPConnection:
         if self._conn is None:
@@ -231,15 +236,20 @@ class HyperliquidPublicClient:
                 conn = self._connection()
                 conn.request("POST", self.path, body=body, headers=headers)
                 response = conn.getresponse()
-                raw = response.read()
+                raw = response.read(self.max_response_bytes + 1)
                 status = response.status
                 retry_after = response.getheader("Retry-After")
                 latency_ms = (time.perf_counter() - started) * 1000.0
+                if len(raw) > self.max_response_bytes:
+                    self._close()
+                    raise RuntimeError(
+                        f"HTTP response exceeds {self.max_response_bytes} bytes"
+                    )
                 if status == 429 or 500 <= status < 600:
                     self._close()
                     if attempt < self.max_retries:
                         self.retry_count += 1
-                        time.sleep(self._backoff(attempt, retry_after))
+                        self.sleep(self._backoff(attempt, retry_after))
                         continue
                     raise RuntimeError(
                         f"HTTP {status} after {attempt + 1} attempts: {raw[:200]!r}"
@@ -255,7 +265,7 @@ class HyperliquidPublicClient:
                     self._close()
                     if attempt < self.max_retries:
                         self.retry_count += 1
-                        time.sleep(self._backoff(attempt, None))
+                        self.sleep(self._backoff(attempt, None))
                         continue
                     raise RuntimeError(f"invalid JSON response: {exc}") from exc
                 self.request_count += 1
@@ -266,7 +276,7 @@ class HyperliquidPublicClient:
                 self._close()
                 if attempt < self.max_retries:
                     self.retry_count += 1
-                    time.sleep(self._backoff(attempt, None))
+                    self.sleep(self._backoff(attempt, None))
                     continue
                 raise
         raise RuntimeError(f"request failed: {last_error}")
@@ -315,6 +325,9 @@ class HyperliquidPublicClient:
             raise ValueError("l2Book is crossed or locked")
         mid = 0.5 * (bid + ask)
         spread_bps = (ask - bid) / mid * 10_000.0
+        self.spread_history.append(spread_bps)
+        if len(self.spread_history) > 60:
+            self.spread_history = self.spread_history[-60:]
         exchange_time_ms = data.get("time")
         if (
             isinstance(exchange_time_ms, bool)
@@ -369,10 +382,19 @@ class HyperliquidPublicClient:
             raise ValueError("metaAndAssetCtxs contains invalid market values")
         oi_to_volume = open_interest * mark_px / day_notional_volume
         abs_funding_annual = abs(funding_hourly * 24.0 * 365.0)
+        if self.spread_history:
+            normal_spread = statistics.median(self.spread_history)
+            spread_vs_normal = (
+                max(1e-9, self.spread_history[-1] / normal_spread)
+                if normal_spread > 0.0
+                else 1.0
+            )
+        else:
+            spread_vs_normal = 1.0
         telemetry = CryptoMarketTelemetry(
             oi_to_spot_ratio=oi_to_volume,
             abs_funding_annual=abs_funding_annual,
-            spread_vs_normal=1.0,
+            spread_vs_normal=spread_vs_normal,
             liq_wall_dist_pct=0.15,
         )
         return MarketContext(
@@ -626,6 +648,14 @@ def _snapshot(
         )
     confirmed_equity = broker.confirmed_equity(book.mid)
     if confirmed_equity < 0.0:
+        code, payload = engine.mark_fault(
+            "PAPER_EQUITY_NEGATIVE", now=now
+        )
+        if code != 200:
+            raise RuntimeError(
+                "paper equity became negative and the fault could not be recorded: "
+                f"{payload}"
+            )
         raise RuntimeError("paper equity became negative; refusing to fabricate a solvent snapshot")
     snapshot_payload: Dict[str, Any] = {
         "total_equity": confirmed_equity,
@@ -746,11 +776,21 @@ def _apply_exit(
         # Non-final slices never count for Canary; the audit records 0.0 so a
         # fragment cannot be mistaken for a completed trade.
         raw_return = 0.0
-    _, marked_unrealized = broker.mark(book.mid)
+    # Release exactly the mark the *core* is carrying for this sleeve: that is
+    # the unrealized PnL that would otherwise be double-counted against the
+    # realized slice booked below.  The broker keeps an independent mark, but
+    # after a confirmed snapshot the two are identical; using the core mark
+    # keeps the release consistent even if no snapshot has landed yet (rather
+    # than injecting a phantom mark the core never recorded).
+    core_mark = (
+        engine.core.sleeves[strategy_id].unrealized_pnl
+        if strategy_id in engine.core.sleeves
+        else 0.0
+    )
     released = (
-        marked_unrealized
+        core_mark
         if is_final
-        else marked_unrealized * (filled_qty / max(qty_before, 1e-12))
+        else core_mark * (filled_qty / max(qty_before, 1e-12))
     )
     code, payload = engine.handle(
         "/fill",
@@ -765,6 +805,7 @@ def _apply_exit(
             "is_close": True,
             "counts_for_canary": is_final,
             "released_unrealized_pnl": released,
+            "trade_realized_pnl": prospective_total_net if is_final else None,
         },
         now=book.received_at,
     )
@@ -847,11 +888,11 @@ def _exit_reference(
     book: BookSnapshot,
     stale_action_sec: float,
 ) -> Tuple[float, float, Optional[float]]:
-    """Return the exit reference mid, stale delay, and outage gap.
+    """Return the original decision mid, stale delay, and outage gap.
 
-    A normal next-tick exit keeps the decision-tick mid so genuine
-    decision-to-execution price movement remains visible.  Only an exit
-    delayed beyond the stale-action threshold refreshes to the current book.
+    Stale exits keep the original decision reference so a crash during a
+    network outage is never hidden from the Reality-Gap brake.  The current
+    book still supplies the executable fill price.
     """
     if pending_action is None or pending_action.get("kind") != "exit":
         return book.mid, 0.0, None
@@ -862,7 +903,7 @@ def _exit_reference(
     outage_gap_bps = (
         (book.mid / prior_mid - 1.0) * 10_000.0 if prior_mid > 0.0 else None
     )
-    return book.mid, age, outage_gap_bps
+    return prior_mid, age, outage_gap_bps
 
 
 def _tamper_test(audit_path: Path) -> Dict[str, Any]:
@@ -973,6 +1014,7 @@ class PaperSession:
         self.pending_expired = 0
         self.stale_book_ticks = 0
         self.last_utc_day: Optional[int] = None
+        self.day_start_ts: Optional[float] = None
         self.day_open_mid: Optional[float] = None
         self.intraday_peak_mid: Optional[float] = None
         self.intraday_trough_mid: Optional[float] = None
@@ -1003,6 +1045,7 @@ class PaperSession:
         utc_day = int(book.received_at // 86_400.0)
         if self.last_utc_day is None:
             self.last_utc_day = utc_day
+            self.day_start_ts = book.received_at
             self.day_open_mid = book.mid
             self.intraday_peak_mid = book.mid
             self.intraday_trough_mid = book.mid
@@ -1010,9 +1053,19 @@ class PaperSession:
 
         candidate: Optional[float] = None
         if utc_day != self.last_utc_day:
-            if self.day_open_mid is not None and self.day_open_mid > 0.0:
+            coverage = (
+                book.received_at - self.day_start_ts
+                if self.day_start_ts is not None
+                else 0.0
+            )
+            if (
+                coverage >= 18.0 * 3600.0
+                and self.day_open_mid is not None
+                and self.day_open_mid > 0.0
+            ):
                 candidate = book.mid / self.day_open_mid - 1.0
             self.last_utc_day = utc_day
+            self.day_start_ts = book.received_at
             self.day_open_mid = book.mid
             self.intraday_peak_mid = book.mid
             self.intraday_trough_mid = book.mid
@@ -1069,6 +1122,15 @@ class PaperSession:
         )
         position = self.broker.position
         total = 0.0
+        if hour - self.last_funding_hour > 1 and position is not None:
+            code, payload = self.engine.mark_fault(
+                f"FUNDING_CONTEXT_GAP:{self.last_funding_hour}->{hour}",
+                now=book.received_at,
+            )
+            if code != 200:
+                raise RuntimeError(f"funding-gap fault could not be recorded: {payload}")
+            self.last_funding_hour = hour
+            return 0.0
         if rate is not None and position is not None:
             if not math.isfinite(rate):
                 raise ValueError("funding rate must be finite")
@@ -1635,6 +1697,11 @@ def _atomic_write_text(path: Path, text: str) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, path)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)

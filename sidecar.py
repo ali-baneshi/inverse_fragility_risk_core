@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -11,7 +12,7 @@ import socket
 import tempfile
 import threading
 import time
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -23,6 +24,7 @@ from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 
 
 MAX_BODY_BYTES = 1_048_576
+MAX_HEADER_BYTES = 16_384
 POST_ROUTES = {
     "/snapshot",
     "/fill",
@@ -33,7 +35,49 @@ POST_ROUTES = {
     "/config",
     "/seed_returns",
     "/acknowledge_fault",
+    "/start_canary",
 }
+OPERATOR_ROUTES = {
+    "/config",
+    "/acknowledge_fault",
+    "/capital_flow",
+    "/register_sleeve",
+    "/start_canary",
+}
+TRADER_ROUTES = {
+    "/health",
+    "/snapshot",
+    "/evaluate",
+    "/fill",
+    "/cancel",
+    "/seed_returns",
+}
+
+
+@dataclass(frozen=True)
+class AuthConfig:
+    operator_token: Optional[str] = None
+    trader_token: Optional[str] = None
+    enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.enabled:
+            return
+        if not self.operator_token or not self.operator_token.strip():
+            raise ValueError("operator_token is required when authentication is enabled")
+        if not self.trader_token or not self.trader_token.strip():
+            raise ValueError("trader_token is required when authentication is enabled")
+        if hmac.compare_digest(self.operator_token, self.trader_token):
+            raise ValueError("operator and trader tokens must be distinct")
+
+    def role_for_token(self, token: str) -> Optional[str]:
+        if not self.enabled:
+            return "insecure"
+        if self.operator_token and hmac.compare_digest(token, self.operator_token):
+            return "operator"
+        if self.trader_token and hmac.compare_digest(token, self.trader_token):
+            return "trader"
+        return None
 
 
 def _reject_nonfinite_json(value: str) -> None:
@@ -76,15 +120,57 @@ class SidecarEngine:
         self.audit_path = audit_path
         self.clock = clock if clock is not None else LocalMonotonicClock()
         self.last_audit_hash = self._recover_last_hash()
+        self.startup_integrity_halt: Optional[str] = None
         if state_path.exists():
-            loaded = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
+            raw_state = state_path.read_text(encoding="utf-8")
+            try:
+                state_payload = json.loads(raw_state, parse_constant=_reject_nonfinite_json)
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise ValueError(f"state is not valid JSON: {exc}") from exc
+            if not isinstance(state_payload, dict):
+                raise ValueError("state root must be a JSON object")
+            checkpoint = state_payload.get("_sidecar")
+            checkpoint_hash: Optional[str] = None
+            if checkpoint is not None:
+                if not isinstance(checkpoint, dict):
+                    raise ValueError("state._sidecar must be a JSON object")
+                raw_hash = checkpoint.get("last_audit_hash")
+                if not isinstance(raw_hash, str) or len(raw_hash) != 64:
+                    raise ValueError("state._sidecar.last_audit_hash must be a SHA-256")
+                try:
+                    int(raw_hash, 16)
+                except ValueError as exc:
+                    raise ValueError(
+                        "state._sidecar.last_audit_hash must be hexadecimal"
+                    ) from exc
+                checkpoint_hash = raw_hash
+            loaded = RiskCore.load_state(raw_state)
             if config is not None and loaded.cfg != config:
                 raise ValueError(
                     "config argument conflicts with the persisted RiskCore config"
                 )
             self.core = loaded
+            audit_has_entries = bool(
+                self.audit_path
+                and self.audit_path.exists()
+                and self.audit_path.stat().st_size > 0
+            )
+            if audit_has_entries and checkpoint_hash is None:
+                self.startup_integrity_halt = "AUDIT_STATE_CHECKPOINT_MISSING"
+            elif checkpoint_hash is not None and checkpoint_hash != self.last_audit_hash:
+                self.startup_integrity_halt = "AUDIT_STATE_SPLIT_BRAIN"
         else:
             self.core = RiskCore(config) if config is not None else RiskCore()
+            if self.audit_path and self.audit_path.exists() and self.audit_path.stat().st_size > 0:
+                self.startup_integrity_halt = "AUDIT_STATE_MISSING"
+        if (
+            self.startup_integrity_halt is None
+            and self.core.clock_high_water is not None
+            and self.clock() < self.core.clock_high_water - 1e-6
+        ):
+            self.startup_integrity_halt = "CLOCK_STEPBACK_ON_RESTART"
+        if self.startup_integrity_halt is not None:
+            self.core.mark_fault(self.startup_integrity_halt)
 
     def _recover_last_hash(self) -> str:
         if not self.audit_path or not self.audit_path.exists():
@@ -99,15 +185,26 @@ class SidecarEngine:
 
     def _persist_atomic(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.loads(self.core.dump_state())
+        payload["_sidecar"] = {
+            "schema_version": 1,
+            "last_audit_hash": self.last_audit_hash,
+        }
+        text = json.dumps(payload, allow_nan=False)
         fd, tmp_name = tempfile.mkstemp(
             prefix=self.state_path.name + ".", suffix=".tmp", dir=self.state_path.parent
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(self.core.dump_state())
+                handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_name, self.state_path)
+            dir_fd = os.open(self.state_path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         finally:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
@@ -131,13 +228,7 @@ class SidecarEngine:
     def _commit(
         self, pre_state: Dict[str, Any], event: str, payload: Dict[str, Any]
     ) -> Tuple[int, Dict[str, Any]]:
-        """Audit first, then persist; roll back memory if either step fails.
-
-        The audit log may be ahead of ``state.json`` if the atomic replace fails
-        after the audit append.  It can never be behind a persisted mutation.
-        The engine fails closed and requires operator reconciliation in that
-        case.
-        """
+        """Audit first, then persist; roll back memory if either step fails."""
         try:
             self._audit(event, payload)
             self._persist_atomic()
@@ -173,23 +264,54 @@ class SidecarEngine:
         except Exception as exc:
             self.core.mark_fault(f"AUDIT_FAILED:{event}")
             return 500, {"error": f"reject audit failed: {exc}"}
-        if fail_closed:
-            try:
-                self._persist_atomic()
-            except Exception as exc:
-                self.core.mark_fault(f"REJECT_PERSIST_FAILED:{event}")
-                return 500, {"error": f"reject persist failed: {exc}"}
+        try:
+            self._persist_atomic()
+        except Exception as exc:
+            self.core.mark_fault(f"REJECT_PERSIST_FAILED:{event}")
+            return 500, {"error": f"reject persist failed: {exc}"}
         return 400, {"error": payload.get("error", "rejected")}
 
     def reject_malformed(self, route: str, error: str) -> Tuple[int, Dict[str, Any]]:
         """Audit a request whose JSON body could not be parsed."""
         event = route.strip("/").replace("/", "_") + "_rejected"
         with self.lock:
+            if self.startup_integrity_halt is not None:
+                return 503, {
+                    "error": "startup integrity halt",
+                    "reason": self.startup_integrity_halt,
+                }
             return self._reject(
                 event,
                 {"error": error},
                 fail_closed=route in ("/snapshot", "/fill"),
             )
+
+    def mark_fault(
+        self, reason: str, *, now: Optional[float] = None
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Audited sticky fault transition for adapters and paper runners."""
+        with self.lock:
+            if self.startup_integrity_halt is not None:
+                return 503, {
+                    "error": "startup integrity halt",
+                    "reason": self.startup_integrity_halt,
+                }
+            if now is None:
+                now = self.clock()
+            try:
+                now = float(now)
+                if not math.isfinite(now):
+                    raise ValueError("server clock must be finite")
+            except (TypeError, ValueError):
+                return 400, {"error": "invalid server clock"}
+            pre_state = self.core.snapshot_runtime_state()
+            try:
+                self.core.mark_fault(reason)
+            except ValueError as exc:
+                return self._reject(
+                    "fault_mark_rejected", {"error": str(exc)}, pre_state=pre_state
+                )
+            return self._commit(pre_state, "fault_marked", {"reason": reason})
 
     def handle(
         self,
@@ -209,6 +331,11 @@ class SidecarEngine:
             return self.reject_malformed(route, "request body must be a JSON object")
 
         with self.lock:
+            if self.startup_integrity_halt is not None and route != "/health":
+                return 503, {
+                    "error": "startup integrity halt",
+                    "reason": self.startup_integrity_halt,
+                }
             if now is None:
                 now = self.clock()
             if isinstance(now, bool):
@@ -239,6 +366,7 @@ class SidecarEngine:
                     "fault_reason": self.core.fault_reason,
                     "last_snapshot_ts": self.core.last_snapshot_ts,
                     "market_stress_mult": self.core.market_stress_mult,
+                    "startup_integrity_halt": self.startup_integrity_halt,
                     "cfg": asdict(self.core.cfg),
                 }
 
@@ -362,6 +490,10 @@ class SidecarEngine:
                         "n_positions": len(positions),
                         "recon_mismatch": self.core.recon_mismatch,
                         "market_stress_mult": self.core.market_stress_mult,
+                        "sleeve_canary": {
+                            sid: sleeve.in_canary
+                            for sid, sleeve in self.core.sleeves.items()
+                        },
                     },
                 )
                 if code != 200:
@@ -396,6 +528,7 @@ class SidecarEngine:
 
             if route == "/fill":
                 pre_state = None
+                canary_entered_by: Optional[str] = None
                 try:
                     order_id = body.get("order_id")
                     strategy_id = body["strategy_id"]
@@ -408,6 +541,7 @@ class SidecarEngine:
                     is_close = body.get("is_close", True)
                     counts_for_canary = body.get("counts_for_canary", True)
                     released = body.get("released_unrealized_pnl")
+                    trade_realized_pnl = body.get("trade_realized_pnl")
                     pre_state = self.core.snapshot_runtime_state()
                     self.core.on_fill(
                         order_id=order_id,
@@ -422,7 +556,22 @@ class SidecarEngine:
                         is_close=is_close,
                         counts_for_canary=counts_for_canary,
                         released_unrealized_pnl=released,
+                        trade_realized_pnl=trade_realized_pnl,
                     )
+                    if strategy_id in self.core.sleeves:
+                        before_canary = False
+                        if pre_state is not None:
+                            before_sleeve = pre_state.get("sleeves", {}).get(
+                                strategy_id, {}
+                            )
+                            before_canary = bool(
+                                getattr(before_sleeve, "in_canary", False)
+                            )
+                        if (
+                            not before_canary
+                            and self.core.sleeves[strategy_id].in_canary
+                        ):
+                            canary_entered_by = "fill"
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         "fill_rejected",
@@ -450,8 +599,10 @@ class SidecarEngine:
                         "is_close": is_close,
                         "counts_for_canary": counts_for_canary,
                         "released_unrealized_pnl": released,
+                        "trade_realized_pnl": trade_realized_pnl,
                         "in_canary": self.core.sleeves[strategy_id].in_canary
                         if strategy_id in self.core.sleeves else None,
+                        "canary_entered_by": canary_entered_by,
                     },
                 )
                 if code != 200:
@@ -514,10 +665,31 @@ class SidecarEngine:
                     return code, error
                 return 200, {"ok": True, "fault_halted": False}
 
+            if route == "/start_canary":
+                pre_state = None
+                try:
+                    sid = body["strategy_id"]
+                    pre_state = self.core.snapshot_runtime_state()
+                    self.core.start_canary(sid, now)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        "start_canary_rejected",
+                        {"strategy_id": body.get("strategy_id"), "error": str(exc)},
+                        pre_state=pre_state,
+                    )
+                code, error = self._commit(
+                    pre_state,
+                    "start_canary",
+                    {"strategy_id": sid, "timestamp": now},
+                )
+                if code != 200:
+                    return code, error
+                return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
+
             return 404, {"error": f"Unknown route: {route}"}
 
 
-def make_handler(engine: SidecarEngine):
+def make_handler(engine: SidecarEngine, auth: Optional[AuthConfig] = None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 10.0
 
@@ -529,13 +701,57 @@ def make_handler(engine: SidecarEngine):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _headers_within_limit(self) -> bool:
+            total = sum(
+                len(str(key)) + len(str(value)) + 4
+                for key, value in self.headers.items()
+            )
+            return total <= MAX_HEADER_BYTES
+
+        def _authenticate(self) -> Optional[str]:
+            if auth is None or not auth.enabled:
+                return "insecure"
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Bearer "):
+                self._send(401, {"error": "missing bearer token"})
+                return None
+            token = header[7:].strip()
+            role = auth.role_for_token(token)
+            if role is None:
+                self._send(401, {"error": "invalid bearer token"})
+                return None
+            return role
+
+        def _require_scope(self, role: str, path: str) -> bool:
+            if auth is None or not auth.enabled or role == "insecure":
+                return True
+            if path == "/health":
+                if role in ("operator", "trader"):
+                    return True
+            elif path in OPERATOR_ROUTES:
+                if role == "operator":
+                    return True
+            elif path in TRADER_ROUTES:
+                if role == "trader":
+                    return True
+            self._send(403, {"error": "token scope does not permit this route"})
+            return False
+
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
+            if not self._headers_within_limit():
+                self._send(431, {"error": "request headers too large"})
+                return
+            role = self._authenticate()
+            if role is None:
+                return
             if path in POST_ROUTES:
                 self._send(405, {"error": f"Method Not Allowed: {path}"})
                 return
             if path != "/health":
                 self._send(404, {"error": f"Unknown route: {path}"})
+                return
+            if not self._require_scope(role, path):
                 return
             try:
                 code, res = engine.handle(path, {})
@@ -545,11 +761,19 @@ def make_handler(engine: SidecarEngine):
 
         def do_POST(self) -> None:
             path = urlsplit(self.path).path
+            if not self._headers_within_limit():
+                self._send(431, {"error": "request headers too large"})
+                return
+            role = self._authenticate()
+            if role is None:
+                return
             if path == "/health":
                 self._send(405, {"error": "Method Not Allowed: /health"})
                 return
             if path not in POST_ROUTES:
                 self._send(404, {"error": f"Unknown route: {path}"})
+                return
+            if not self._require_scope(role, path):
                 return
             raw_length = self.headers.get("Content-Length")
             try:
@@ -568,11 +792,11 @@ def make_handler(engine: SidecarEngine):
                 raw = self.rfile.read(length) if length > 0 else b"{}"
             except (TimeoutError, socket.timeout) as exc:
                 code, res = engine.reject_malformed(path, f"request read timeout: {exc}")
-                self._send(408, res)
+                self._send(code, res)
                 return
             if len(raw) != length:
                 code, res = engine.reject_malformed(path, "truncated request body")
-                self._send(400, res)
+                self._send(code, res)
                 return
             try:
                 body = json.loads(
@@ -594,16 +818,92 @@ def make_handler(engine: SidecarEngine):
     return Handler
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address: Tuple[str, int], handler: Any, *, max_workers: int = 8):
+        if max_workers < 1:
+            raise ValueError("max_workers must be positive")
+        self._slots = threading.BoundedSemaphore(max_workers)
+        super().__init__(address, handler)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            body = b'{"error":"server saturated"}'
+            response = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json\r\n"
+                + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                + b"Connection: close\r\n\r\n"
+                + body
+            )
+            try:
+                request.sendall(response)
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+def _is_loopback(host: str) -> bool:
+    return host in ("127.0.0.1", "::1", "localhost")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="RiskCore HTTP Sidecar")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--state", default="state.json")
     parser.add_argument("--audit", default="audit.jsonl")
+    parser.add_argument(
+        "--operator-token", default=os.environ.get("RISK_OPERATOR_TOKEN")
+    )
+    parser.add_argument(
+        "--trader-token", default=os.environ.get("RISK_TRADER_TOKEN")
+    )
+    parser.add_argument("--allow-insecure-local-dev", action="store_true")
+    parser.add_argument("--max-workers", type=int, default=8)
     args = parser.parse_args()
 
+    auth: Optional[AuthConfig]
+    if args.allow_insecure_local_dev:
+        if not _is_loopback(args.host):
+            parser.error("--allow-insecure-local-dev is only valid on loopback hosts")
+        auth = AuthConfig(enabled=False)
+    else:
+        if not args.operator_token or not args.trader_token:
+            parser.error(
+                "operator and trader tokens are required unless "
+                "--allow-insecure-local-dev is used"
+            )
+        auth = AuthConfig(
+            operator_token=args.operator_token,
+            trader_token=args.trader_token,
+        )
+    if not _is_loopback(args.host):
+        print(
+            "WARNING: binding outside loopback; place this sidecar behind "
+            "authenticated TLS/mTLS and a reverse proxy.",
+            flush=True,
+        )
+
     engine = SidecarEngine(Path(args.state), Path(args.audit) if args.audit else None)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(engine))
+    server = BoundedThreadingHTTPServer(
+        (args.host, args.port),
+        make_handler(engine, auth),
+        max_workers=args.max_workers,
+    )
     print(f"RiskCore Sidecar listening on http://{args.host}:{args.port} (state={args.state}, audit={args.audit})")
     try:
         server.serve_forever()

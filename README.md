@@ -39,7 +39,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 
 1. **Two Dimensionless Invariants — Zero Covariance Matrices:**
    - **`S_price = (Equity_eff - Floor) / V_portfolio(1σ)`** — measures exact sigmas of simultaneous adverse move until your survival floor, using a **Fast-Attack, Slow-Release** volatility estimator ($\sigma_{\text{eff}} = \max(\sigma_{\text{fast}}, \sigma_{\text{slow}}, \sigma_{\text{floor}}) \cdot M_{\text{stress}} \cdot \sqrt{H}$), worst-case same-side correlation (`= 1.0`), partial hedge credit (`α = 0.25`), and conservative mark-to-market (unrealized losses cut cushion immediately; unrealized gains never inflate `Floor`).
-   - **`S_struct = max(Fault_Domain_Exposure) / Total_Equity`** — caps single points of failure across asset, venue, collateral, **and Look-Through DeFi `risk_roots`** (catching hidden overlap such as `ETH_PERP` + `stETH` sharing `root:ETH`).
+   - **`S_struct = max(Fault_Domain_Exposure) / Total_Equity`** — caps single points of failure across asset, venue, collateral, **and Look-Through DeFi `risk_roots`** (catching hidden overlap such as `ETH_PERP` + `stETH` sharing `root:ETH`). Fault-key tokens are canonicalized (asset/collateral/root uppercased, venue lowercased, whitespace stripped), and every asset implicitly joins its own `root:ASSET` domain, so `asset="BTC"` and `risk_roots=("BTC",)` always collide in the same structural bulkhead.
 2. **Fractal Strategy Isolation + Time-Gated Canary Probation:**
    - Every strategy runs in its own watertight sleeve. A dying strategy drops automatically into **5% real micro-size Canary** and must earn trust back through live profit *plus* elapsed wall time—without dragging down healthy sleeves and without blind rebalancing draining winners into losers.
 3. **Production-Hardened Against Real Failure Traps:**
@@ -82,9 +82,13 @@ python3 cli.py forensics audit.jsonl
 
 ### 3. Run as an Isolated Local HTTP Sidecar
 ```bash
+export RISK_OPERATOR_TOKEN="$(openssl rand -hex 32)"   # control plane
+export RISK_TRADER_TOKEN="$(openssl rand -hex 32)"     # trading adapter
 python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit.jsonl
 ```
-Exposes `GET /health` and `POST` routes `/register_sleeve`, `/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/capital_flow`, `/config`, and `/seed_returns`. Wrong methods return `405`; unknown paths return `404`; malformed or oversized bodies fail before accounting is touched.
+Exposes `GET /health` and `POST` routes `/register_sleeve`, `/start_canary`, `/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/capital_flow`, `/config`, `/seed_returns`, and `/acknowledge_fault`. Wrong methods return `405`; unknown paths return `404`; malformed or oversized bodies fail before accounting is touched.
+
+**Authentication & role separation.** Every non-`/health` route requires an `Authorization: Bearer <token>` header, compared in constant time (`hmac.compare_digest`). Two distinct tokens are mandatory: the **operator token** gates the control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and the **trader token** gates the data plane (`/health`, `/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`). Authentication is checked *before* the body is parsed, so an unauthenticated or malformed request can never trip `fail_closed` or mutate core state. Tokens come from `--operator-token`/`--trader-token` or `RISK_OPERATOR_TOKEN`/`RISK_TRADER_TOKEN`. The server refuses to bind outside loopback (`127.0.0.1`, `::1`, `localhost`) without authentication and prints a TLS/reverse-proxy warning for any non-loopback bind. For throwaway local testing only, `--allow-insecure-local-dev` disables auth and is rejected on non-loopback hosts.
 
 ### 4. Wrap Any Existing Bot in 1 Line (`adapter_example.py`)
 ```python

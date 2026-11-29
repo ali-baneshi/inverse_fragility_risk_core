@@ -26,6 +26,19 @@ COINS = ("BTC", "ETH", "SOL")
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FUNDING_PAGE = 500
 DAY_MS = 86_400_000
+MAX_RESPONSE_BYTES = 10_485_760
+
+
+class _TransientHTTPError(RuntimeError):
+    pass
+
+
+class _PermanentHTTPError(RuntimeError):
+    pass
+
+
+def _reject_nonfinite(value: str) -> Any:
+    raise ValueError(f"non-finite JSON constant is not allowed: {value}")
 
 
 class _Client:
@@ -60,14 +73,33 @@ class _Client:
                 conn = self._connection()
                 conn.request("POST", INFO_PATH, body=body, headers=headers)
                 response = conn.getresponse()
-                raw = response.read()
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise _PermanentHTTPError(
+                        f"response exceeds {MAX_RESPONSE_BYTES} bytes"
+                    )
                 if response.status == 429 or 500 <= response.status < 600:
-                    raise RuntimeError(f"HTTP {response.status}: {raw[:200]!r}")
+                    raise _TransientHTTPError(
+                        f"HTTP {response.status}: {raw[:200]!r}"
+                    )
                 if response.status != 200:
-                    raise RuntimeError(f"HTTP {response.status}: {raw[:200]!r}")
+                    raise _PermanentHTTPError(
+                        f"HTTP {response.status}: {raw[:200]!r}"
+                    )
                 self.requests += 1
-                return json.loads(raw.decode("utf-8"))
-            except (OSError, http.client.HTTPException, RuntimeError, json.JSONDecodeError) as exc:
+                return json.loads(
+                    raw.decode("utf-8"), parse_constant=_reject_nonfinite
+                )
+            except _PermanentHTTPError:
+                self._close()
+                raise
+            except (
+                OSError,
+                http.client.HTTPException,
+                _TransientHTTPError,
+                json.JSONDecodeError,
+                ValueError,
+            ) as exc:
                 last_error = exc
                 self._close()
                 if attempt < self.retries:

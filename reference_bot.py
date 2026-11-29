@@ -187,6 +187,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                                 "strategy_id": "trend_convex",
                                 "realized_pnl": t_not * gross_r - exit_fee,
                                 "raw_return": net_r,
+                                "trade_realized_pnl": t_not * net_r,
                                 "released_unrealized_pnl": trend_upnl,
                                 "is_close": True,
                                 "counts_for_canary": True,
@@ -279,10 +280,14 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                         {
                             "strategy_id": "carry_concave",
                             "realized_pnl": -exit_fee,
-                            "raw_return": carry_cum_ret - taker_fee_rt,
+                            # Funding PnL was already realized daily (as a
+                            # non-Canary accrual).  The closing fill only books
+                            # the exit fee, so it must report a sign-consistent
+                            # (fee-adjusted) return; reporting a positive
+                            # cumulative return on a loss fill would trip the
+                            # Canary dust-return guard.
+                            "raw_return": -taker_fee_rt,
                             "is_close": True,
-                            # The completed carry position reports its cumulative
-                            # net return once so Canary advances on a finished trade.
                             "counts_for_canary": True,
                             "released_unrealized_pnl": 0.0,
                             "side": "short",

@@ -21,6 +21,7 @@ FIELD_CANDIDATES = {
     "min_s_price": (6.0, 10.0, 14.0),
     "max_s_struct": (0.2, 0.3, 0.4),
     "initial_floor_ratio": (0.7, 0.8, 0.9),
+    "canary_floor_ratio": (0.8, 0.85, 0.9),
     "vol_floor": (0.02, 0.03, 0.05),
     "hedge_alpha": (0.0, 0.25, 0.6),
     "lease_ttl_sec": (15.0, 30.0, 60.0),
@@ -38,6 +39,7 @@ LOOSEN_IF_LOWER = frozenset(
     {
         "min_s_price",
         "initial_floor_ratio",
+        "canary_floor_ratio",
         "vol_floor",
         "hedge_alpha",
         "canary_unlock_ret",
@@ -126,7 +128,11 @@ def _check_binding_paths() -> None:
     core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
     core.register_sleeve("A", 10000.0)
     core.on_snapshot(
-        1000.0, 10000.0, [Position("A", "BTC", "v", "USDC", "long", 2500.0)], {"BTC": 0.04}
+        1000.0,
+        10000.0,
+        [Position("A", "BTC", "v", "USDC", "long", 2500.0)],
+        {"BTC": 0.04},
+        sleeve_unrealized_pnl={"A": 0.0},
     )
     dec = core.evaluate(TradeIntent("A", "BTC", "v", "USDC", "long", 5000.0), now=1000.0)
     assert dec.action == "RESIZE" and dec.reason == "CAPPED_BY_S_STRUCT", dec
@@ -144,6 +150,7 @@ def _check_hedge_alpha_math() -> None:
                 Position("A", "ETH", "v", "USDC", "short", 1000.0),
             ],
             {"BTC": 0.04, "ETH": 0.04},
+            sleeve_unrealized_pnl={"A": 0.0},
         )
         return core._portfolio_dollar_vol(core.positions)
 
@@ -171,7 +178,11 @@ class _Fuzzer:
         self.pending: dict[str, dict] = {}
         self.now = 10000.0
         self.core.on_snapshot(
-            self.now, 15000.0, list(self.confirmed), {a: 0.04 for a in self.assets}
+            self.now,
+            15000.0,
+            list(self.confirmed),
+            {a: 0.04 for a in self.assets},
+            {sid: 0.0 for sid in self.sleeves},
         )
         self.counts = {
             "eval": 0,
@@ -335,6 +346,8 @@ class _Fuzzer:
         rng = self.rng
         if self.core.last_snapshot_ts is None:
             return
+        if self.now > self.core.last_snapshot_ts + self.core.cfg.lease_ttl_sec:
+            return
         field = rng.choice(list(FIELD_CANDIDATES))
         current = getattr(self.core.cfg, field)
         options = [c for c in FIELD_CANDIDATES[field] if c != current]
@@ -386,9 +399,11 @@ class _Fuzzer:
         before_canary = {k: v.in_canary for k, v in self.core.sleeves.items()}
         before_cfg = self.core.cfg
         before_clock = self.core.clock_high_water
+        before_in_flight = set(self.core.in_flight)
         saved = self.core.dump_state()
         self.core = RiskCore.load_state(saved)
-        self.pending.clear()  # in-flight reservations are lost on a crash
+        assert set(self.core.in_flight) == before_in_flight
+        assert set(self.core.in_flight) == set(self.pending)
         assert self.core.last_snapshot_ts is None, "Must start Fail-Closed after reboot!"
         assert self.core.clock_high_water == before_clock
         assert self.core.cfg == before_cfg
@@ -404,6 +419,7 @@ class _Fuzzer:
                 self.core.total_equity,
                 list(self.confirmed),
                 {"BTC": 0.04},
+                {sid: 0.0 for sid in self.sleeves},
             )
             self.counts["restart_clock"] += 1
         dec = self.core.evaluate(
@@ -427,6 +443,7 @@ class _Fuzzer:
         elif kind == "snapshot":
             _expect_value_error(
                 self.core.on_snapshot, back, self.core.total_equity, list(self.confirmed), {"BTC": 0.04}
+                , {sid: 0.0 for sid in self.sleeves}
             )
             assert self.core.recon_mismatch is True
         elif kind == "fill":
@@ -521,7 +538,10 @@ class _Fuzzer:
                 )
                 assert (
                     canary_used + dec.approved_notional
-                    <= max(0.0, eff_eq) * self.core.cfg.canary_ratio + 1e-6
+                    <= max(0.0, eff_eq)
+                    * self.core.cfg.canary_ratio
+                    / self.core.market_stress_mult
+                    + 1e-6
                 ), f"Canary exposure stacked beyond sleeve cap: {dec}"
                 self.counts["canary"] += 1
             if dec.reason == "CAPPED_BY_S_PRICE":

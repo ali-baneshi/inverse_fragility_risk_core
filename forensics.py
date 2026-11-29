@@ -30,6 +30,19 @@ def _finite_number(value: object) -> Optional[float]:
     return number if math.isfinite(number) else None
 
 
+def _reject_duplicate_pairs(pairs: List[tuple[str, object]]) -> Dict[str, object]:
+    result: Dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite(value: str) -> object:
+    raise ValueError(f"non-finite JSON constant: {value}")
+
+
 @dataclass(frozen=True)
 class ForensicsReport:
     total_events: int
@@ -54,6 +67,10 @@ class ForensicsReport:
     canary_fill_entries: int = 0
     sizing_shaved_pct: float = 0.0
     total_rejected_notional: float = 0.0
+    fault_halts: int = 0
+    fault_acknowledgements: int = 0
+    capital_flows: int = 0
+    config_activations: int = 0
 
 
 def analyze_audit_log(audit_path: Path) -> ForensicsReport:
@@ -76,6 +93,10 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     sizing_desired = 0.0
     sizing_approved = 0.0
     rejected_notional = 0.0
+    fault_halts = 0
+    fault_acknowledgements = 0
+    capital_flows = 0
+    config_activations = 0
     last_canary: Dict[str, bool] = {}
     canary_observed: set[str] = set()
     expected_prev = "0" * 64
@@ -84,7 +105,8 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
 
     with open(audit_path, "r", encoding="utf-8") as f:
         for idx, line in enumerate(f, start=1):
-            line = line.strip()
+            raw_line = line.rstrip("\r\n")
+            line = raw_line.strip()
             if not line:
                 blank_lines += 1
                 if chain_valid:
@@ -93,8 +115,12 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 continue
             total_events += 1
             try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
+                rec = json.loads(
+                    line,
+                    object_pairs_hook=_reject_duplicate_pairs,
+                    parse_constant=_reject_nonfinite,
+                )
+            except (json.JSONDecodeError, ValueError):
                 if chain_valid:
                     chain_valid = False
                     tamper_line = idx
@@ -104,6 +130,22 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     chain_valid = False
                     tamper_line = idx
                 continue
+
+            if chain_valid:
+                try:
+                    canonical_line = json.dumps(
+                        rec,
+                        sort_keys=True,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    )
+                except (TypeError, ValueError):
+                    chain_valid = False
+                    tamper_line = idx
+                else:
+                    if canonical_line != raw_line:
+                        chain_valid = False
+                        tamper_line = idx
 
             # Verify SHA-256 tamper-evident hash chain
             rec_hash = rec.get("hash")
@@ -190,6 +232,13 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                         canary_fill_entries += 1
                     last_canary[sid] = in_canary
 
+            elif ev == "snapshot":
+                sleeve_canary = rec.get("sleeve_canary")
+                if isinstance(sleeve_canary, dict):
+                    for sid, in_canary in sleeve_canary.items():
+                        if isinstance(sid, str) and isinstance(in_canary, bool):
+                            last_canary[sid] = in_canary
+
             elif ev == "register_sleeve":
                 sid = rec.get("strategy_id")
                 if isinstance(sid, str):
@@ -203,6 +252,16 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     loosen_attempts += 1
                 elif status == "APPLIED_IMMEDIATELY":
                     tighten_count += 1
+                    config_activations += 1
+
+            elif ev == "fault_marked":
+                fault_halts += 1
+
+            elif ev == "acknowledge_fault":
+                fault_acknowledgements += 1
+
+            elif ev == "capital_flow":
+                capital_flows += 1
 
     shaved = ((desired_sum - approved_sum) / desired_sum * 100.0) if desired_sum > 0 else 0.0
     sizing_shaved = (
@@ -233,6 +292,10 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         canary_fill_entries=canary_fill_entries,
         sizing_shaved_pct=round(sizing_shaved, 1),
         total_rejected_notional=round(rejected_notional, 2),
+        fault_halts=fault_halts,
+        fault_acknowledgements=fault_acknowledgements,
+        capital_flows=capital_flows,
+        config_activations=config_activations,
     )
 
 
@@ -259,6 +322,13 @@ def print_report(rep: ForensicsReport) -> None:
     )
     print(f"Rejected Requests       : {rep.rejected_events}")
     print(f"Operator Discipline     : loosen_attempts(timelocked)={rep.config_loosen_attempts}, tighten_applied={rep.config_tighten_count}")
+    print(
+        "Operational Accounting  : "
+        f"fault_halts={rep.fault_halts}, "
+        f"fault_acknowledgements={rep.fault_acknowledgements}, "
+        f"capital_flows={rep.capital_flows}, "
+        f"config_activations={rep.config_activations}"
+    )
 
 
 def main() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import fcntl
 import json
 import math
 import os
@@ -31,6 +32,11 @@ def _atomic_write(path: Path, text: str) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, path)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
@@ -87,9 +93,17 @@ def cmd_xray(args: argparse.Namespace) -> None:
     print(f"Worst Trade      : {rep.worst_trade:+.2%} ({rep.tail_to_win_ratio:.1f}x avg win)")
     print(f"Mean w/o Top 3   : {rep.mean_without_top3:+.2%}")
     print(f"Friction BreakEv : +{rep.friction_break_even:.2%} extra round-trip cost kills edge")
+    print(
+        f"Geometric BreakEv: +{rep.friction_break_even_geometric:.2%} "
+        "extra cost zeroes compounded growth"
+    )
     print(f"95% Proof Horizon: {rep.trades_for_95pct_proof:.0f} trades")
     print(f"Safe Left-of-K   : {rep.safe_left_f:.2f}x (EmpKelly={rep.empirical_kelly_f:.2f}x)")
     print(f"Ruin Odds (>{args.ruin_dd:.0%}): at 1.0x = {rep.bootstrap_ruin_prob_at_1x:.1%} -> at Safe = {rep.bootstrap_ruin_prob_at_safe:.1%}")
+    print(
+        f"Deflated Sharpe  : P={rep.deflated_sharpe_prob:.1%} "
+        f"(M={args.trials}, block={rep.bootstrap_block_length}, sims={rep.bootstrap_n_sims})"
+    )
     print(f"Flags            : {rep.flags or ['NONE']}")
     print(f"Deployment Plan  : {plan.note}")
 
@@ -140,9 +154,7 @@ def cmd_init(args: argparse.Namespace) -> None:
             raise ValueError("sleeve equity must be finite")
         core.register_sleeve(sid, equity)
         if start_canary:
-            core.sleeves[sid].in_canary = True
-            core.sleeves[sid].canary_entered_at = now
-            core.clock_high_water = now
+            core.start_canary(sid, now)
 
     _atomic_write(Path(args.state), core.dump_state())
     print(f"Initialized RiskCore state at {args.state} with {len(core.sleeves)} sleeve(s).")
@@ -156,40 +168,26 @@ def cmd_eval(args: argparse.Namespace) -> None:
     reservation semantics.
     """
     state_path = Path(args.state)
-    core = RiskCore.load_state(state_path.read_text(encoding="utf-8"))
     now = _require_finite_now(args.now if args.now is not None else time.time())
 
+    snapshot_payload = None
     if args.snapshot:
-        snap = _strict_json_loads(args.snapshot, "snapshot")
-        if not isinstance(snap, dict):
+        snapshot_payload = _strict_json_loads(args.snapshot, "snapshot")
+        if not isinstance(snapshot_payload, dict):
             raise ValueError("snapshot must be a JSON object")
-        raw_positions = snap.get("positions", [])
+        raw_positions = snapshot_payload.get("positions", [])
         if not isinstance(raw_positions, list):
             raise ValueError("snapshot.positions must be a list")
-        positions = []
+        parsed_positions = []
         for raw_position in raw_positions:
             if not isinstance(raw_position, dict):
                 raise ValueError("each snapshot position must be an object")
-            positions.append(
+            parsed_positions.append(
                 Position(**{**raw_position, "risk_roots": _risk_roots_tuple(raw_position, "position")})
             )
-        snap_ts = _require_finite_now(snap.get("timestamp", now))
+        snap_ts = _require_finite_now(snapshot_payload.get("timestamp", now))
         if snap_ts > now:
             raise ValueError("snapshot timestamp may not be later than --now")
-        try:
-            core.on_snapshot(
-                timestamp=snap_ts,
-                confirmed_total_equity=snap["total_equity"],
-                positions=positions,
-                asset_daily_returns=snap.get("asset_daily_returns"),
-                sleeve_unrealized_pnl=snap.get("sleeve_unrealized_pnl"),
-                market_stress_mult=snap.get("market_stress_mult", 1.0),
-            )
-        except ValueError:
-            # A rejected snapshot may have flipped recon_mismatch / fault_halted
-            # in memory.  Persist that fail-closed state before exiting.
-            _atomic_write(state_path, core.dump_state())
-            raise
 
     intent_data = _strict_json_loads(args.intent, "intent")
     if not isinstance(intent_data, dict):
@@ -197,9 +195,37 @@ def cmd_eval(args: argparse.Namespace) -> None:
     intent = TradeIntent(
         **{**intent_data, "risk_roots": _risk_roots_tuple(intent_data, "intent")}
     )
-    dec = core.evaluate(intent, now=now)
-    _atomic_write(state_path, core.dump_state())
-    print(json.dumps(_json_safe(asdict(dec)), indent=2, allow_nan=False))
+
+    lock_path = state_path.with_name(state_path.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        raw_state = state_path.read_text(encoding="utf-8")
+        state_payload = _strict_json_loads(raw_state, "state")
+        if isinstance(state_payload, dict) and "_sidecar" in state_payload:
+            raise ValueError(
+                "state is managed by sidecar.py; use the audited sidecar routes "
+                "instead of cli.py eval"
+            )
+        core = RiskCore.load_state(raw_state)
+        if snapshot_payload is not None:
+            try:
+                core.on_snapshot(
+                    timestamp=snap_ts,
+                    confirmed_total_equity=snapshot_payload["total_equity"],
+                    positions=parsed_positions,
+                    asset_daily_returns=snapshot_payload.get("asset_daily_returns"),
+                    sleeve_unrealized_pnl=snapshot_payload.get("sleeve_unrealized_pnl"),
+                    market_stress_mult=snapshot_payload.get("market_stress_mult", 1.0),
+                )
+            except ValueError:
+                # A rejected snapshot may have flipped recon_mismatch / fault_halted
+                # in memory.  Persist that fail-closed state before exiting.
+                _atomic_write(state_path, core.dump_state())
+                raise
+        dec = core.evaluate(intent, now=now)
+        _atomic_write(state_path, core.dump_state())
+        print(json.dumps(_json_safe(asdict(dec)), indent=2, allow_nan=False))
 
 
 def cmd_forensics(args: argparse.Namespace) -> None:
@@ -240,7 +266,11 @@ def main() -> None:
     p_f.set_defaults(func=cmd_forensics)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ from hyperliquid_paper import (
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from reference_bot import _position_return, _trend_exit_accounting, run_reference_bot
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
-from sidecar import MAX_BODY_BYTES, SidecarEngine, make_handler
+from sidecar import MAX_BODY_BYTES, AuthConfig, SidecarEngine, make_handler
 from xray import run_xray
 
 
@@ -101,10 +101,10 @@ def test_invalid_and_duplicate_fills_fail_closed() -> None:
     core = _fresh_core()
     decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1001.0)
     assert decision.order_id is not None
-    core.on_fill(decision.order_id, "A", 100.0, 0.0, 1001.0)
+    core.on_fill(decision.order_id, "A", 100.0, 0.01, 1001.0)
     assert core.sleeves["A"].equity == 10100.0
     try:
-        core.on_fill(decision.order_id, "A", 100.0, 0.0, 1001.0)
+        core.on_fill(decision.order_id, "A", 100.0, 0.01, 1001.0)
     except ValueError:
         pass
     else:
@@ -242,7 +242,7 @@ def test_clock_spoof_cannot_backdate_or_fast_forward_gates() -> None:
     sleeve.canary_entered_at = 1000.0
     sleeve.canary_trades = 15
     sleeve.canary_cum_ret = 0.0
-    core.on_fill(None, "A", 0.0, 1.0, 10**9)
+    core.on_fill(None, "A", 1.0, 1.0, 10**9)
     assert sleeve.in_canary is True
 
 
@@ -264,15 +264,36 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
         Position("A", "BTC", "venue", "USDC", "long", 1000.0),
         Position("A", "ETH", "venue", "USDC", "long", 1000.0),
     ]
-    for net_mark in (100.0, 0.0):
-        core = _fresh_core()
-        core.on_snapshot(
-            1001.0,
-            10000.0,
-            positions,
-            {"BTC": 0.04, "ETH": 0.04},
-            sleeve_unrealized_pnl={"A": net_mark},
-        )
+    core = _fresh_core()
+    core.on_snapshot(
+        1001.0,
+        10000.0,
+        positions,
+        {"BTC": 0.04, "ETH": 0.04},
+        sleeve_unrealized_pnl={"A": 100.0},
+    )
+    core.on_fill(
+        None,
+        "A",
+        realized_pnl=-50.0,
+        raw_return=-0.01,
+        timestamp=1002.0,
+        is_close=True,
+        counts_for_canary=True,
+        released_unrealized_pnl=-50.0,
+    )
+    assert core.recon_mismatch is False
+    assert abs(core.sleeves["A"].unrealized_pnl - 150.0) < 1e-9
+
+    core = _fresh_core()
+    core.on_snapshot(
+        1001.0,
+        10000.0,
+        positions,
+        {"BTC": 0.04, "ETH": 0.04},
+        sleeve_unrealized_pnl={"A": 0.0},
+    )
+    try:
         core.on_fill(
             None,
             "A",
@@ -283,8 +304,11 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
             counts_for_canary=True,
             released_unrealized_pnl=-50.0,
         )
-        assert core.recon_mismatch is False
-        assert abs(core.sleeves["A"].unrealized_pnl - (net_mark + 50.0)) < 1e-9
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Zero sleeve mark allowed an unprovable release")
+    assert core.recon_mismatch is True
 
     core = _fresh_core()
     core.on_snapshot(
@@ -512,7 +536,7 @@ def test_opening_fill_does_not_count_for_canary() -> None:
     assert sleeve.equity == 9995.0
 
     core.on_fill(
-        None, "A", realized_pnl=0.0, raw_return=0.01, timestamp=1002.0,
+        None, "A", realized_pnl=1.0, raw_return=0.01, timestamp=1002.0,
         is_close=True, counts_for_canary=True,
     )
     assert sleeve.canary_trades == 1
@@ -736,6 +760,19 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
         assert report.total_evaluations == 1
         assert report.total_desired_notional == 0.0
         assert report.realized_pnl_total == 0.0
+        # The hardened startup integrity model requires a pre-existing audit
+        # log to be paired with a matching state checkpoint; otherwise the
+        # engine fails closed (AUDIT_STATE_MISSING).  Provide the checkpoint so
+        # this test still proves the sidecar can append to a hash-valid log
+        # that also contains malformed (but correctly hashed) records.
+        state_payload = json.loads(RiskCore().dump_state())
+        state_payload["_sidecar"] = {
+            "schema_version": 1,
+            "last_audit_hash": report.head_hash,
+        }
+        (Path(tmp) / "state.json").write_text(
+            json.dumps(state_payload), encoding="utf-8"
+        )
         engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
         code, _ = engine.handle(
             "/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0
@@ -1523,7 +1560,7 @@ def test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap() -> Non
         assert session.ticks[-1]["action"]["stale_delay_sec"] == 0.0
 
 
-def test_paper_stale_exit_refreshes_reference_and_records_delay() -> None:
+def test_paper_stale_exit_preserves_reference_and_exposes_outage_gap() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [110.0])
@@ -1555,9 +1592,14 @@ def test_paper_stale_exit_refreshes_reference_and_records_delay() -> None:
         with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
             session._tick(ticks_file)
 
-        assert engine.core.sleeves["A"].in_canary is False
-        assert 0.0 < session.trades[-1]["exit_slippage_bps"] < 10.0
-        assert session.ticks[-1]["action"]["stale_delay_sec"] > 9.0
+        # A stale exit must keep the original decision reference so the outage
+        # price gap is surfaced to the Reality-Gap Canary brake instead of being
+        # silently refreshed away against the current book.
+        assert engine.core.sleeves["A"].in_canary is True
+        assert session.trades[-1]["exit_slippage_bps"] > 900.0
+        action = session.ticks[-1]["action"]
+        assert action["stale_delay_sec"] > 9.0
+        assert action.get("outage_gap_bps", 0.0) > 900.0
 
 
 def test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick() -> None:
@@ -1762,7 +1804,7 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 20
     core.on_snapshot(100_001.0, 10_000.0, [])
-    core.on_fill(None, "A", 0.0, 0.01, 100_002.0)
+    core.on_fill(None, "A", 1.0, 0.01, 100_002.0)
     assert sleeve.in_canary is True, "stale snapshot backdated the Canary wall-time gate"
 
     # Floor breach: same rule via the heartbeat path.
@@ -1785,23 +1827,37 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 20
     core.on_snapshot(100_001.0, 8050.0, [])
-    core.on_fill(None, "A", 0.0, 0.01, 100_002.0)
+    core.on_fill(None, "A", 1.0, 0.01, 100_002.0)
     assert sleeve.in_canary is True, "floor-breach Canary was backdated by a stale snapshot"
 
 
 def test_conservative_total_equity_blocks_unconfirmed_gain_inflation() -> None:
     core = _fresh_core()
-    core.on_fill(
-        None,
-        "A",
-        0.0,
-        0.0,
+    try:
+        core.on_fill(
+            None,
+            "A",
+            0.0,
+            0.0,
+            1001.0,
+            is_close=True,
+            counts_for_canary=False,
+            released_unrealized_pnl=-50_000.0,
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Impossible negative release created an unconfirmed gain")
+    assert core.recon_mismatch is True
+
+    core = _fresh_core()
+    core.on_snapshot(
         1001.0,
-        is_close=True,
-        counts_for_canary=False,
-        released_unrealized_pnl=-50_000.0,
+        60_000.0,
+        [],
+        {"BTC": 0.04},
+        sleeve_unrealized_pnl={"A": 50_000.0},
     )
-    assert core.sleeves["A"].unrealized_pnl == 50_000.0
     assert core.total_equity == 10_000.0, "unconfirmed unrealized gain inflated risk capacity"
     decision = core.evaluate(
         TradeIntent("A", "BTC", "venue", "USDC", "long", 100_000.0, 1.0), now=1002.0
@@ -1937,9 +1993,11 @@ def test_reference_bot_carry_exit_does_not_double_step_canary() -> None:
         # Closing fills now pay the exit half of the round-trip taker fee.
         assert all(rec["realized_pnl"] <= 0.0 for rec in closes)
         assert any(rec["realized_pnl"] < 0.0 for rec in closes)
-        assert any(rec["raw_return"] != 0.0 for rec in closes), (
-            "the completed carry trade must report its cumulative return"
-        )
+        # The close reports a fee-adjusted return that is sign-consistent with
+        # the realized fee it books (never a positive cumulative return on a
+        # negative-PnL fill, which is the Canary dust-return abuse).
+        assert all(rec["raw_return"] <= 0.0 for rec in closes)
+        assert any(rec["raw_return"] != 0.0 for rec in closes)
 
 
 def test_paper_quantity_weighted_exit_slippage() -> None:
@@ -2024,6 +2082,45 @@ def test_canary_capacity_is_total_sleeve_exposure() -> None:
     assert second_distinct.action == "REJECT"
     assert second_distinct.order_id is None
     assert sum(position.notional for position in core.in_flight.values()) == 500.0
+
+
+def test_entry_fill_is_counted_before_next_snapshot() -> None:
+    """A filled entry is real exposure and must gate the next order even when
+    no authoritative snapshot has landed yet.  Otherwise a burst of entries
+    each sees an empty book and breaches S_price / S_struct."""
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    first = core.evaluate(TradeIntent("A", "BTC", "binance", "USDC", "long", 3000.0), now=1001.0)
+    assert first.action == "ALLOW" and first.approved_notional == 3000.0
+    core.on_fill(
+        first.order_id, "A", 0.0, 0.0, 1002.0,
+        expected_price=100.0, actual_price=100.0, asset="BTC", side="long",
+        is_close=False, counts_for_canary=False,
+    )
+    assert [p.notional for p in core.positions] == [3000.0], "filled entry was dropped"
+    # Without tracking the first fill this second 3000 order would also pass,
+    # leaving cushion/(6000*0.04)=8.33 sigmas < min_s_price=10.
+    second = core.evaluate(TradeIntent("A", "BTC", "binance", "USDC", "long", 3000.0), now=1003.0)
+    assert second.action == "RESIZE" and abs(second.approved_notional - 2000.0) < 1e-6, second
+    book = core.positions + list(core.in_flight.values())
+    cushion = core.sleeves["A"].equity - core.sleeves["A"].floor
+    assert cushion / core._portfolio_dollar_vol(book) >= core.cfg.min_s_price - 1e-9
+
+    # The shared structural bulkhead must also see the filled entry: a 30% cap
+    # on 10000 is 3000, so a second same-bucket order is rejected outright.
+    core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
+    core.register_sleeve("A", 10000.0)
+    core.on_snapshot(2000.0, 10000.0, [], {"BTC": 0.04})
+    a = core.evaluate(TradeIntent("A", "BTC", "binance", "USDC", "long", 3000.0), now=2001.0)
+    assert a.action == "ALLOW" and a.approved_notional == 3000.0
+    core.on_fill(
+        a.order_id, "A", 0.0, 0.0, 2002.0,
+        expected_price=100.0, actual_price=100.0, asset="BTC", side="long",
+        is_close=False, counts_for_canary=False,
+    )
+    b = core.evaluate(TradeIntent("A", "BTC", "binance", "USDC", "long", 3000.0), now=2003.0)
+    assert b.action == "REJECT" and b.reason == "STRUCTURAL_BULKHEAD_FULL", b
 
 
 def test_sidecar_monotonic_clock_and_audit_hash_order() -> None:
@@ -2313,7 +2410,9 @@ def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> Non
     assert "outage_gap_bps" not in normal
 
     stale = run_case(900.0, 110.0, 5.0)
-    assert stale["decision_mid"] == 110.0
+    # A stale end-of-run exit preserves the original pending decision mid so the
+    # outage price gap stays visible to the Reality-Gap brake.
+    assert stale["decision_mid"] == 100.0
     assert stale["stale_delay_sec"] > 5.0
     assert stale["outage_gap_bps"] > 900.0
 
@@ -2487,7 +2586,7 @@ def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
             "/fill",
             {
                 "strategy_id": "A",
-                "realized_pnl": 0.0,
+                "realized_pnl": 1.0,
                 "raw_return": 0.01,
                 "is_close": True,
                 "counts_for_canary": True,
@@ -3325,7 +3424,7 @@ def test_paper_public_client_rejects_nonfinite_json() -> None:
     class _Response:
         status = 200
 
-        def read(self) -> bytes:
+        def read(self, amt: int = -1) -> bytes:
             return b'{"status": NaN}'
 
         def getheader(self, name: str) -> None:
@@ -3525,6 +3624,7 @@ def test_sidecar_rejected_routes_preserve_runtime_state() -> None:
                         "notional": 100.0,
                     }
                 ],
+                "sleeve_unrealized_pnl": {"A": 0.0},
                 "market_stress_mult": 1.5,
             },
             now=1001.0,
@@ -3959,6 +4059,224 @@ def test_cli_eval_persists_fail_closed_state_on_rejected_snapshot() -> None:
         assert persisted["fault_halted"] is True
         assert persisted["recon_mismatch"] is True
 
+
+def test_lookthrough_shared_bulkhead_and_canonicalization() -> None:
+    # An asset implicitly maps to its own look-through root, and all tokens are
+    # canonicalised (upper-case, stripped), so a spot ``BTC`` position and a
+    # derivative carrying ``risk_roots=(" btc ",)`` share one structural bucket.
+    core = RiskCore(RiskConfig(min_s_price=5.0, max_s_struct=0.30, vol_floor=0.03))
+    core.register_sleeve("defi", 10000.0)
+    spot = Position("defi", "BTC", "venue", "USDC", "long", 2000.0)
+    core.on_snapshot(
+        100.0,
+        10000.0,
+        [spot],
+        {"BTC": 0.03, "BTC_CARRY": 0.03},
+        sleeve_unrealized_pnl={"defi": 0.0},
+    )
+    decision = core.evaluate(
+        TradeIntent(
+            "defi", "BTC_CARRY", "venue2", "USDT", "long", 2000.0, risk_roots=(" btc ",)
+        ),
+        now=101.0,
+    )
+    assert decision.action == "RESIZE", decision
+    assert abs(decision.approved_notional - 1000.0) < 1.0
+    assert abs(decision.s_struct - 0.30) < 1e-3
+    spot_keys = set(core._fault_keys("BTC", "venue", "USDC", ()))
+    deriv_keys = set(core._fault_keys("BTC_CARRY", "venue2", "USDT", (" btc ",)))
+    assert "root:BTC" in spot_keys and "root:BTC" in deriv_keys
+    assert spot_keys & deriv_keys, "spot and look-through derivative must share a bucket"
+
+
+def test_canary_geometric_compounding_and_sign_guard() -> None:
+    # initial_floor_ratio == 1.0 traps every sleeve at birth with zero cushion.
+    try:
+        RiskConfig(initial_floor_ratio=1.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("initial_floor_ratio == 1.0 must be rejected")
+
+    # A loss fill may not claim a positive return to unlock Canary.
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.in_canary = True
+    sleeve.canary_entered_at = 1000.0
+    try:
+        core.on_fill(
+            None, "A", realized_pnl=-5.0, raw_return=0.01, timestamp=1001.0,
+            is_close=True, counts_for_canary=True,
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("contradictory realized_pnl/raw_return was accepted")
+    assert core.fault_halted is True
+
+    # Canary returns compound geometrically, not linearly: +10% twice == 21%.
+    core = _fresh_core()
+    sleeve = core.sleeves["A"]
+    sleeve.in_canary = True
+    sleeve.canary_entered_at = 1000.0
+    for ts in (1001.0, 1002.0):
+        core.on_fill(
+            None, "A", realized_pnl=10.0, raw_return=0.10, timestamp=ts,
+            is_close=True, counts_for_canary=True,
+        )
+    assert abs(sleeve.canary_cum_ret - 0.21) < 1e-9
+
+
+def test_forensics_rejects_duplicate_keys_and_noncanonical_lines() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        audit_path.write_text(
+            '{"event": "fill", "realized_pnl": 1.0, "realized_pnl": 2.0}\n',
+            encoding="utf-8",
+        )
+        report = analyze_audit_log(audit_path)
+        assert report.chain_valid is False
+        assert report.tamper_line == 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_path = Path(tmp) / "audit.jsonl"
+        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0)
+        assert analyze_audit_log(audit_path).chain_valid is True
+        text = audit_path.read_text(encoding="utf-8")
+        # Re-formatting a line (extra whitespace) keeps the parsed dict and hash
+        # identical but must still be flagged as a non-canonical raw-line edit.
+        tampered = text.replace(",", ", ", 1)
+        assert tampered != text
+        audit_path.write_text(tampered, encoding="utf-8")
+        report = analyze_audit_log(audit_path)
+        assert report.chain_valid is False
+        assert report.tamper_line == 1
+
+
+def test_sidecar_auth_role_separation_and_unauth_dos_immunity() -> None:
+    auth = AuthConfig(operator_token="op-secret", trader_token="tr-secret")
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine, auth))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+
+        def post(path: str, body: bytes, token: str | None) -> tuple[int, dict]:
+            headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+            if token is not None:
+                headers["Authorization"] = f"Bearer {token}"
+            connection = http.client.HTTPConnection(host, port, timeout=3.0)
+            connection.request("POST", path, body=body, headers=headers)
+            response = connection.getresponse()
+            payload = json.loads(response.read() or b"{}")
+            status = response.status
+            connection.close()
+            return status, payload
+
+        try:
+            snap = json.dumps({"total_equity": 10000.0, "positions": []}).encode("utf-8")
+            # Unauthenticated malformed body must be rejected BEFORE parsing and
+            # must not trip the engine's fail-closed fault halt (DoS immunity).
+            assert post("/snapshot", b"{not-json", None)[0] == 401
+            assert engine.core.fault_halted is False
+            # Trader token may snapshot; operator token is not required here.
+            assert post("/snapshot", snap, "tr-secret")[0] == 200
+            # Trader token cannot reach an operator-only route.
+            reg = json.dumps({"strategy_id": "B", "equity": 1000.0}).encode("utf-8")
+            assert post("/register_sleeve", reg, "tr-secret")[0] == 403
+            # Operator token may.
+            assert post("/register_sleeve", reg, "op-secret")[0] == 200
+            # Wrong token is rejected.
+            assert post("/snapshot", snap, "nope")[0] == 401
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+
+def test_xray_block_bootstrap_small_kelly_and_safe_plan() -> None:
+    from pipeline_demo import derive_deployment_plan
+    from xray import _bootstrap_ruin_prob, _search_kelly, run_xray
+
+    # Clustered losses must not look safer than an i.i.d. reshuffle: the block
+    # bootstrap preserves loss runs and reports a strictly higher ruin risk.
+    clustered = [-0.25] * 5 + [0.06] * 45
+    iid = _bootstrap_ruin_prob(clustered, 0.5, 0.25, n_sims=400, seed=7, block_length=1)
+    block = _bootstrap_ruin_prob(clustered, 0.5, 0.25, n_sims=400, seed=7, block_length=5)
+    assert block > iid
+
+    # A small positive Kelly fraction (f* < 0.025) must be recovered, never
+    # rounded down to 0.0 by a coarse grid.
+    small_kelly = [0.22, -0.218] * 50
+    f_star, growth = _search_kelly(small_kelly, 1.0)
+    assert 0.0 < f_star < 0.025 and growth > 0.0
+
+    # derive_deployment_plan defaults to a safe structural cap, never 0.90.
+    healthy = run_xray(
+        "healthy", [0.02, -0.01, 0.03, 0.015, -0.005, 0.025, 0.01, -0.008] * 6,
+        ruin_dd=0.25, num_trials=5,
+    )
+    plan = derive_deployment_plan(healthy)
+    assert plan.config.max_s_struct <= 0.30
+
+
+def test_in_flight_survives_dump_and_load() -> None:
+    core = _fresh_core()
+    decision = core.evaluate(
+        TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), now=1001.0
+    )
+    assert decision.order_id and decision.order_id in core.in_flight
+    reborn = RiskCore.load_state(core.dump_state())
+    assert decision.order_id in reborn.in_flight, "in_flight reservation lost on restart"
+    assert reborn.last_snapshot_ts is None, "restart must stay fail-closed"
+    reborn.on_snapshot(1002.0, 10000.0, [], {"BTC": 0.04})
+    reborn.on_fill(
+        decision.order_id, "A", realized_pnl=1.0, raw_return=0.01, timestamp=1002.0,
+        is_close=False, counts_for_canary=False,
+    )
+    assert decision.order_id not in reborn.in_flight
+
+
+def test_hyperliquid_live_spread_feeds_stress() -> None:
+    def book(bid: float, ask: float) -> dict:
+        return {
+            "coin": "BTC",
+            "levels": [[{"px": f"{bid}", "sz": "10"}], [{"px": f"{ask}", "sz": "10"}]],
+            "time": 1_000_000,
+        }
+
+    meta = [
+        {"universe": [{"name": "BTC"}]},
+        [
+            {
+                "markPx": "100", "midPx": "100", "funding": "0.00001",
+                "openInterest": "1000", "dayNtlVlm": "1000000",
+            }
+        ],
+    ]
+    books = iter([book(99.95, 100.05)] * 4 + [book(99.5, 100.5)])
+
+    def fake_post(payload: dict) -> tuple:
+        if payload["type"] == "l2Book":
+            return next(books), 1.0
+        return meta, 1.0
+
+    client = HyperliquidPublicClient(timeout_sec=1.0, max_retries=0)
+    with patch.object(client, "_post", side_effect=fake_post):
+        for _ in range(4):
+            client.fetch_book("BTC")
+        normal = client.fetch_context("BTC")
+        client.fetch_book("BTC")  # a single wide-spread (100 bps) observation
+        wide = client.fetch_context("BTC")
+    assert client.spread_history, "observed spreads must be recorded"
+    assert wide.stress_mult > normal.stress_mult, (
+        "live spread widening must raise the stress multiplier"
+    )
+
+
 def run_hardening_tests() -> None:
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
@@ -4002,7 +4320,7 @@ def run_hardening_tests() -> None:
     test_paper_stale_pending_entry_expires_after_outage()
     test_paper_frozen_book_stops_lease_renewal()
     test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap()
-    test_paper_stale_exit_refreshes_reference_and_records_delay()
+    test_paper_stale_exit_preserves_reference_and_exposes_outage_gap()
     test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick()
     test_paper_end_of_run_retries_thin_book_partial()
     test_paper_http_client_retries_429_and_reuses_connection()
@@ -4019,6 +4337,7 @@ def run_hardening_tests() -> None:
     test_paper_local_clock_survives_wall_clock_step_back()
     test_paper_seed_volatility_rejects_non_finite()
     test_canary_capacity_is_total_sleeve_exposure()
+    test_entry_fill_is_counted_before_next_snapshot()
     test_sidecar_monotonic_clock_and_audit_hash_order()
     test_sidecar_http_clock_survives_wall_step_back()
     test_forensics_reports_clock_skew_rejects()
@@ -4073,6 +4392,13 @@ def run_hardening_tests() -> None:
     test_pending_config_activates_before_loosening_decision()
     test_forensics_cli_exit_codes()
     test_xray_caps_safe_fraction_without_losing_trades()
+    test_lookthrough_shared_bulkhead_and_canonicalization()
+    test_canary_geometric_compounding_and_sign_guard()
+    test_forensics_rejects_duplicate_keys_and_noncanonical_lines()
+    test_sidecar_auth_role_separation_and_unauth_dos_immunity()
+    test_xray_block_bootstrap_small_kelly_and_safe_plan()
+    test_in_flight_survives_dump_and_load()
+    test_hyperliquid_live_spread_feeds_stress()
     print("CORE HARDENING REGRESSIONS PASSED.")
 
 

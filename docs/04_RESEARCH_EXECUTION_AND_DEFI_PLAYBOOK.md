@@ -26,7 +26,7 @@ Do not rely on a single strategy regime. Pair a **Concave** sleeve (earns during
 
 Covered in full in `docs/01_FIRST_PRINCIPLES_AND_PHILOSOPHY.md` and `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`:
 - **Pre-Flight (`xray.py`):** Expose tail bombs, lab overfitting, slippage fragility, lucky top-3 outlier dependence, and inverse-bootstrap `safe_left_f`.
-- **In-Flight (`risk_core.py` + `sidecar.py`):** Enforce `S_price` and `S_struct` (with Look-Through `risk_roots`) Ex-Ante across isolated sleeves, protected by `reduce_only` safety, `In-Flight` reservations, `Dead-Man's Lease`, `Reconciliation Guard`, `Reality-Gap` slippage brake, and `Ulysses Timelock`.
+- **In-Flight (`risk_core.py` + `sidecar.py`):** Enforce `S_price` and `S_struct` (with Look-Through `risk_roots`) Ex-Ante across isolated sleeves, protected by `reduce_only` safety, `In-Flight` reservations, `Dead-Man's Lease`, `Reconciliation Guard`, `Reality-Gap` slippage brake, and `Ulysses Timelock`. The HTTP sidecar is split into an authenticated operator control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and a trader data plane (`/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`, `/health`), each gated by a distinct bearer token and bound to loopback by default.
 - **Cold Separation:** Sweep realized profits one-way into an off-exchange Cold Vault (`suggest_vault_sweep` + `record_capital_flow`).
 - **Post-Flight (`forensics.py`):** Verify the `SHA-256` hash-chained `audit.jsonl` and audit risk shaved, infra alerts, and operator discipline.
 

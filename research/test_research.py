@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
 
 import fetch_public_data
 import strategy_research as research
+from sidecar import SidecarEngine
 from forensics import analyze_audit_log
 
 DAY_MS = 86_400_000
@@ -135,7 +136,11 @@ def test_same_day_collision_is_clock_clean() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         out = research._run_dual(
             Path(tmp), [trend_trade], bars, [carry_trade],
-            None, False, 0.0007, [0.0] * len(bars), [0.0] * len(bars),
+            # A wide structural cap lets both sleeves hold a same-day position
+            # so the shared intra-day cursor is actually exercised; the live
+            # dual run uses max_s_struct=0.9 for the same reason.
+            replace(research.RiskConfig(), max_s_struct=0.9),
+            False, 0.0007, [0.0] * len(bars), [0.0] * len(bars),
         )
         f = out["forensics"]
         assert f["chain_valid"] is True
@@ -403,6 +408,70 @@ def test_stage4_plan_ignores_out_of_sample_returns() -> None:
         ), name
 
 
+def test_day0_stress_proxy_has_no_lookahead() -> None:
+    """Perturbing bars[0].close must not change the day-0 market stress proxy."""
+    history = [
+        research.DailyBar(
+            f"2024-01-{i + 1:02d}", 100.0, 101.0, 99.0,
+            100.0 + (i % 4) * 0.7, 1000.0, 0.0001,
+        )
+        for i in range(8)
+    ]
+
+    def bars_with(close0: float):
+        return [
+            research.DailyBar(
+                f"2024-02-{i + 1:02d}", 100.0, 101.0, 99.0,
+                close0 if i == 0 else 100.0, 1000.0, 0.0001,
+            )
+            for i in range(8)
+        ]
+
+    base = research._stress_proxy(bars_with(100.0), 0, history)
+    shifted = research._stress_proxy(bars_with(500.0), 0, history)
+    assert math.isfinite(base)
+    assert base == shifted, "day-0 stress proxy leaked bars[0].close (lookahead bias)"
+
+
+def test_same_day_exit_entry_observes_return_once() -> None:
+    """A same-day exit+entry must observe each day's return exactly once."""
+    from collections import Counter
+
+    bars = [
+        research.DailyBar(f"2024-06-{i + 1:02d}", 100.0, 101.0, 99.0, 100.0, 1000.0, 0.0001)
+        for i in range(5)
+    ]
+    days = [bar.day for bar in bars]
+    trades = [
+        research.Trade(1, 2, days[1], days[2], 0.01),
+        research.Trade(2, 3, days[2], days[3], 0.01),
+    ]
+    actions, _ = research._plans_on_timeline(trades, days, "trend")
+    assert [a["action"] for a in actions[2]] == ["exit", "enter"]
+
+    seen: list[tuple[int, object]] = []
+    original = research._snapshot
+
+    def spy(*args, **kwargs):
+        seen.append((args[3], args[6]))
+        return original(*args, **kwargs)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "s.json", Path(tmp) / "a.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1.0)
+        books = {"A": research._Book(strategy_id="A", cash=10000.0)}
+        with patch.object(research, "_snapshot", side_effect=spy):
+            research._replay(
+                engine, bars, "BTC", books, {"A": actions}, 0.0007,
+                1_700_000_000.0, [0.1, 0.2, 0.3, 0.4, 0.5], 0, [],
+            )
+    counts = Counter(index for index, ret in seen if ret is not None)
+    assert counts, "no asset returns were observed"
+    assert all(count == 1 for count in counts.values()), counts
+    # Day 2 both exits and re-enters; the re-confirmation snapshot must pass None.
+    assert [ret for index, ret in seen if index == 2].count(None) >= 1
+
+
 def run_research_tests() -> None:
     test_last_bar_exit_no_indexerror()
     test_t_stat_matches_xray_formula()
@@ -416,6 +485,8 @@ def run_research_tests() -> None:
     test_research_summary_selection_counts_match_grids()
     test_full_harness_on_synthetic_fixture()
     test_stage4_plan_ignores_out_of_sample_returns()
+    test_day0_stress_proxy_has_no_lookahead()
+    test_same_day_exit_entry_observes_return_once()
     if (research.DATA_DIR / "manifest.json").exists():
         manifest = fetch_public_data.verify_snapshot()
         assert len(manifest["datasets"]) == 6

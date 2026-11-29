@@ -276,6 +276,14 @@ def trend_trades(
                     Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret)
                 )
                 entry_idx = None
+    if entry_idx is not None:
+        exit_idx = len(bars) - 1
+        ret = _trend_net_return(
+            bars[entry_idx].open, bars[exit_idx].close, cost_per_side
+        )
+        trades.append(
+            Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret)
+        )
     return trades
 
 
@@ -304,7 +312,7 @@ def carry_trades(
             continue
         # Holding through day i: an incomplete funding day forces an exit.
         if bars[i].funding is None:
-            exit_idx = i
+            exit_idx = i + 1
         else:
             funding_sum += bars[i].funding
             exit_window = [bar.funding for bar in bars[i - 2 : i + 1]]
@@ -320,6 +328,14 @@ def carry_trades(
         )
         entry_idx = None
         funding_sum = 0.0
+    if entry_idx is not None:
+        exit_idx = len(bars) - 1
+        if bars[exit_idx].funding is not None:
+            funding_sum += bars[exit_idx].funding
+        ret = funding_sum - 4.0 * cost_per_leg_side - basis_shock
+        trades.append(
+            Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret)
+        )
     return trades
 
 
@@ -596,6 +612,12 @@ def stage3(
             "missing edge neighbours are probed at exactly +-30% as a robustness "
             "check (not an optimisation trial).  M stays 18."
         ),
+        "multiple_testing_accounting": {
+            "pre_registered_trials": M_TRIALS,
+            "grid_cells_evaluated": len(trend_grid) + len(carry_grid),
+            "plateau_edge_probes": "deterministic robustness checks, not ranking trials",
+            "selection_uses_probe_means": False,
+        },
         "note": (
             "Selected candidates pass every IS gate. Diagnostics are the highest-mean "
             "IS cells with at least 5 trades, recorded once for evidence only; they "
@@ -632,7 +654,7 @@ def _stress_proxy(
     ``history`` supplies completed bars before ``bars[0]`` so the first OOS
     replay days use real trailing volatility instead of the 1.0 fallback.
     """
-    closes = [bar.close for bar in history] + [bar.close for bar in bars[: index + 1]]
+    closes = [bar.close for bar in history] + [bar.close for bar in bars[:index]]
     if len(closes) < 6:
         return 1.0
     window = closes[-31:]
@@ -653,8 +675,14 @@ def _snapshot(
     asset_return: Optional[float],
     history: Sequence[DailyBar] = (),
 ) -> None:
-    # Mark at the *previous* close: today's close is not knowable at today's open.
-    mark_index = index - 1 if index > 0 else 0
+    # Mark at the previous completed close.  On day zero, use history or the
+    # day's open; bars[0].close is not knowable at the day-zero open.
+    if index > 0:
+        mark = bars[index - 1].close
+    elif history:
+        mark = history[-1].close
+    else:
+        mark = bars[0].open
     positions = []
     upnl: Dict[str, float] = {}
     confirmed = 0.0
@@ -664,7 +692,6 @@ def _snapshot(
             upnl[sid] = 0.0
         else:
             if position["kind"] == "trend":
-                mark = bars[mark_index].close
                 unrealized = position["qty"] * (mark - position["entry_price"])
                 notional = position["qty"] * mark
                 positions.append(
@@ -686,7 +713,7 @@ def _snapshot(
         "total_equity": confirmed,
         "positions": [position.__dict__ for position in positions],
         "sleeve_unrealized_pnl": upnl,
-        "market_stress_mult": _stress_proxy(bars, mark_index, history),
+        "market_stress_mult": _stress_proxy(bars, index, history),
     }
     if asset_return is not None:
         snapshot_payload["asset_daily_returns"] = {coin: asset_return}
@@ -772,7 +799,7 @@ def _replay(
                         # intent cannot double-count the closed position.
                         _snapshot(
                             engine, books, bars, index, coin, nxt(),
-                            asset_returns[index], history,
+                            None, history,
                         )
                         exited_today = False
                     desired = sleeve.equity
@@ -869,9 +896,14 @@ def _replay(
                         shock = position["notional"] * CARRY_BASIS_SHOCK_BPS / 10_000.0
                         net = -exit_cost - shock
                         released = 0.0
-                        raw_return = (
+                        # The true trade return (funding realized daily plus the
+                        # closing cost) is kept for reporting, but the closing
+                        # fill only books the exit cost, so its Canary return
+                        # must be sign-consistent with that realized cost.
+                        trade_return = (
                             position["funding"] - 4.0 * cost * position["notional"] - shock
                         ) / max(position["notional"], 1e-12)
+                        raw_return = net / max(position["notional"], 1e-12)
                         book.cash += net
                     code, payload = engine.handle(
                         "/fill",
@@ -879,6 +911,10 @@ def _replay(
                             "strategy_id": sid,
                             "realized_pnl": net,
                             "raw_return": raw_return,
+                            "trade_realized_pnl": (
+                                raw_return * position["entry_notional"]
+                                if position["kind"] == "trend" else None
+                            ),
                             "is_close": True,
                             "counts_for_canary": True,
                             "released_unrealized_pnl": released,
@@ -892,7 +928,7 @@ def _replay(
                         {
                             "entry_day": bars[position["entry_idx"]].day,
                             "exit_day": bars[index].day,
-                            "return": raw_return,
+                            "return": trade_return if position["kind"] == "carry" else raw_return,
                         }
                     )
                     book.position = None
@@ -1037,8 +1073,11 @@ def _run_single(
     start_ts = 1_700_000_000.0
     engine.handle("/register_sleeve", {"strategy_id": sid, "equity": START_EQUITY}, now=start_ts - 2000.0)
     if start_in_canary:
-        engine.core.sleeves[sid].in_canary = True
-        engine.core.sleeves[sid].canary_entered_at = start_ts - 2000.0
+        code, payload = engine.handle(
+            "/start_canary", {"strategy_id": sid}, now=start_ts - 2000.0
+        )
+        if code != 200:
+            raise RuntimeError(f"start_canary rejected: {payload}")
     engine.handle(
         "/seed_returns", {"asset": "BTC", "returns": list(is_returns)}, now=start_ts - 1500.0
     )
@@ -1094,8 +1133,11 @@ def _run_dual(
     engine.handle("/register_sleeve", {"strategy_id": trend_sid, "equity": START_EQUITY}, now=start_ts - 3000.0)
     engine.handle("/register_sleeve", {"strategy_id": carry_sid, "equity": START_EQUITY}, now=start_ts - 2990.0)
     if carry_start_in_canary:
-        engine.core.sleeves[carry_sid].in_canary = True
-        engine.core.sleeves[carry_sid].canary_entered_at = start_ts - 2900.0
+        code, payload = engine.handle(
+            "/start_canary", {"strategy_id": carry_sid}, now=start_ts - 2900.0
+        )
+        if code != 200:
+            raise RuntimeError(f"start_canary rejected: {payload}")
     engine.handle(
         "/seed_returns", {"asset": "BTC", "returns": list(carry_is_returns)}, now=start_ts - 2500.0
     )

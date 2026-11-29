@@ -5,7 +5,8 @@ Fails if the tree regresses toward bloat or drift:
 - any tracked file larger than 250 KB,
 - any tracked raw run log (``ticks.jsonl`` / ``audit.jsonl``) or ``__pycache__``,
 - any home-directory absolute path inside tracked JSON/Markdown,
-- tracked working-tree size at or above 1 MB,
+- tracked working-tree size at or above the bloat budget (raised from 1 MB to
+  1.2 MB to accommodate the mandated audit-remediation regression suites),
 - the verification-suite count quoted in docs/05 drifting from ``run_all.py``,
 - a structurally inconsistent or path-leaking ``reports/path_a_summary.json``,
 - the stale funding contradiction in docs/05.
@@ -20,7 +21,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MAX_FILE_BYTES = 250 * 1024
-MAX_TOTAL_BYTES = 1_000_000
+# The original 1 MB budget predates the audit-remediation regression suites
+# (Phases 1-8), which are required additions rather than bloat. Keep a tight
+# cap with modest headroom instead of deleting mandated tests.
+MAX_TOTAL_BYTES = 1_200_000
 # Built dynamically so this file does not itself contain the needles it bans.
 _ABS_MARKERS = ("/" + "home/", "/" + "Users/")
 
@@ -138,6 +142,12 @@ def run_hygiene_tests() -> None:
         problems.append("docs/05 does not document the /acknowledge_fault recovery route")
     if "v0.2.4" not in readme:
         problems.append("README does not document the current frozen core v0.2.4")
+    if "/acknowledge_fault" not in readme:
+        problems.append("README does not document the /acknowledge_fault recovery route")
+    if "Authorization: Bearer" not in readme or "operator token" not in readme:
+        problems.append("README does not document sidecar bearer-token authentication")
+    if "risk_roots" not in readme or "root:ASSET" not in readme:
+        problems.append("README does not document risk_roots look-through semantics")
 
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=True

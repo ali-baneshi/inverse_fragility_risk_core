@@ -150,7 +150,7 @@ def drill_canary_probation(tmp: str) -> None:
     )
     engine = _engine(tmp, cfg)
     entry = engine.handle(
-        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1000.0
+        "/evaluate", {"intent": _intent(desired_notional=200.0)}, now=1000.0
     )[1]
     assert entry["action"] in ("ALLOW", "RESIZE"), entry
     engine.handle(
@@ -192,7 +192,9 @@ def drill_canary_probation(tmp: str) -> None:
             "/fill",
             {
                 "strategy_id": "A",
-                "realized_pnl": 10.0,
+                # Keep realized PnL sign-consistent with the reported return so
+                # the drawdown slice (-0.20) books a loss, not a phantom gain.
+                "realized_pnl": 10.0 if raw_return >= 0 else -10.0,
                 "raw_return": raw_return,
                 "is_close": True,
                 "counts_for_canary": True,

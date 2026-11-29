@@ -27,7 +27,13 @@ def run_demos() -> None:
     # 3. Correlated SOL stacking next to $1,500 BTC
     core.on_cancel(d1.order_id)
     btc_pos = Position("trend_A", "BTC", "venue_A", "USDC", "long", 1500.0)
-    core.on_snapshot(t + 5, 10000.0, [btc_pos], {"BTC": 0.04, "SOL": 0.08})
+    core.on_snapshot(
+        t + 5,
+        10000.0,
+        [btc_pos],
+        {"BTC": 0.04, "SOL": 0.08},
+        sleeve_unrealized_pnl={"trend_A": 0.0},
+    )
     d3 = core.evaluate(TradeIntent("trend_A", "SOL", "venue_B", "USDT", "long", 2000.0), now=t + 6)
     assert d3.action == "RESIZE" and abs(d3.approved_notional - 500.0) < 1.0
     print(f"[3]  Correlated SOL stack      -> {d3.action:6s} | size=${d3.approved_notional:7.2f} | S_price={d3.s_price:5.2f}")
@@ -109,7 +115,13 @@ def run_demos() -> None:
     lt_core = RiskCore(RiskConfig(min_s_price=5.0, max_s_struct=0.30, vol_floor=0.03))
     lt_core.register_sleeve("defi", 10000.0)
     eth_perp = Position("defi", "ETH_PERP", "binance", "USDT", "long", 2000.0, risk_roots=("ETH",))
-    lt_core.on_snapshot(100.0, 10000.0, [eth_perp], {"stETH": 0.03, "ETH_PERP": 0.03})
+    lt_core.on_snapshot(
+        100.0,
+        10000.0,
+        [eth_perp],
+        {"stETH": 0.03, "ETH_PERP": 0.03},
+        sleeve_unrealized_pnl={"defi": 0.0},
+    )
     d12 = lt_core.evaluate(
         TradeIntent("defi", "stETH", "lido_dex", "USDC", "long", 2000.0, risk_roots=("ETH", "lido")),
         now=101.0,
