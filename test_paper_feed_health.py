@@ -231,6 +231,205 @@ class FeedHealthTests(unittest.TestCase):
         self.assertIsNone(session.broker.position)
         self.assertEqual(len(self.engine.core.in_flight), 1)
 
+    def test_entry_does_not_use_book_aged_during_approval(self):
+        session = self.make_session(duration=20.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        original_handle = self.engine.handle
+
+        def delayed_approval(route, payload, **kwargs):
+            result = original_handle(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(6.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed_approval):
+            session.run()
+        self.assertIn("PAPER_BOOK_STALE_BEFORE_FILL", session.error)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(self.engine.core.in_flight, {})
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(analyze_audit_log(self.engine.audit_path).fault_halts, 1)
+
+    def test_entry_does_not_use_context_aged_during_approval(self):
+        session = self.make_session(duration=20.0, book_freshness_sec=30.0,
+                                    context_stale_sec=2.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        original_handle = self.engine.handle
+
+        def delayed_approval(route, payload, **kwargs):
+            result = original_handle(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(3.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed_approval):
+            session.run()
+        self.assertIn("PAPER_CONTEXT_STALE_BEFORE_FILL", session.error)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(self.engine.core.in_flight, {})
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_entry_does_not_cross_a_funding_boundary_during_approval(self):
+        self.clock.now = 3599.9
+        session = self.make_session(duration=20.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": self.clock(),
+        }
+        original_handle = self.engine.handle
+
+        def delayed_approval(route, payload, **kwargs):
+            result = original_handle(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(0.2)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed_approval):
+            session.run()
+        self.assertIn("PAPER_FUNDING_BOUNDARY_BEFORE_FILL", session.error)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(self.engine.core.in_flight, {})
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_entry_signal_is_rechecked_after_approval(self):
+        session = self.make_session(duration=20.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        original_handle = self.engine.handle
+
+        def delayed_approval(route, payload, **kwargs):
+            result = original_handle(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(2.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed_approval):
+            session.run()
+        self.assertIn("PAPER_SIGNAL_STALE_BEFORE_FILL", session.error)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(self.engine.core.in_flight, {})
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_entry_rechecks_feed_gap_after_approval(self):
+        session = self.make_session(duration=20.0, max_feed_gap_sec=1.0,
+                                    stale_action_sec=10.0, book_freshness_sec=30.0)
+        session.pending_action = {"kind": "entry", "side": "long",
+                                  "decision_mid": 100.0, "decision_ts": 1000.0}
+        original = self.engine.handle
+
+        def delayed(route, payload, **kwargs):
+            result = original(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(1.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed):
+            session.run()
+        self.assertIn("PAPER_FEED_GAP_BEFORE_FILL", session.error)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(self.engine.core.in_flight, {})
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_stale_book_cancellation_failure_preserves_reservation(self):
+        session = self.make_session(duration=20.0)
+        session.pending_action = {"kind": "entry", "side": "long",
+                                  "decision_mid": 100.0, "decision_ts": 1000.0}
+        original = self.engine.handle
+
+        def delayed(route, payload, **kwargs):
+            if route == "/cancel":
+                return 500, {"error": "injected"}
+            result = original(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(6.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed):
+            session.run()
+        self.assertIn("cancellation rejected", session.error)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(len(self.engine.core.in_flight), 1)
+
+    def test_book_at_freshness_boundary_remains_usable(self):
+        session = self.make_session(stale_action_sec=10.0)
+        session.pending_action = {"kind": "entry", "side": "long",
+                                  "decision_mid": 100.0, "decision_ts": 1000.0}
+        original = self.engine.handle
+
+        def delayed(route, payload, **kwargs):
+            result = original(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(5.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed):
+            session._tick(io.StringIO())
+        self.assertIsNotNone(session.broker.position)
+        self.assertEqual(self.engine.core.in_flight, {})
+        self.assertFalse(self.engine.core.fault_halted)
+
+    def test_exit_does_not_use_book_aged_during_approval(self):
+        session = self.make_session(duration=20.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        session._tick(io.StringIO())
+        quantity = session.broker.position.qty
+        session.pending_action = {
+            "kind": "exit", "exit_reason": "TEST", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        original_handle = self.engine.handle
+
+        def delayed_approval(route, payload, **kwargs):
+            result = original_handle(route, payload, **kwargs)
+            if route == "/evaluate":
+                self.clock.sleep(6.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delayed_approval):
+            session.run()
+        self.assertIn("PAPER_BOOK_STALE_BEFORE_FILL", session.error)
+        self.assertEqual(session.broker.position.qty, quantity)
+        self.assertEqual(session.trades, [])
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_shutdown_retries_after_book_ages_during_approval(self):
+        session = self.make_session(max_feed_gap_sec=3.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+        session._tick(io.StringIO())
+        original_handle = self.engine.handle
+        evaluations = []
+
+        def delay_first_approval(route, payload, **kwargs):
+            result = original_handle(route, payload, **kwargs)
+            if route == "/evaluate":
+                evaluations.append(route)
+                if len(evaluations) == 1:
+                    self.clock.sleep(6.0)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=delay_first_approval):
+            session._close_at_end(io.StringIO())
+        self.assertEqual(len(evaluations), 2)
+        self.assertIn("PAPER_BOOK_STALE_BEFORE_FILL", session.ticks[-2]["error"])
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(len(session.trades), 1)
+        self.assertFalse(self.engine.core.fault_halted)
+        self.assertIsNone(session.error)
+
 
 if __name__ == "__main__":
     unittest.main()

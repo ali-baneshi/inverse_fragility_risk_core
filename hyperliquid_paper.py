@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log, print_report
@@ -823,6 +823,7 @@ def _apply_entry(
     fee_rate: float,
     horizon_days: float,
     size_decimals: int,
+    before_fill: Optional[Callable[[], None]] = None,
 ) -> Optional[PaperPosition]:
     levels = book.asks if side == "long" else book.bids
     fill = simulate_market_fill(levels, side, float(decision["approved_notional"]))
@@ -835,6 +836,8 @@ def _apply_entry(
             raise RuntimeError(f"unfilled entry cancellation rejected: {payload}")
         return None
     entry_fee = fill.notional * fee_rate
+    if before_fill is not None:
+        before_fill()
     code, payload = engine.handle(
         "/fill",
         {
@@ -887,6 +890,7 @@ def _apply_exit(
     fee_rate: float,
     reason: str,
     horizon_days: float,
+    before_fill: Optional[Callable[[], None]] = None,
 ) -> Tuple[Optional[PaperPosition], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     position = broker.position
     if position is None:
@@ -944,6 +948,8 @@ def _apply_exit(
         if is_final
         else core_mark * (filled_qty / max(qty_before, 1e-12))
     )
+    if before_fill is not None:
+        before_fill()
     code, payload = engine.handle(
         "/fill",
         {
@@ -1262,6 +1268,39 @@ class PaperSession:
         if age_sec < 0.0:
             return "future_book_timestamp"
         return None
+
+    def _require_execution_data(
+        self, book: BookSnapshot, *, order_id: Optional[str] = None,
+        decision_ts: Optional[float] = None, shutdown: bool = False,
+    ) -> None:
+        now = self.clock()
+        issue = None
+        if not math.isfinite(now) or now < book.received_at:
+            issue = "PAPER_CLOCK_INVALID_BEFORE_FILL"
+        elif now - book.exchange_time_ms / 1000.0 > self.cfg.book_freshness_sec:
+            issue = "PAPER_BOOK_STALE_BEFORE_FILL"
+        elif not shutdown and self.feed_reference_at is not None and now - self.feed_reference_at >= self.cfg.max_feed_gap_sec:
+            issue = "PAPER_FEED_GAP_BEFORE_FILL"
+        elif int(now // 3600) != int(book.received_at // 3600):
+            issue = "PAPER_FUNDING_BOUNDARY_BEFORE_FILL"
+        elif order_id is not None and (
+            self.last_context is None or now < self.last_context_at
+            or now - self.last_context_at > self.cfg.context_stale_sec
+        ):
+            issue = "PAPER_CONTEXT_STALE_BEFORE_FILL"
+        elif decision_ts is not None and now - decision_ts > self.cfg.stale_action_sec:
+            issue = "PAPER_SIGNAL_STALE_BEFORE_FILL"
+        if issue is None:
+            return
+        if order_id is not None:
+            code, payload = self.engine.handle("/cancel", {"order_id": order_id}, now=now)
+            if code != 200:
+                raise RuntimeError(f"{issue}: cancellation rejected: {payload}")
+        if not shutdown:
+            self.feed_degraded = True
+            self.feed_last_error = issue
+            self._mark_feed_fault(issue)
+        raise RuntimeError(issue)
 
     def _observe_market_volatility(self, book: BookSnapshot) -> Optional[float]:
         """Return a new volatility observation, or ``None`` on a calm tick.
@@ -1670,6 +1709,10 @@ class PaperSession:
                                 self.cfg.fee_bps / 10_000.0,
                                 self.cfg.horizon_days,
                                 self.last_context.size_decimals,
+                                before_fill=lambda: self._require_execution_data(
+                                    book, order_id=decision["order_id"],
+                                    decision_ts=self.pending_action["decision_ts"],
+                                ),
                             )
                             account_changed = position is not None
                             action_record["levels_consumed"] = (
@@ -1734,6 +1777,7 @@ class PaperSession:
                         self.cfg.fee_bps / 10_000.0,
                         self.pending_action["exit_reason"],
                         self.cfg.horizon_days,
+                        before_fill=lambda: self._require_execution_data(book),
                     )
                     if fill_info is not None:
                         account_changed = True
@@ -1971,6 +2015,7 @@ class PaperSession:
                     self.cfg.fee_bps / 10_000.0,
                     "END_OF_RUN",
                     self.cfg.horizon_days,
+                    before_fill=lambda: self._require_execution_data(final_book, shutdown=True),
                 )
                 if fill_info is not None:
                     action_record["levels_consumed"] = fill_info["levels_consumed"]
