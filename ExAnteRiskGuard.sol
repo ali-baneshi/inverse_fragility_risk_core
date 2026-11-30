@@ -3,9 +3,9 @@ pragma solidity ^0.8.20;
 
 /// @title ExAnteRiskGuard — Minimal On-Chain Survival Gate for Off-Chain Secret Strategies
 /// @notice Reference blueprint (NOT audited for mainnet production).
-///         Keeps strategy alpha 100% private off-chain while making S_price, S_struct,
-///         reduce-only safety, One-Way Cold Vault sweeping, and the 48h Ulysses Timelock
-///         cryptographically unbypassable on-chain.
+///         Checks operator-supplied inputs and records modeled exposure without
+///         executing trades, verifying venue positions, or transferring custody.
+///         Public calls and events expose the submitted trade parameters.
 contract ExAnteRiskGuard {
     uint256 public constant BPS = 10_000;
     uint256 public constant TIMELOCK_DELAY = 48 hours;

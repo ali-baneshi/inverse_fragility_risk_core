@@ -19,7 +19,7 @@ Yet the naive slogan *"edge + 1% risk per trade"* breaks down in live crypto mar
 - **Execution Friction:** Spread, fees, funding, slippage, and MEV devour small edges.
 - **Fat Tails & Correlation Convergence:** During crashes, cross-asset correlations jump toward `1.0`, stop-losses gap through liquidity voids, and non-price failures (exchange insolvency, stablecoin depegs, protocol exploits) bypass price models completely.
 - **Payoff Asymmetry (Concavity vs. Convexity):** High win-rate strategies often compress tail risk rather than eliminate it.
-- **Selection Bias (Lab Error):** Testing hundreds of ideas on finite historical data guarantees false positives.
+- **Selection Bias (Lab Error):** Testing many ideas on finite historical data increases the chance of false positives; dependence and the selection procedure affect the size of the bias.
 
 ---
 

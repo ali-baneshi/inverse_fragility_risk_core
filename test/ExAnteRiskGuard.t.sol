@@ -107,6 +107,22 @@ contract ExAnteRiskGuardTest {
         require(guard.totalLongDollarVol() == 0, "reduce-only did not free dollar vol");
     }
 
+    function testReductionUsesRecordedProportionalVolNotClosingSigma() public {
+        _trade(1_000e6, false, 10_000e6, 400, block.timestamp);
+        _trade(1_000e6, false, 10_000e6, 800, block.timestamp);
+        require(guard.totalLongDollarVol() == 120e6, "mixed-entry vol mismatch");
+        _trade(500e6, true, 0, 9_999, 0);
+        (uint256 notional, uint256 dollarVol) = guard.positionExposure(
+            guard.positionKey(VENUE, ASSET, true)
+        );
+        require(notional == 1_500e6 && dollarVol == 90e6, "partial reduction mismatch");
+        require(guard.totalLongDollarVol() == 90e6, "partial aggregate mismatch");
+        _trade(1_500e6, true, 0, 0, 0);
+        (notional, dollarVol) = guard.positionExposure(guard.positionKey(VENUE, ASSET, true));
+        require(notional == 0 && dollarVol == 0, "full reduction left position exposure");
+        require(guard.totalLongDollarVol() == 0, "full reduction left aggregate exposure");
+    }
+
     function testReduceOnlyWorksAfterVenueRevocation() public {
         _trade(1_000e6, false, 10_000e6, 400, block.timestamp);
         guard.setVenueApproval(VENUE, false);

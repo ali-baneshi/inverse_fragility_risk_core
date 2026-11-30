@@ -57,14 +57,20 @@ Volatility estimates use stripped, uppercased asset identities, matching structu
 
 ### 3.2 Portfolio $1\sigma$ Dollar Volatility (Zero Covariance Matrix)
 $$V_{\text{long}} = \sum_{i \in \text{Long}} N_i\,\sigma_{\text{eff}}(a_i, H_i), \qquad V_{\text{short}} = \sum_{j \in \text{Short}} N_j\,\sigma_{\text{eff}}(a_j, H_j)$$
-$$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot \min(V_{\text{long}}, V_{\text{short}}) \qquad (\alpha = 0.25)$$
+$$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot \min(V_{\text{long}}, V_{\text{short}}) \qquad (\alpha_{\text{default}} = 0.25)$$
 
-### 3.3 The Two Invariants
+### 3.3 The Two Entry Checks
+
+**Verified in code:** For a new-risk evaluation with a valid snapshot and no blocking fault, the gate calculates capacity using these modeled bounds and reserves the approved amount. Existing positions and reservations participate in the calculation. The thresholds and hedge weight are configurable.
+
+**Modeling assumption:** The price factor aggregates same-side dollar-volatility and applies a configurable residual weight to the smaller opposite-side bucket; it is not a full joint return or liquidation model.
+
+**Out of scope / not guaranteed:** These are not continuous portfolio invariants: price moves, changed volatility or equity, stale or inaccurate inputs, execution slippage, and independently executed trades can breach them after approval. Validated `reduce_only` intents bypass these checks. The core neither controls exchange execution nor guarantees actual losses or liquidation distance.
 1. **Price Survival Factor (per isolated strategy sleeve):**
    $$\text{Equity}_{\text{eff}} = \text{Equity}_{\text{realized}} + \min(0,\; \text{UnrealizedPnL})$$
    $$\text{Cushion} = \max\big(0,\; \text{Equity}_{\text{eff}} - \text{Floor}\big)$$
    $$S_{\text{price}} = \frac{\text{Cushion}}{V_{\text{portfolio}}} \;\ge\; S_{\text{price,min}}$$
-   Notice the **conservative mark-to-market asymmetry**: negative unrealized PnL shrinks `Cushion` immediately, whereas positive unrealized PnL never inflates `Cushion` or raises `Floor`. `Floor` only trails upward slowly on confirmed *realized* equity (`ema_equity = 0.97 * ema + 0.03 * equity`).
+   Notice the **conservative mark-to-market asymmetry**: negative unrealized PnL shrinks `Cushion` when a snapshot is accepted, whereas positive unrealized PnL does not inflate `Cushion`. Outside Canary, completed-trade fills update `ema_equity = 0.97 * ema + 0.03 * equity` and can raise the floor. Canary unlock and recorded capital flows can separately reset or rescale the floor; inputs remain adapter-supplied.
 
 2. **Look-Through Structural Bulkhead (across the entire portfolio):**
    Every position expands into a set of fault-domain keys, including its implicit asset root:
@@ -74,13 +80,13 @@ $$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot 
 
 ---
 
-## 4. Production Hardening: Six Real-World Failure Traps Closed
+## 4. Guards Against Six Failure Modes
 
 | Failure Trap | What Goes Wrong in Real Bots | Defense Built Into `RiskCore` |
 | :--- | :--- | :--- |
 | **1. Burning-Building Trap** | Stale telemetry or breached caps block closing an existing position. | **Rule 0:** a validated `reduce_only` intent bypasses risk gates; exchange execution is not guaranteed. |
 | **2. Concurrency Burst** | A bug fires 20 orders in 10ms before exchange confirms fills; risk engine thinks account is empty. | **In-Flight Reservation:** Approved orders immediately reserve capacity until `on_fill` or `on_cancel`. |
-| **3. Split-Brain / Ledger Drift** | Unlogged funding, manual trades, or rogue bots cause virtual sleeves to diverge from exchange balance. | **Reconciliation Guard:** `on_snapshot` halts new entries (`RECONCILIATION_MISMATCH_HALT`) if drift exceeds `max_recon_drift` (default `2%`). The paper adapter supplies an independent broker cash ledger, so its `recon_halts=0` is a real cross-check rather than a read-back of the core's own ledger. |
+| **3. Split-Brain / Ledger Drift** | Unlogged funding, manual trades, or rogue bots cause virtual sleeves to diverge from exchange balance. | **Reconciliation Guard:** `on_snapshot` halts new entries (`RECONCILIATION_MISMATCH_HALT`) if drift exceeds `max_recon_drift` (default `2%`). The paper broker supplies an independently calculated model ledger, not exchange truth; a zero reported gap does not establish crash-safe recovery. |
 | **4. Crash Amnesia** | Bot crashes mid-drawdown and restarts with fresh memory, forgetting `Floor` and `Canary`. | Sidecar checkpoint writes use a temporary file, `fsync`, and replacement; the core reloads with `last_snapshot_ts = None`. This does not atomically include the paper broker. |
 | **5. NaN / Inf Poisoning** | Indicator divide-by-zero passes `NaN` notional; IEEE-754 comparisons evaluate `False`, bypassing gates! | **Finiteness Guard:** Numeric inputs are checked for finiteness and their applicable ranges. |
 | **6. Operator Tilt & External Withdrawals** | Panicked operator loosens rules at 3 AM; or withdrawing profits triggers false drawdown/Canary. | **Ulysses Timelock** (immediate tightening; configurable loosening delay, 24h by default) + **`record_capital_flow`** (rescales `Floor`/`EMA` for external flows). |
@@ -106,8 +112,8 @@ The sidecar verifies the existing chain before it appends a new event and refuse
 
 ### On-Chain Guard Blueprint (`ExAnteRiskGuard.sol`)
 `ExAnteRiskGuard.sol` illustrates an **Off-Chain Secret Alpha + On-Chain Survival Gate** pattern; it does not close the root-bypass or exchange-truth gaps on its own:
-- The strategy stays 100% private off-chain (`operator` role, zero withdrawal rights).
+- Strategy logic can remain off-chain, but calls and `TradeApproved` events disclose submitted trade parameters. The contract does not transfer custody; assigning the same address to owner and operator also grants that address owner privileges.
 - `S_price`, `S_struct`, `reduceOnly`, `StaleOracle`, immutable `coldVault` destination, and the **48-hour Ulysses Timelock** are enforced in integer Solidity math on-chain.
 - **Mainnet Production Caveats:** Before deploying real funds, `ExAnteRiskGuard.sol` must read equity/volatility directly from manipulation-resistant on-chain oracles (Chainlink/Pyth + TWAP) instead of operator-supplied arguments, verify post-transaction exposure deltas on `reduceOnly` calls, and undergo a full security audit with Foundry invariant tests.
 
-The checked-in contract is narrower than the Python core. Its structural check covers only `venueExposure` and `assetExposure`; it does not implement collateral or `risk_roots` look-through. Its `totalEquity` and `oracleSigmaBps` arguments are operator-supplied, and `recordVaultSweep` is bookkeeping only rather than a token transfer. Aggregate dollar-vol is also not keyed to per-position entry sigma: entries add `notional * entrySigma` while reductions subtract `notional * currentSigma`, so a volatility change between entry and exit can leave `totalLongDollarVol` / `totalShortDollarVol` inflated or prematurely zeroed. Fixing that requires a position registry or signed exposure deltas, which the blueprint deliberately omits. These are blueprint limitations, not claims of trustless production enforcement. The audit hardening added owner-only `raiseSurvivalFloor` (immediate, tightening-only), `cancelVaultSweep` plus a `StaleVaultSweep` guard that refuses to execute a sweep queued against a since-ratcheted floor, a `reduceOnly` oversize revert, a configurable `hedgeAlphaBps` (loosening timelocked, tightening immediate), a timelocked `maxOracleAge` loosening path, a zero-address-rejecting `setVenueApproval` that emits `VenueApprovalUpdated`, and two-step `transferOwnership` / `acceptOwnership`. These close the previous silent-clamp and stale-floor gaps but do not replace the on-chain oracle/custody work above.
+The checked-in contract is narrower than the Python core. Its structural check covers only `venueExposure` and `assetExposure`; it does not implement collateral or `risk_roots` look-through. Its `totalEquity`, `oracleSigmaBps`, and timestamp arguments are operator-supplied. `requestVaultSweep` and `executeVaultSweep` update bookkeeping and emit events; neither transfers tokens. The `positionExposure` registry aggregates entry notional and entry dollar-vol by `(venue, asset, side)`. A partial reduction removes a proportionate amount of that recorded dollar-vol, rounded down; a full reduction removes the remainder, regardless of the supplied closing sigma. Existing recorded exposure is not revalued when volatility changes, and these aggregate records do not verify actual venue positions or individual lots. Solidity arithmetic, authorization, or invalid inputs can still make a reduction revert. These are blueprint limitations, not claims of trustless production enforcement. The audit hardening added owner-only `raiseSurvivalFloor` (immediate, tightening-only), `cancelVaultSweep` plus a `StaleVaultSweep` guard that refuses to execute a sweep queued against a since-ratcheted floor, a `reduceOnly` oversize revert, a configurable `hedgeAlphaBps` (loosening timelocked, tightening immediate), a timelocked `maxOracleAge` loosening path, a zero-address-rejecting `setVenueApproval` that emits `VenueApprovalUpdated`, and two-step `transferOwnership` / `acceptOwnership`. These changes do not replace on-chain oracle, execution, or custody work.

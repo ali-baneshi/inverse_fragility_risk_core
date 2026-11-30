@@ -8,7 +8,7 @@ This is a research playbook, not a verified trading strategy or deployment guara
 
 ## Pillar 1 — Non-Predictive Structural Edges ("Forced Flow")
 
-In competitive markets without price forecasting, durable positive expectation comes from **Forced Flow**—counterparties trading not because they have better information, but because leverage, mechanical rules, fear, or liquidity fragmentation *compel* them to transact:
+**Forced flow** is one source of research hypotheses: counterparties may trade because leverage, mechanical rules, fear, or liquidity fragmentation compel them to transact. It does not by itself establish a durable or positive net edge:
 
 1. **Leverage Rental (Funding Carry & Basis):** Retail traders pay `20%–100%+` annualized funding for leveraged longs in bull waves. Long spot + short perpetual harvests this rent.
    - *Payoff Shape:* **Concave** (steady income; exposed to short-leg squeeze, negative funding, basis snap, exchange risk).
@@ -75,4 +75,4 @@ When deploying into DeFi (AMM pools, lending protocols, LST/LRT/yield legos):
 2. **Calculate Stacked Leverage:** Multi-protocol yield loops multiply leverage rather than add it ($1.8^4 \approx 10.5\times$).
 3. **Measure the Exit-Door Ratio:** Compare total leveraged/collateralized supply of any derivative token against immediate DEX liquidity within `2%` slippage. High ratios signal violent depeg cascades when only 2–5% of holders exit simultaneously.
 4. **Tag Look-Through `risk_roots`:** Never evaluate `S_struct` on token tickers alone. Expand every lego into its underlying asset, protocol, collateral, and oracle roots inside `RiskCore`.
-5. **Watch the Market Powder Keg (`market_stress.py`):** Direction is unforecastable, but systemic leverage buildup (`OI/Spot`, extreme annualized funding, spread widening, on-chain liquidation walls) is directly observable. Use it as a bounded stress multiplier (`1.0x–3.0x`) on `sigma_eff` to reduce concave exposure *before* the spark hits.
+5. **Watch the Market Powder Keg (`market_stress.py`):** The function maps caller-supplied leverage, funding, spread, and liquidation-distance inputs to a stress multiplier (default range `1.0x–3.0x`). Data quality and predictive value are not guaranteed. The paper runner uses a fixed `0.15` liquidation-distance input and prior accepted-spread history; it does not observe liquidation walls. The multiplier influences new-risk checks but does not automatically reduce an existing position.

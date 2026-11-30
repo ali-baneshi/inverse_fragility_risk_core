@@ -4,8 +4,9 @@ This is an index of historical observations, not a current specification or a
 production-readiness claim. The full, unchanged report, including its dated
 defect tables, commands, historical assumptions, forensic heads, and artifact
 hashes, is preserved in Git: `git show 792c1c9:LIVE_AUDIT_REPORT.md`. The
-chronological implementation record remains in `docs/06_IMPLEMENTATION_LOG.md`.
-Section numbers in that record refer to the archived report, not this index.
+index in `docs/06_IMPLEMENTATION_LOG.md` links the archived chronological
+implementation record. Section numbers in that record refer to the archived
+report, not this index.
 
 ## Verified in Code / Evidence
 

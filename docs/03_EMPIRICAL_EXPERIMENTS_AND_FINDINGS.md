@@ -32,9 +32,9 @@ Starting equity: `$10,000`. Comparing a fair fixed exposure (`0.6x`), `Two-Numbe
 
 | Torture Test | Fragile / Shared Baseline | Hardened Isolated Model | Takeaway |
 | :--- | :--- | :--- | :--- |
-| **1. Short-Vol Tail Bomb** (97.5% `+1.5%`, 2.5% `-45%`) | `2x` naive: `$6` final, `85.5%` ruin (`<$1k`) | `vol_floor=4%`: `$11,874` final, **`0.0%` ruin** *(still `60.8%` med DD)* | Agnostic models cannot foresee a `-45%` hidden cliff from calm vol; survival requires no leverage + `vol_floor` + small isolated sleeve. |
+| **1. Short-Vol Tail Bomb** (97.5% `+1.5%`, 2.5% `-45%`) | `2x` naive: `$6` final, `85.5%` ruin (`<$1k`) | `vol_floor=4%`: `$11,874` final, **`0.0%` ruin** *(still `60.8%` med DD)* | In this finite historical simulation, the modeled floor and exposure reduced measured ruin; they do not guarantee survival. |
 | **2. FTX Exchange Collapse** (100% loss on Venue A @ t=150) | Single venue (`100%`): **`$0`** (`100%` DD) | Bulkhead (`30%` max/venue): **`$18,253`** (`38.6%` DD) | In this historical model, the bulkhead reduced the loss from one venue's collapse. |
-| **3. Multi-Strategy** (A Healthy, B Dies @ t=50) | Shared single Floor: `$10,107` (`32.6%` DD) | **Isolated Per-Strategy Floors:** **`$48,335`** (`20.6%` DD) | **Fractal isolation acts as free Darwinian allocation**—dying sleeve drops into 5% Canary while healthy sleeve compounds undisturbed. |
+| **3. Multi-Strategy** (A Healthy, B Dies @ t=50) | Shared single Floor: `$10,107` (`32.6%` DD) | **Isolated Per-Strategy Floors:** **`$48,335`** (`20.6%` DD) | The historical model treated the sleeves independently; current virtual sleeves share global risk and fault gates and do not isolate venue custody. |
 
 ---
 
