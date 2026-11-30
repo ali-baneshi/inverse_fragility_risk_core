@@ -16,11 +16,12 @@ import os
 import statistics
 import tempfile
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from forensics import analyze_audit_log, print_report
@@ -584,13 +585,24 @@ def momentum_bps(history: Sequence[Tuple[float, float]], lookback_sec: float) ->
     now_ts, now_mid = history[-1]
     target = now_ts - lookback_sec
     older: Optional[Tuple[float, float]] = None
-    for ts, mid in reversed(history[:-1]):
+    prior = iter(reversed(history))
+    next(prior)
+    for ts, mid in prior:
         if ts <= target:
             older = (ts, mid)
             break
     if older is None or older[1] <= 0.0:
         return None
     return (now_mid / older[1] - 1.0) * 10_000.0
+
+
+def _append_momentum_history(
+    history: Deque[Tuple[float, float]], timestamp: float, mid: float, lookback_sec: float
+) -> None:
+    history.append((timestamp, mid))
+    cutoff = timestamp - lookback_sec
+    while len(history) > 1 and history[1][0] <= cutoff:
+        history.popleft()
 
 
 def _seed_volatility(
@@ -976,19 +988,24 @@ def _exit_reference(
 def _tamper_test(audit_path: Path) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         tampered_path = Path(tmp) / "audit_tampered.jsonl"
-        lines = audit_path.read_text(encoding="utf-8").splitlines()
-        tampered = list(lines)
         changed = False
-        for index, line in enumerate(tampered):
-            record = json.loads(line)
-            if record.get("event") == "fill":
-                record["realized_pnl"] = float(record.get("realized_pnl", 0.0)) + 1.0
-                tampered[index] = json.dumps(record, sort_keys=True, ensure_ascii=False)
-                changed = True
-                break
-        if not changed:
-            tampered.append('{"event":"fill","realized_pnl":999}')
-        tampered_path.write_text("\n".join(tampered) + "\n", encoding="utf-8")
+        ended_with_newline = True
+        with open(audit_path, "r", encoding="utf-8") as source, open(
+            tampered_path, "w", encoding="utf-8"
+        ) as target:
+            for line in source:
+                ended_with_newline = line.endswith("\n")
+                if not changed:
+                    record = json.loads(line)
+                    if record.get("event") == "fill":
+                        record["realized_pnl"] = float(record.get("realized_pnl", 0.0)) + 1.0
+                        line = json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
+                        changed = True
+                target.write(line)
+            if not changed:
+                if not ended_with_newline:
+                    target.write("\n")
+                target.write('{"event":"fill","realized_pnl":999}\n')
         report = analyze_audit_log(tampered_path)
         return {
             "method": "modified_fill" if changed else "appended_unhashed_fill",
@@ -1065,7 +1082,7 @@ class PaperSession:
         self.clock = clock
         self.sleep = sleep
         self.broker = PaperBroker(cash=cfg.equity)
-        self.history: List[Tuple[float, float]] = []
+        self.history: Deque[Tuple[float, float]] = deque()
         self.ticks: List[Dict[str, Any]] = []
         self.trades: List[Dict[str, Any]] = []
         self.equity_curve: List[float] = []
@@ -1410,7 +1427,9 @@ class PaperSession:
         observe_book = getattr(self.client, "observe_accepted_book", None)
         if observe_book is not None:
             observe_book(book)
-        self.history.append((book.received_at, book.mid))
+        _append_momentum_history(
+            self.history, book.received_at, book.mid, self.cfg.lookback_sec
+        )
 
         context_age = (
             book.received_at - self.last_context_at if self.last_context is not None else None
