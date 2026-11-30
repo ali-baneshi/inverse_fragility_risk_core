@@ -12,3 +12,4 @@
 | 0008 | 2026-11-30 | 30-minute-exit-count-observation | Public feed, fill telemetry, and accounting | Reviewed; single-fill exit counts match, readiness blockers remain | `fix(lifecycle): release simulation and test resources` |
 | 0009 | 2026-11-30 | 30-minute-risk-arithmetic-observation | Public feed, risk sizing, and accounting | Reviewed; no funding exposure or restart, readiness blockers remain | `fix(risk): reject nonfinite price-risk calculations` |
 | 0010 | 2026-11-30 | 30-minute-survival-boundary-observation | Public feed, risk sizing, and accounting | Reviewed; no partial fills or restart, readiness blockers remain | `fix(risk): verify unrounded survival before reservation` |
+| 0011 | 2026-11-30 | 30-minute-book-integrity-observation | Public feed, book parsing, and accounting | Reviewed; old unbound checkpoint halts under current integrity rules, readiness blockers remain | `fix(paper): reject ambiguous public order book depth` |
