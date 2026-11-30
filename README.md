@@ -39,8 +39,8 @@ python3 cli.py eval --state state.json \
   --snapshot '{"total_equity": 10000, "positions": [], "asset_daily_returns": {"BTC": 0.04}}' \
   --intent '{"strategy_id": "trend_A", "asset": "BTC", "venue": "binance", "collateral": "USDC", "side": "long", "desired_notional": 8000}'
 
-# 4. Verify a Sidecar audit log (CLI eval updates state only; it does not write audit.jsonl)
-python3 cli.py forensics audit.jsonl
+# 4. If a sidecar audit already exists, verify it (eval writes no audit log)
+python3 cli.py forensics sidecar_audit.jsonl
 ```
 `cli.py eval` persists approved entry reservations but has no fill or cancel command. Use disposable state for this diagnostic and the audited sidecar for an actual order lifecycle; do not reset a reservation while an order might still execute.
 
@@ -48,9 +48,11 @@ python3 cli.py forensics audit.jsonl
 ```bash
 export RISK_OPERATOR_TOKEN="$(openssl rand -hex 32)"   # control plane
 export RISK_TRADER_TOKEN="$(openssl rand -hex 32)"     # trading adapter
-python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit.jsonl
+python3 sidecar.py --host 127.0.0.1 --port 8765 --state sidecar_state.json --audit sidecar_audit.jsonl
 ```
 The sidecar exposes `GET /health` and authenticated trading and operator routes, including `/acknowledge_fault`. See the operations guide for route schemas, roles, authentication failures, and migration procedures. Each engine holds advisory locks for its state and audit paths; do not delete their sibling `.lock` files while processes run or use hard-link aliases.
+
+Use fresh sidecar paths for this example; `sidecar_audit.jsonl` appears only after an auditable event. The diagnostic CLI state and its reservations are separate and are not bound to this new audit history.
 
 Capital flows require durable producer identity and sequence; a newly applied flow requires a reconciled snapshot before new risk. It cannot revoke already-approved orders: cancel and reconcile them and record actual fills. Pre-v8 state with sleeves additionally requires capital-history confirmation and separate fault acknowledgement. Only the latest identical event per producer is deduplicated; external identity and history are not independently verified.
 

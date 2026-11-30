@@ -2500,7 +2500,12 @@ def _run_paper_session_with_client(
     status = client.fetch_status()
     if stop_request is not None and stop_request.signal_number is not None:
         raise InterruptedError("stop requested during startup")
-    if status.get("specialStatuses"):
+    if not isinstance(status, dict) or "specialStatuses" not in status:
+        raise ValueError("exchangeStatus is missing specialStatuses")
+    special_statuses = status["specialStatuses"]
+    if special_statuses is not None and not isinstance(special_statuses, list):
+        raise ValueError("exchangeStatus specialStatuses must be null or a list")
+    if special_statuses:
         raise RuntimeError(f"Hyperliquid reports a special exchange status: {status}")
     candles, candle_latency_ms = client.fetch_daily_candles(args.coin, days=args.seed_days)
     if stop_request is not None and stop_request.signal_number is not None:
@@ -2509,6 +2514,9 @@ def _run_paper_session_with_client(
     engine = SidecarEngine(state_path, audit_path, clock=clock, _ownership=ownership)
     seed_now = clock()
     daily_returns = _seed_volatility(engine, candles, args.coin, seed_now)
+    seed_volatility = engine.core.get_vol_state(args.coin)
+    seed_sigma_fast = seed_volatility.sigma_fast
+    seed_sigma_slow = seed_volatility.sigma_slow
     code, payload = engine.handle(
         "/register_sleeve",
         {"strategy_id": args.strategy_id, "equity": args.equity},
@@ -2609,8 +2617,8 @@ def _run_paper_session_with_client(
             "candle_latency_ms": round(candle_latency_ms, 3),
             "seed_via": "sidecar /seed_returns",
             "exchange_status": status,
-            "sigma_fast": round(engine.core.get_vol_state(args.coin).sigma_fast, 10),
-            "sigma_slow": round(engine.core.get_vol_state(args.coin).sigma_slow, 10),
+            "sigma_fast": round(seed_sigma_fast, 10),
+            "sigma_slow": round(seed_sigma_slow, 10),
         },
         "config": asdict(engine.core.cfg),
         "paper_assumptions": {

@@ -9,13 +9,14 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import hyperliquid_paper
 from file_ownership import acquire_file_ownership
 from hyperliquid_paper import HyperliquidPublicClient, StopRequest
-from test_hardening import _SummaryClient
+from test_hardening import _FakeClock, _SummaryClient
 
 
 class TrackingClient(_SummaryClient):
@@ -73,6 +74,69 @@ class PaperClientLifecycleTests(unittest.TestCase):
         self.assertIn("accepted spreads", assumptions["stress_spread_model"])
         self.assertIn("funding", assumptions["broker_ledger"])
         self.assert_locks_released()
+
+    def test_initial_volatility_summary_does_not_drift_after_live_shock(self):
+        clock = _FakeClock(1_800_000_100.0)
+
+        class ShockClient(TrackingClient):
+            def __init__(self):
+                super().__init__()
+                self.books = 0
+
+            def fetch_book(self, coin):
+                book = super().fetch_book(coin)
+                book = replace(book, received_at=clock(), exchange_time_ms=int(clock() * 1000))
+                self.books += 1
+                if self.books == 1:
+                    return book
+                return replace(book, bid=109.95, ask=110.05, mid=110.0,
+                               spread_bps=0.1 / 110.0 * 10000.0,
+                               bids=((109.95, 10.0),), asks=((110.05, 10.0),))
+
+            def fetch_context(self, coin):
+                return replace(super().fetch_context(coin), received_at=clock())
+
+        self.args.duration = 3.0
+        self.args.poll_sec = 1.0
+        self.args.lookback_sec = 100.0
+        with patch.object(hyperliquid_paper, "LocalMonotonicClock", return_value=clock), \
+             patch.object(hyperliquid_paper.PaperSession, "_wait_for_next_tick",
+                          lambda session, delay: clock.sleep(delay)):
+            summary = self.run_with(ShockClient())
+        audit = [json.loads(line) for line in (self.root / "audit.jsonl").read_text().splitlines()]
+        seed = next(event for event in audit if event["event"] == "seed_returns")
+        state = json.loads((self.root / "state.json").read_text())
+        final_vol = state["vols"]["BTC"]
+        for name in ("sigma_fast", "sigma_slow"):
+            self.assertNotEqual(round(final_vol[name], 10), round(seed[name], 10))
+            self.assertEqual(summary["initialization"][name], round(seed[name], 10))
+
+    def test_startup_status_requires_an_observed_empty_shape(self):
+        for index, value in enumerate(({}, {"specialStatuses": False}, {"specialStatuses": 0},
+                                       {"specialStatuses": ""}, {"specialStatuses": {}})):
+            with self.subTest(value=value):
+                self.args.out_dir = str(self.root / str(index))
+                client = TrackingClient()
+                with patch.object(client, "fetch_status", return_value=value):
+                    with self.assertRaisesRegex(ValueError, "exchangeStatus"):
+                        self.run_with(client)
+                self.assertTrue(client.closed)
+                self.assertFalse((Path(self.args.out_dir) / "ticks.jsonl").exists())
+
+        self.args.out_dir = str(self.root / "nonempty")
+        client = TrackingClient()
+        with patch.object(client, "fetch_status", return_value={"specialStatuses": ["test"]}):
+            with self.assertRaisesRegex(RuntimeError, "special exchange status"):
+                self.run_with(client)
+        self.assertFalse((Path(self.args.out_dir) / "ticks.jsonl").exists())
+
+        for index, value in enumerate((None, [])):
+            with self.subTest(value=value):
+                self.args.out_dir = str(self.root / f"accepted-{index}")
+                client = TrackingClient()
+                with patch.object(client, "fetch_status", return_value={"specialStatuses": value}):
+                    summary = self.run_with(client)
+                self.assertIsNone(summary["run"]["error"])
 
     def test_summary_only_collision_preserves_evidence_without_request(self):
         self.root.mkdir()
