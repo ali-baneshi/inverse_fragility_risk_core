@@ -470,8 +470,8 @@ class RiskCore:
             raise ValueError(f"Position references unknown sleeve: {position.strategy_id}")
         if position.side not in ("long", "short"):
             raise ValueError("position.side must be 'long' or 'short'")
-        if _require_finite(position.notional, "position.notional") < 0.0:
-            raise ValueError("position.notional must be non-negative")
+        if _require_finite(position.notional, "position.notional") <= 0.0:
+            raise ValueError("position.notional must be positive")
         if _require_finite(position.horizon_days, "position.horizon_days") <= 0.0:
             raise ValueError("position.horizon_days must be positive")
         _validate_risk_roots(position.risk_roots)
@@ -566,6 +566,10 @@ class RiskCore:
                         raise ValueError(f"Unrealized PnL references unknown sleeve: {sid}")
                     _require_finite(upnl, f"sleeve_unrealized_pnl[{sid}]")
             sleeves_with_positions = {position.strategy_id for position in positions}
+            if sleeve_unrealized_pnl is not None:
+                for strategy_id, mark in sleeve_unrealized_pnl.items():
+                    if strategy_id not in sleeves_with_positions and mark != 0.0:
+                        raise ValueError("unrealized mark without a position")
             if sleeves_with_positions:
                 if sleeve_unrealized_pnl is None:
                     raise ValueError(
@@ -1439,6 +1443,8 @@ class RiskCore:
                 sleeve_positions = [
                     position for position in positions if position.strategy_id == strategy_id
                 ]
+                if schema_version >= 5 and not sleeve_positions and sleeve.unrealized_pnl != 0.0:
+                    raise ValueError("state unrealized mark without a position")
                 identified = [
                     position for position in sleeve_positions if position.position_id is not None
                 ]

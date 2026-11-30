@@ -64,7 +64,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 ```bash
 python3 run_all.py
 ```
-Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 5,000-step adversarial invariant fuzzer (populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks), focused core hardening regressions, the deterministic fault-injection drill, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, Sidecar `SHA-256` tamper-detection tests, and the offline Path A real-data research harness.
+Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 6,000-step adversarial invariant fuzzer (populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks), focused core hardening regressions, the deterministic fault-injection drill, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, Sidecar `SHA-256` tamper-detection tests, and the offline Path A real-data research harness.
 
 ### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
 ```bash

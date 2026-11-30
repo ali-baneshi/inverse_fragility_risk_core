@@ -46,6 +46,70 @@ class LegAccountingTests(unittest.TestCase):
         self.assertTrue(core.fault_halted)
         self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
 
+    def test_zero_notional_position_cannot_authorize_a_phantom_close(self):
+        for notional in (0.0, -0.0):
+            with self.subTest(notional=notional):
+                core = RiskCore()
+                core.register_sleeve("strategy", 10000.0)
+                empty_position = Position("strategy", "BTC", "venue", "USDC", "long", notional)
+                with self.assertRaisesRegex(ValueError, "notional must be positive"):
+                    core.on_snapshot(1000.0, 10000.0, [empty_position],
+                                     sleeve_unrealized_pnl={"strategy": 0.0})
+                self.assertTrue(core.fault_halted)
+                self.assertEqual(core.positions, [])
+                self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
+                with self.assertRaisesRegex(ValueError, "snapshot accepted since startup"):
+                    core.on_fill(None, "strategy", 1000000.0, 0.1, 1001.0,
+                                 asset="BTC", side="short", released_unrealized_pnl=0.0)
+                self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
+
+    def test_flat_sleeve_cannot_report_an_unbacked_unrealized_mark(self):
+        for mark in (-100.0, 100.0):
+            with self.subTest(mark=mark):
+                core = RiskCore()
+                core.register_sleeve("strategy", 10000.0)
+                with self.assertRaisesRegex(ValueError, "without a position"):
+                    core.on_snapshot(1000.0, 10000.0 + mark, [],
+                                     sleeve_unrealized_pnl={"strategy": mark})
+                self.assertTrue(core.fault_halted)
+                self.assertIsNone(core.last_snapshot_ts)
+                self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 0.0)
+
+    def test_checkpoint_rejects_zero_notional_positions(self):
+        payload = json.loads(self.marked_core().dump_state())
+        payload["positions"][0]["notional"] = 0.0
+        with self.assertRaisesRegex(ValueError, "notional must be positive"):
+            RiskCore.load_state(json.dumps(payload))
+
+    def test_checkpoint_rejects_flat_sleeve_with_unrealized_mark(self):
+        payload = json.loads(self.marked_core().dump_state())
+        payload["positions"] = []
+        payload["sleeves"]["strategy"]["unrealized_pnl"] = 100.0
+        with self.assertRaisesRegex(ValueError, "without a position"):
+            RiskCore.load_state(json.dumps(payload))
+
+    def test_sidecar_persists_zero_notional_snapshot_fault(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, audit = root / "state.json", root / "audit.jsonl"
+            with SidecarEngine(state, audit, clock=lambda: 1000.0) as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {
+                    "strategy_id": "strategy", "equity": 10000.0,
+                }, now=999.0)[0], 200)
+                code, response = engine.handle("/snapshot", {
+                    "total_equity": 10000.0,
+                    "positions": [{"strategy_id": "strategy", "asset": "BTC",
+                                   "venue": "venue", "collateral": "USDC",
+                                   "side": "long", "notional": 0.0}],
+                    "sleeve_unrealized_pnl": {"strategy": 0.0},
+                }, now=1000.0)
+                self.assertEqual(code, 400, response)
+                self.assertTrue(engine.core.fault_halted)
+                self.assertEqual(engine.core.positions, [])
+            with SidecarEngine(state, audit, clock=lambda: 1001.0) as restored:
+                self.assertTrue(restored.core.fault_halted)
+                self.assertEqual(restored.core.sleeves["strategy"].equity, 10000.0)
+
     def test_restored_close_requires_new_snapshot(self):
         restored = RiskCore.load_state(self.marked_core().dump_state())
         with self.assertRaisesRegex(ValueError, "snapshot accepted since startup"):

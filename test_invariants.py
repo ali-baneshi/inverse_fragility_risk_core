@@ -1,4 +1,4 @@
-"""Property-based invariant fuzzer for RiskCore: 5,000 adversarial steps.
+"""Property-based invariant fuzzer for RiskCore: 6,000 adversarial steps.
 
 The fuzzer exercises the state the production adapters actually feed the core:
 populated confirmed positions (long and short at the same time), look-through
@@ -231,17 +231,19 @@ class _Fuzzer:
                 index for index, position in enumerate(self.confirmed)
                 if position.strategy_id == strategy_id
             ]
-            if indexes:
-                total_notional = sum(self.confirmed[index].notional for index in indexes)
-                remaining_mark = upnl_map[strategy_id]
-                for index in indexes[:-1]:
-                    mark = upnl_map[strategy_id] * self.confirmed[index].notional / total_notional
-                    remaining_mark -= mark
-                    self.confirmed[index] = replace(self.confirmed[index], unrealized_pnl=mark)
-                last_index = indexes[-1]
-                self.confirmed[last_index] = replace(
-                    self.confirmed[last_index], unrealized_pnl=remaining_mark
-                )
+            if not indexes:
+                upnl_map[strategy_id] = 0.0
+                continue
+            total_notional = sum(self.confirmed[index].notional for index in indexes)
+            remaining_mark = upnl_map[strategy_id]
+            for index in indexes[:-1]:
+                mark = upnl_map[strategy_id] * self.confirmed[index].notional / total_notional
+                remaining_mark -= mark
+                self.confirmed[index] = replace(self.confirmed[index], unrealized_pnl=mark)
+            last_index = indexes[-1]
+            self.confirmed[last_index] = replace(
+                self.confirmed[last_index], unrealized_pnl=remaining_mark
+            )
         drift_mult = rng.choice([1.0, 1.0, 1.0, 1.0, 0.85, 1.15])
         conf_eq = max(0.0, (ledger_eq + sum(upnl_map.values())) * drift_mult)
         rets = {a: rng.gauss(0.0, rng.choice([0.02, 0.05, 0.25])) for a in self.assets}
@@ -672,7 +674,7 @@ class _Fuzzer:
         print(f"Operation breakdown: {self.counts}")
 
 
-def run_invariant_fuzzer(steps: int = 5000, seed: int = 12345) -> None:
+def run_invariant_fuzzer(steps: int = 6000, seed: int = 12345) -> None:
     _check_ulysses_all_fields()
     _check_clock_attacks()
     _check_binding_paths()

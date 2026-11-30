@@ -491,7 +491,7 @@ def test_non_positive_ledger_reconciles_against_confirmed_equity() -> None:
     core.on_snapshot(
         1001.0,
         5000.0,
-        [],
+        [Position("A", "BTC", "venue", "USDC", "long", 1000.0)],
         {"BTC": 0.04},
         sleeve_unrealized_pnl={"A": -1200.0},
     )
@@ -1901,7 +1901,7 @@ def test_conservative_total_equity_blocks_unconfirmed_gain_inflation() -> None:
     core.on_snapshot(
         1001.0,
         60_000.0,
-        [],
+        [Position("A", "BTC", "venue", "USDC", "long", 1000.0)],
         {"BTC": 0.04},
         sleeve_unrealized_pnl={"A": 50_000.0},
     )
