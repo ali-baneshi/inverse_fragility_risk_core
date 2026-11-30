@@ -20,6 +20,8 @@ The 1,800.17-second public BTC baseline and its limitations are recorded in `doc
 
 A second 1,801.102-second public BTC observation is recorded in `docs/audit_runs/0003-30-minute-post-fix-observation.md`. It verified post-fill telemetry on that historical process, but found noncompliant size precision and misleading summary assumptions. It predates several subsequent fixes and is not the planned post-remediation soak.
 
+A third 1,800.675-second observation at `631d90b` exited zero and included one modeled funding cashflow. It again exposed noncompliant quantity precision; details, independent reconciliation, artifact hashes, and later changes not exercised by the process are in `docs/audit_runs/0004-30-minute-feed-and-funding-observation.md`.
+
 A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
 
 ## Ten-minute review: 2026-11-30
