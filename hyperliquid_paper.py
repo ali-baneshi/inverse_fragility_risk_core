@@ -368,9 +368,6 @@ class HyperliquidPublicClient:
             raise ValueError("l2Book is crossed or locked")
         mid = 0.5 * (bid + ask)
         spread_bps = (ask - bid) / mid * 10_000.0
-        self.spread_history.append(spread_bps)
-        if len(self.spread_history) > 60:
-            self.spread_history = self.spread_history[-60:]
         exchange_time_ms = data.get("time")
         if (
             isinstance(exchange_time_ms, bool)
@@ -390,6 +387,11 @@ class HyperliquidPublicClient:
             asks=asks,
             latency_ms=latency_ms,
         )
+
+    def observe_accepted_book(self, book: BookSnapshot) -> None:
+        self.spread_history.append(book.spread_bps)
+        if len(self.spread_history) > 60:
+            self.spread_history = self.spread_history[-60:]
 
     def fetch_context(self, coin: str) -> MarketContext:
         data, latency_ms = self._post({"type": "metaAndAssetCtxs"})
@@ -1351,6 +1353,9 @@ class PaperSession:
             self.last_exchange_time_ms = book.exchange_time_ms
             self.last_exchange_advance_at = book.received_at
 
+        observe_book = getattr(self.client, "observe_accepted_book", None)
+        if observe_book is not None:
+            observe_book(book)
         self.history.append((book.received_at, book.mid))
 
         context_age = (
@@ -1679,6 +1684,9 @@ class PaperSession:
                 if final_book.exchange_time_ms != self.last_exchange_time_ms:
                     self.last_exchange_time_ms = final_book.exchange_time_ms
                     self.last_exchange_advance_at = final_book.received_at
+                observe_book = getattr(self.client, "observe_accepted_book", None)
+                if observe_book is not None:
+                    observe_book(final_book)
                 # Book any funding hour crossed since the last tick before the
                 # closing snapshot so cash and core equity move together.
                 self._apply_hourly_funding(final_book)
@@ -2060,9 +2068,9 @@ def _run_paper_session_with_client(
                 "exposure halt without advancing the funding cursor. Rates "
                 "are not verified as finalized settlement."
             ),
-            "broker_ledger": "independent cash ledger updated only by paper fills, fees, and injected drift",
+            "broker_ledger": "independent cash ledger updated by paper fills, fees, funding, and injected drift",
+            "stress_spread_model": "latest accepted spread divided by median of up to 60 accepted spreads; 1.0 when unavailable",
             "stress_neutral_fields": {
-                "spread_vs_normal": 1.0,
                 "liq_wall_dist_pct": 0.15,
             },
         },

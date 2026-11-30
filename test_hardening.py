@@ -4293,9 +4293,9 @@ def test_hyperliquid_live_spread_feeds_stress() -> None:
     client = HyperliquidPublicClient(timeout_sec=1.0, max_retries=0)
     with patch.object(client, "_post", side_effect=fake_post):
         for _ in range(4):
-            client.fetch_book("BTC")
+            client.observe_accepted_book(client.fetch_book("BTC"))
         normal = client.fetch_context("BTC")
-        client.fetch_book("BTC")  # a single wide-spread (100 bps) observation
+        client.observe_accepted_book(client.fetch_book("BTC"))
         wide = client.fetch_context("BTC")
     assert client.spread_history, "observed spreads must be recorded"
     assert wide.stress_mult > normal.stress_mult, (

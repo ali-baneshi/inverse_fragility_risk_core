@@ -62,6 +62,10 @@ class PaperClientLifecycleTests(unittest.TestCase):
         summary = self.run_with(client)
         self.assertIsNone(summary["run"]["error"])
         self.assertTrue(client.closed)
+        assumptions = summary["paper_assumptions"]
+        self.assertNotIn("spread_vs_normal", assumptions["stress_neutral_fields"])
+        self.assertIn("accepted spreads", assumptions["stress_spread_model"])
+        self.assertIn("funding", assumptions["broker_ledger"])
         self.assert_locks_released()
 
     def test_startup_failure_closes_client_and_releases_locks(self):

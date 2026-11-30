@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from forensics import analyze_audit_log
-from hyperliquid_paper import PaperSession
+from hyperliquid_paper import HyperliquidPublicClient, PaperSession
 from sidecar import SidecarEngine
 from test_fault_injection import _FakeClock, _paper_config
 from test_paper_tick_accounting import DepthClient
@@ -77,6 +77,35 @@ class PaperFreshnessTests(unittest.TestCase):
         self.assertNotIn("error", self.session.ticks[-1])
         self.assertIsNotNone(self.session.broker.position)
         self.assertEqual(self.engine.core.last_snapshot_ts, 1000.0)
+
+    def test_rejected_books_never_contaminate_live_spread_history(self):
+        client = HyperliquidPublicClient(clock=self.clock, sleep=self.clock.sleep)
+        timestamp = [1_000_000]
+        def post(payload):
+            if payload["type"] == "metaAndAssetCtxs":
+                return ([{"universe": [{"name": "BTC"}]}, [{"markPx": "100", "midPx": "100",
+                    "funding": "0", "openInterest": "1", "dayNtlVlm": "1000"}]], 1.0)
+            return ({"coin": "BTC", "time": timestamp[0], "levels": [[{"px": "99", "sz": "10"}],
+                     [{"px": "101", "sz": "10"}]]}, 1.0)
+        client._post = post
+        self.session.client = client
+        self.session.pending_action = None
+        self.session._tick(self.output)
+        self.assertEqual(len(client.spread_history), 1)
+        self.clock.now = 1001.0
+        timestamp[0] = 1_001_001
+        self.session._tick(self.output)
+        self.assertEqual(self.session.ticks[-1]["error"], "future_book_timestamp")
+        self.assertEqual(len(client.spread_history), 1)
+        self.clock.now = 1010.0
+        timestamp[0] = 1_001_000
+        self.session._tick(self.output)
+        self.assertEqual(self.session.ticks[-1]["error"], "stale_book_timestamp")
+        self.assertEqual(len(client.spread_history), 1)
+        timestamp[0] = "invalid"
+        with self.assertRaises(ValueError):
+            client.fetch_book("BTC")
+        self.assertEqual(len(client.spread_history), 1)
 
     def test_end_of_run_does_not_fill_against_advancing_old_books(self):
         self.session._tick(self.output)
