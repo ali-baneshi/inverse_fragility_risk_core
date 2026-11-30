@@ -5,11 +5,30 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from risk_core import Position, RiskCore
+from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import SidecarEngine
 
 
 class FinancialBoundaryTests(unittest.TestCase):
+    def test_subcent_structural_capacity_never_rounds_up(self):
+        config = RiskConfig(max_s_struct=0.0000009999999995)
+        core = RiskCore(config)
+        core.register_sleeve("A", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+        decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USD", "long", 1.0), 1001.0)
+        self.assertEqual(decision.action, "REJECT")
+        self.assertEqual(decision.reason, "BELOW_MINIMUM_NOTIONAL")
+        self.assertFalse(core.in_flight)
+
+    def test_cent_scaling_overflow_rejects_without_reservation(self):
+        core = RiskCore()
+        core.register_sleeve("A", 1e307)
+        core.on_snapshot(1000.0, 1e307, [], {"BTC": 0.04})
+        decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USD", "long", 1e307), 1001.0)
+        self.assertEqual(decision.action, "REJECT")
+        self.assertEqual(decision.reason, "NOTIONAL_ROUNDING_OVERFLOW")
+        self.assertFalse(core.in_flight)
+
     def core_with_mark(self, positions, mark):
         core = RiskCore()
         core.register_sleeve("A", 10000.0)

@@ -197,7 +197,7 @@ Contract notes for the current core, including post-`v0.2.4` fixes:
 - Execution notional records the opening fill, not subsequent market-price changes. Supply timely authoritative position snapshots to keep all exposure marks current. Slippage can cause an already executed fill to exceed a limit; the gate accounts for it when evaluating later orders, but cannot reverse the fill.
 - Let `ledger = max(0, sum(equity + min(0, unrealized_pnl)))`. `total_equity` is `ledger` without confirmed equity, otherwise `max(0, min(confirmed_total_equity, ledger))`. Reconciliation inside `on_snapshot` compares the signed marked ledger against confirmed equity.
 - Entering or restarting Canary uses `max(last_snapshot_ts, fill_timestamp)`, so an old heartbeat can never backdate `canary_entered_at` and collapse the wall-time unlock gate to seconds.
-- `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
+- Entry approvals round down to cents without exceeding the calculated capacity; sub-cent capacity is rejected. If cent scaling overflows or a downward value is not representable, the decision is `NOTIONAL_ROUNDING_OVERFLOW`. `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
 - `suggest_vault_sweep` rejects non-finite values, `sweep_ratio` outside `(0, 1]`, and negative `trigger_pct`.
 - `RiskCore.load_state` raises `ValueError` for any structural violation (non-object root, non-dict `cfg`/`sleeves`/`vols`, non-dict entries, malformed or unactivated `pending_cfg`).
 - Canary unlock sets the survival floor to `max(canary_floor_ratio, initial_floor_ratio) * equity` and resets the EMA to current positive realized equity.

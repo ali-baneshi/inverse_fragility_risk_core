@@ -1171,7 +1171,15 @@ class RiskCore:
                 reason = "WITHIN_SURVIVAL_ENVELOPE"
 
         # Floor to cents so display rounding can never increase approved risk.
-        approved_rounded = math.floor(approved * 100.0 + 1e-9) / 100.0
+        cents = approved * 100.0
+        if not math.isfinite(cents):
+            return Decision("REJECT", 0.0, 0.0, 0.0, "NOTIONAL_ROUNDING_OVERFLOW")
+        rounded_cents = math.floor(cents)
+        approved_rounded = rounded_cents / 100.0
+        if approved_rounded > approved:
+            approved_rounded = (rounded_cents - 1) / 100.0
+        if approved_rounded > approved:
+            return Decision("REJECT", 0.0, 0.0, 0.0, "NOTIONAL_ROUNDING_OVERFLOW")
         if approved_rounded <= 0.0:
             return Decision(
                 "REJECT",
