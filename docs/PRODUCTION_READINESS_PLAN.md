@@ -32,6 +32,8 @@ A seventh 1,800.212-second observation at `aaa9abe` exited zero and confirmed co
 
 An eighth 1,800.715-second observation at `9a626af` exited zero, including one end-of-run close. Its reconciliation and limitations are recorded in `docs/audit_runs/0009-30-minute-risk-arithmetic-observation.md`; it predates later feed and checkpoint changes and does not complete the soak milestone.
 
+A ninth 1,801.368-second observation at `8443bd7` exited zero, including one end-of-run close. Its reconciliation and limitations are recorded in `docs/audit_runs/0010-30-minute-survival-boundary-observation.md`; it predates feed and checkpoint changes and does not complete the soak milestone.
+
 A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
 
 ## Ten-minute review: 2026-11-30
