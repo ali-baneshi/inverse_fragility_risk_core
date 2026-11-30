@@ -18,6 +18,8 @@ The 1,800.17-second public BTC baseline and its limitations are recorded in `doc
 
 A second 1,801.102-second public BTC observation is recorded in `docs/audit_runs/0003-30-minute-post-fix-observation.md`. It verified post-fill telemetry on that historical process, but found noncompliant size precision and misleading summary assumptions. It predates several subsequent fixes and is not the planned post-remediation soak.
 
+A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
+
 ## Ten-minute review: 2026-11-30
 
 A 600.81-second BTC live-data paper run processed 301 ticks and three trades, finished flat with zero broker/core reconciliation difference, and passed its audit hash check. Reported net PnL was -$9.39971377, including $8.99883044 in modeled fees. This short run is not a soak test or evidence that fills, margin, or recovery are realistic.
