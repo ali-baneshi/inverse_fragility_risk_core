@@ -39,6 +39,15 @@ INFO_URL = "https://api.hyperliquid.xyz/info"
 _INFO_PARTS = urlsplit(INFO_URL)
 
 
+def _unique_json_object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
 def _local_iso(ts: float) -> str:
     return datetime.fromtimestamp(ts).astimezone().isoformat()
 
@@ -307,7 +316,8 @@ class HyperliquidPublicClient:
                     raise RuntimeError(f"HTTP {status}: {raw[:200]!r}")
                 try:
                     data = json.loads(
-                        raw.decode("utf-8"), parse_constant=_reject_nonfinite_json
+                        raw.decode("utf-8"), parse_constant=_reject_nonfinite_json,
+                        object_pairs_hook=_unique_json_object,
                     )
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                     self._close()
@@ -352,10 +362,15 @@ class HyperliquidPublicClient:
             for level in raw_levels:
                 if not isinstance(level, dict):
                     raise ValueError("l2Book level must be an object")
+                if isinstance(level.get("px"), bool) or isinstance(level.get("sz"), bool):
+                    raise ValueError("l2Book price and size cannot be boolean")
                 price = float(level["px"])
                 size = float(level["sz"])
                 if not math.isfinite(price) or not math.isfinite(size) or price <= 0.0 or size <= 0.0:
                     raise ValueError("l2Book contains a non-positive or non-finite level")
+                level_notional = price * size
+                if not math.isfinite(level_notional) or level_notional <= 0.0:
+                    raise ValueError("l2Book level notional must be positive and finite")
                 parsed.append((price, size))
             return tuple(parsed)
 
@@ -363,15 +378,15 @@ class HyperliquidPublicClient:
         asks = parse_levels(levels[1])
         if not bids or not asks:
             raise ValueError("l2Book returned an empty side")
-        if any(bids[i][0] < bids[i + 1][0] for i in range(len(bids) - 1)):
-            raise ValueError("l2Book bids must be in descending price order")
-        if any(asks[i][0] > asks[i + 1][0] for i in range(len(asks) - 1)):
-            raise ValueError("l2Book asks must be in ascending price order")
+        if any(bids[i][0] <= bids[i + 1][0] for i in range(len(bids) - 1)):
+            raise ValueError("l2Book bids must be in strictly descending price order")
+        if any(asks[i][0] >= asks[i + 1][0] for i in range(len(asks) - 1)):
+            raise ValueError("l2Book asks must be in strictly ascending price order")
         bid = bids[0][0]
         ask = asks[0][0]
         if bid >= ask:
             raise ValueError("l2Book is crossed or locked")
-        mid = 0.5 * (bid + ask)
+        mid = bid + 0.5 * (ask - bid)
         spread_bps = (ask - bid) / mid * 10_000.0
         exchange_time_ms = data.get("time")
         if (
@@ -407,16 +422,21 @@ class HyperliquidPublicClient:
         universe = meta.get("universe") if isinstance(meta, dict) else None
         if not isinstance(universe, list) or not isinstance(contexts, list):
             raise ValueError("metaAndAssetCtxs is missing universe or contexts")
-        index = next(
-            (i for i, asset in enumerate(universe) if isinstance(asset, dict) and asset.get("name") == coin),
-            None,
-        )
-        if index is None or index >= len(contexts):
-            raise ValueError(f"metaAndAssetCtxs does not contain {coin}")
+        matches = [
+            i for i, asset in enumerate(universe)
+            if isinstance(asset, dict) and asset.get("name") == coin
+        ]
+        if len(matches) != 1 or matches[0] >= len(contexts):
+            raise ValueError(f"metaAndAssetCtxs does not contain a unique context for {coin}")
+        index = matches[0]
         size_decimals = universe[index].get("szDecimals")
         if isinstance(size_decimals, bool) or not isinstance(size_decimals, int) or not 0 <= size_decimals <= 8:
             raise ValueError("metaAndAssetCtxs szDecimals must be an integer between 0 and 8")
         raw = contexts[index]
+        if any(isinstance(raw[key], bool) for key in (
+            "markPx", "midPx", "funding", "openInterest", "dayNtlVlm"
+        )):
+            raise ValueError("metaAndAssetCtxs market values cannot be boolean")
         mark_px = float(raw["markPx"])
         mid_px = float(raw["midPx"])
         funding_hourly = float(raw["funding"])
