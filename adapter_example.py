@@ -1,4 +1,4 @@
-"""Drop-in Exchange Adapter: wraps any CCXT-like exchange client with RiskCore in 1 line."""
+"""Example adapter for an explicitly normalized exchange interface."""
 
 from __future__ import annotations
 
@@ -21,17 +21,27 @@ class ExchangeOrderRejectedError(RuntimeError):
     """The exchange definitively rejected an order without executing it."""
 
 
+def _finite_number(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite number")
+    return number
+
+
 class GuardedExchange:
     """
-    Drop-in wrapper around any CCXT-style exchange client (`fetch_balance`, `fetch_positions`, `create_order`).
-    Zero strategy rewrites: intercepts orders Ex-Ante, resizes/blocks safely, cleans up In-Flight on errors,
-    and feeds realized slippage directly into RiskCore's Reality-Gap brake.
+    Illustrative wrapper, not a generic CCXT adapter or production integration.
 
-    This example assumes `create_order` returns a complete fill. Exchange integrations may raise
-    `ExchangeOrderRejectedError` only when they know the order was not executed. All other order
-    submission exceptions require reconciliation. Production adapters must handle partial fills,
-    order-status polling, cancel/replace, and reconciliation before calling `on_fill`, and ensure
-    that no unfilled order remainder is live when releasing its reservation.
+    Every position must contain a numeric unrealized_pnl. A normalized complete
+    fill must identify asset and side and provide status="filled", filled_qty,
+    fill_price, realized_pnl and raw_return. PnL must include relevant fees.
+    Unknown, incomplete or partial outcomes halt with the reservation retained.
+    Only a definitively unexecuted rejection may raise ExchangeOrderRejectedError.
     """
 
     def __init__(
@@ -51,34 +61,43 @@ class GuardedExchange:
 
     def sync_snapshot(self, asset_daily_returns: Optional[Dict[str, float]] = None, now: Optional[float] = None) -> None:
         ts = now if now is not None else self.clock()
-        equity = float(self.exchange.fetch_total_equity())
-        raw_positions = self.exchange.fetch_positions()
-        positions = [
-            Position(
-                strategy_id=p.get("strategy_id", self.strategy_id),
-                asset=p["asset"],
-                venue=self.venue,
-                collateral=self.collateral,
-                side=p["side"],
-                notional=float(p["notional"]),
-                horizon_days=float(p.get("horizon_days", 1.0)),
-                risk_roots=tuple(p.get("risk_roots", ())),
+        try:
+            equity = _finite_number(self.exchange.fetch_total_equity(), "total_equity")
+            raw_positions = self.exchange.fetch_positions()
+            if not isinstance(raw_positions, (list, tuple)):
+                raise ValueError("positions must be a complete list or tuple")
+            positions = []
+            marks: Dict[str, List[float]] = {self.strategy_id: []}
+            for raw_position in raw_positions:
+                if not isinstance(raw_position, dict):
+                    raise ValueError("position must be a mapping")
+                sid = raw_position.get("strategy_id", self.strategy_id)
+                mark = _finite_number(raw_position["unrealized_pnl"], "unrealized_pnl")
+                position_id = raw_position.get("position_id")
+                positions.append(Position(
+                    strategy_id=sid,
+                    asset=raw_position["asset"],
+                    venue=self.venue,
+                    collateral=self.collateral,
+                    side=raw_position["side"],
+                    notional=_finite_number(raw_position["notional"], "notional"),
+                    horizon_days=_finite_number(raw_position.get("horizon_days", 1.0), "horizon_days"),
+                    risk_roots=tuple(raw_position.get("risk_roots", ())),
+                    position_id=position_id,
+                    unrealized_pnl=mark if position_id is not None else None,
+                ))
+                marks.setdefault(sid, []).append(mark)
+            upnl_by_strategy = {sid: math.fsum(values) for sid, values in marks.items()}
+            self.core.on_snapshot(
+                timestamp=ts,
+                confirmed_total_equity=equity,
+                positions=positions,
+                asset_daily_returns=asset_daily_returns,
+                sleeve_unrealized_pnl=upnl_by_strategy,
             )
-            for p in raw_positions
-        ]
-        upnl_by_strategy: Dict[str, float] = {self.strategy_id: 0.0}
-        for raw_position in raw_positions:
-            sid = raw_position.get("strategy_id", self.strategy_id)
-            upnl_by_strategy[sid] = upnl_by_strategy.get(sid, 0.0) + float(
-                raw_position.get("unrealized_pnl", 0.0)
-            )
-        self.core.on_snapshot(
-            timestamp=ts,
-            confirmed_total_equity=equity,
-            positions=positions,
-            asset_daily_returns=asset_daily_returns,
-            sleeve_unrealized_pnl=upnl_by_strategy,
-        )
+        except Exception as exc:
+            self.core.mark_fault(f"SNAPSHOT_RECONCILIATION_FAILED_{type(exc).__name__}")
+            raise
 
     def create_order(
         self,
@@ -138,6 +157,18 @@ class GuardedExchange:
             raise
 
         try:
+            if not isinstance(fill, dict):
+                raise ValueError("fill must be a mapping")
+            if fill["status"] != "filled" or fill["asset"] != asset or fill["side"] != side:
+                raise ValueError("fill status or identity does not match the submitted order")
+            filled_qty = _finite_number(fill["filled_qty"], "filled_qty")
+            if filled_qty <= 0.0 or not math.isclose(filled_qty, qty, rel_tol=1e-12, abs_tol=0.0):
+                raise ValueError("order must be completely filled at the submitted quantity")
+            fill_price = _finite_number(fill["fill_price"], "fill_price")
+            if fill_price <= 0.0:
+                raise ValueError("fill_price must be positive")
+            realized_pnl = _finite_number(fill["realized_pnl"], "realized_pnl")
+            raw_return = _finite_number(fill["raw_return"], "raw_return")
             # Post-fill timestamp must never lag a concurrent snapshot that
             # advanced the core clock while the exchange call was in flight.
             # Re-read the wall clock only when the caller did not pin ``now``
@@ -151,11 +182,11 @@ class GuardedExchange:
             self.core.on_fill(
                 order_id=decision.order_id,
                 strategy_id=self.strategy_id,
-                realized_pnl=float(fill.get("realized_pnl", 0.0)),
-                raw_return=float(fill.get("raw_return", 0.0)),
+                realized_pnl=realized_pnl,
+                raw_return=raw_return,
                 timestamp=post_fill_ts,
                 expected_price=expected_price,
-                actual_price=float(fill["fill_price"]),
+                actual_price=fill_price,
                 asset=asset,
                 side=side,
                 is_close=reduce_only,
@@ -164,7 +195,7 @@ class GuardedExchange:
                     fill.get("released_unrealized_pnl") if reduce_only else None
                 ),
                 trade_realized_pnl=fill.get("trade_realized_pnl"),
-                filled_notional=qty * float(fill["fill_price"]) if not reduce_only else None,
+                filled_notional=filled_qty * fill_price if not reduce_only else None,
             )
         except Exception as exc:
             # The exchange already filled but the core could not record it.
@@ -173,7 +204,7 @@ class GuardedExchange:
                 f"POST_FILL_RECONCILIATION_FAILED_{type(exc).__name__}:{asset}:{side}"
             )
             raise RuntimeError(
-                "exchange fill succeeded but RiskCore rejected the fill; "
+                "exchange fill is incomplete, ambiguous, or rejected by RiskCore; "
                 "operator reconciliation required"
             ) from exc
         return {"decision": decision, "fill": fill}
@@ -206,7 +237,8 @@ class _MockExchange:
             fill_price = expected_price * (1.0 + self.slippage_pct)
         else:
             fill_price = expected_price * (1.0 - self.slippage_pct)
-        return {"asset": asset, "side": side, "qty": qty, "fill_price": fill_price, "realized_pnl": 0.0, "raw_return": 0.0}
+        return {"asset": asset, "side": side, "status": "filled", "filled_qty": qty,
+                "fill_price": fill_price, "realized_pnl": 0.0, "raw_return": 0.0}
 
 
 def _demo() -> None:

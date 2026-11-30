@@ -12,6 +12,8 @@ The current paper runner is **not production-ready**. These milestones are seque
 
 Focused core-accounting, checkpoint, and health changes are tracked separately; no production milestone is complete. The legacy runner must not be treated as a strict, durable paper-trading system while this plan is incomplete.
 
+The illustrative exchange adapter now rejects missing or non-finite position marks and unconfirmed, partial, mismatched, or incomplete fill responses; ambiguous outcomes retain reservations and require reconciliation. It remains an in-memory example, not a venue integration. Core phantom closes, unkeyed cashflow replay, and paper-session durability remain open.
+
 Current regression evidence: `python3 -m unittest -v test_economic_accounting test_leg_accounting test_production_core` passed 38 tests, `python3 -m unittest -v test_operational_health` passed eight tests, `python3 run_all.py` passed 11 suites, and `~/.foundry/bin/forge test` passed 46 tests. The default `forge` on this machine is a different program. Earlier completed-trade tests emitted file-handle `ResourceWarning`s; these results are not evidence of a clean long-running lifecycle.
 
 The 1,800.17-second public BTC baseline and its limitations are recorded in `docs/audit_runs/0002-30-minute-live-baseline.md`. It ran code loaded before the post-fill telemetry and documentation changes and does not satisfy the planned post-remediation soak.

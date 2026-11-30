@@ -81,6 +81,65 @@ class AdapterOrderFailureTests(unittest.TestCase):
         intent = TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0)
         self.assertEqual(core.evaluate(intent, 1002.0).action, "ALLOW")
 
+    def test_missing_or_invalid_mark_halts_without_replacing_snapshot(self):
+        for mark in (None, float("nan"), float("inf"), True, "-199"):
+            with self.subTest(mark=mark):
+                core, exchange, guarded = self.make_guarded(TimeoutError())
+                position = {"asset": "BTC", "side": "long", "notional": 100.0}
+                if mark is not None:
+                    position["unrealized_pnl"] = mark
+                exchange.fetch_positions = lambda: [position]
+                with self.assertRaises((KeyError, ValueError)):
+                    guarded.sync_snapshot(now=1001.0)
+                self.assertTrue(core.fault_halted)
+                self.assertEqual(core.last_snapshot_ts, 1000.0)
+                self.assertEqual(core.positions, [])
+                intent = TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0)
+                self.assertEqual(core.evaluate(intent, 1002.0).reason,
+                                 "FAULT_HALT_OPERATOR_RESET_REQUIRED")
+
+    def test_loss_mark_is_used_instead_of_zero(self):
+        core, exchange, guarded = self.make_guarded(TimeoutError())
+        exchange.fetch_total_equity = lambda: 9801.0
+        exchange.fetch_positions = lambda: [{
+            "asset": "BTC", "side": "long", "notional": 100.0,
+            "unrealized_pnl": -199.0,
+        }]
+        guarded.sync_snapshot(now=1001.0)
+        self.assertEqual(core.sleeves["A"].unrealized_pnl, -199.0)
+        self.assertFalse(core.fault_halted)
+
+    def test_incomplete_or_unconfirmed_fill_preserves_reservation_and_halts(self):
+        cases = (
+            ("status", "open"), ("status", None), ("filled_qty", None),
+            ("filled_qty", 0.5), ("filled_qty", float("nan")), ("filled_qty", True),
+            ("asset", "ETH"), ("side", "short"), ("realized_pnl", None),
+            ("raw_return", None), ("fill_price", float("inf")),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                core, exchange, guarded = self.make_guarded(TimeoutError())
+
+                def create_order(asset, side, qty, expected_price, reduce_only):
+                    fill = {"status": "filled", "asset": asset, "side": side,
+                            "filled_qty": qty, "fill_price": expected_price,
+                            "realized_pnl": 0.0, "raw_return": 0.0}
+                    if value is None:
+                        del fill[field]
+                    elif field == "filled_qty" and value == 0.5:
+                        fill[field] = qty * value
+                    else:
+                        fill[field] = value
+                    return fill
+
+                exchange.create_order = create_order
+                with self.assertRaisesRegex(RuntimeError, "reconciliation"):
+                    guarded.create_order("BTC", "long", 1000.0, 100.0, now=1001.0)
+                self.assertTrue(core.fault_halted)
+                self.assertEqual(len(core.in_flight), 1)
+                self.assertEqual(core.positions, [])
+                self.assertEqual(core.sleeves["A"].equity, 10000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

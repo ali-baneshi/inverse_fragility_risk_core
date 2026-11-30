@@ -21,7 +21,8 @@ class FilledNotionalTests(unittest.TestCase):
     def test_adapter_accounts_for_execution_notional(self):
         class Exchange:
             def create_order(self, asset, side, qty, expected_price, reduce_only):
-                return {"fill_price": 200.0, "realized_pnl": 0.0, "raw_return": 0.0}
+                return {"status": "filled", "asset": asset, "side": side, "filled_qty": qty,
+                        "fill_price": 200.0, "realized_pnl": 0.0, "raw_return": 0.0}
 
         core = RiskCore(RiskConfig())
         core.register_sleeve("A", 10000.0)

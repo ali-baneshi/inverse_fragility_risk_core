@@ -96,6 +96,7 @@ Each sidecar holds exclusive advisory locks for its state and audit files. Compe
 **Authentication & role separation.** With authentication enabled, every route, including `/health`, requires an `Authorization: Bearer <token>` header, compared in constant time (`hmac.compare_digest`). Two distinct tokens are mandatory: the **operator token** gates the control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and the **trader token** gates the data plane (`/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`); either token can read `/health`. Authentication is checked before the body is parsed. Tokens come from `--operator-token`/`--trader-token` or `RISK_OPERATOR_TOKEN`/`RISK_TRADER_TOKEN`. The server refuses to bind outside loopback (`127.0.0.1`, `::1`, `localhost`) without authentication and prints a TLS/reverse-proxy warning for any non-loopback bind. For throwaway local testing only, `--allow-insecure-local-dev` disables auth and is rejected on non-loopback hosts.
 
 ### 4. Example Exchange Adapter (`adapter_example.py`)
+This is an illustrative normalized interface, not a drop-in CCXT integration; it requires explicit position marks and confirmed complete fill fields. See `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md` for its limitations.
 ```python
 from adapter_example import GuardedExchange
 safe_ex = GuardedExchange(raw_exchange, risk_core, strategy_id="trend_A", venue="binance", collateral="USDT")

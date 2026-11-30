@@ -2265,6 +2265,10 @@ def test_adapter_multistrategy_upnl_and_reduce_only_release() -> None:
             reduce_only: bool,
         ) -> dict[str, object]:
             return {
+                "status": "filled",
+                "asset": asset,
+                "side": side,
+                "filled_qty": qty,
                 "fill_price": expected_price,
                 "realized_pnl": 0.0,
                 "raw_return": 0.0,
@@ -2880,6 +2884,10 @@ def test_adapter_partial_close_does_not_count_for_canary() -> None:
             reduce_only: bool,
         ) -> dict[str, object]:
             return {
+                "status": "filled",
+                "asset": asset,
+                "side": side,
+                "filled_qty": qty,
                 "fill_price": expected_price,
                 "realized_pnl": 0.0,
                 "raw_return": 0.0,
@@ -3961,7 +3969,8 @@ def test_adapter_post_fill_reconciliation_failure_halts() -> None:
             return []
 
         def create_order(self, asset, side, qty, expected_price, reduce_only):
-            return {"fill_price": float("nan"), "realized_pnl": 0.0, "raw_return": 0.0}
+            return {"status": "filled", "asset": asset, "side": side, "filled_qty": qty,
+                    "fill_price": float("nan"), "realized_pnl": 0.0, "raw_return": 0.0}
 
     core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
     core.register_sleeve("A", 10000.0)
@@ -3990,6 +3999,7 @@ def test_adapter_forwards_horizon_and_risk_roots() -> None:
                     "asset": "ETH",
                     "side": "long",
                     "notional": 100.0,
+                    "unrealized_pnl": 0.0,
                     "horizon_days": 3.0,
                     "risk_roots": ["ETH"],
                 }

@@ -24,6 +24,7 @@ class CompletedTradeTests(unittest.TestCase):
         ):
             with self.subTest(aggregate=aggregate, is_close=is_close), tempfile.TemporaryDirectory() as tmp:
                 engine, _ = _paper_engine(tmp)
+                self.addCleanup(engine.close)
                 before = engine.core.sleeves["A"].equity
                 code, _ = engine.handle(
                     "/fill",
@@ -40,6 +41,7 @@ class CompletedTradeTests(unittest.TestCase):
     def test_missing_aggregate_keeps_legacy_sign_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine, _ = _paper_engine(tmp)
+            self.addCleanup(engine.close)
             code, _ = engine.handle(
                 "/fill",
                 {"strategy_id": "A", "realized_pnl": -1.0, "raw_return": 0.01},
@@ -51,12 +53,14 @@ class CompletedTradeTests(unittest.TestCase):
     def test_adapter_forwards_completed_trade_pnl(self):
         class Exchange(_MockExchange):
             def create_order(self, asset, side, qty, expected_price, reduce_only):
-                return {"fill_price": expected_price, "realized_pnl": -1.0,
+                return {"status": "filled", "asset": asset, "side": side, "filled_qty": qty,
+                        "fill_price": expected_price, "realized_pnl": -1.0,
                         "raw_return": 0.01, "trade_realized_pnl": 2.0,
                         "released_unrealized_pnl": 0.0}
 
         with tempfile.TemporaryDirectory() as tmp:
             engine, _ = _paper_engine(tmp)
+            self.addCleanup(engine.close)
             guarded = GuardedExchange(Exchange(equity=10000.0), engine.core, "A", "venue", "USDC")
             guarded.create_order("BTC", "short", 100.0, 100.0, reduce_only=True, now=1001.0)
             self.assertEqual(engine.core.sleeves["A"].equity, 9999.0)
@@ -69,6 +73,7 @@ class CompletedTradeTests(unittest.TestCase):
         ):
             with self.subTest(first_price=first_price), tempfile.TemporaryDirectory() as tmp:
                 engine, broker = _paper_engine(tmp)
+                self.addCleanup(engine.close)
                 entry = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
                 _open_short(engine, broker, entry)
                 engine.core.start_canary("A", 1001.0)
@@ -101,6 +106,7 @@ class CompletedTradeTests(unittest.TestCase):
     def test_entry_fee_can_make_whole_trade_a_loss(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine, broker = _paper_engine(tmp)
+            self.addCleanup(engine.close)
             entry = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
             _open_short(engine, broker, entry)
             final = _paper_book(1002.0, 99.90, 99.95, ((99.90, 10.0),), ((99.95, 10.0),))
