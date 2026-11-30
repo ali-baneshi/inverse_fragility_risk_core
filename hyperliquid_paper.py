@@ -849,6 +849,19 @@ def _dispatch_paper_fill(
     return payload
 
 
+def _require_paper_cash_delta(
+    engine: SidecarEngine, broker: PaperBroker, strategy_id: str, amount: float, now: float
+) -> None:
+    sleeve = engine.core.sleeves.get(strategy_id)
+    balances = (broker.cash,) if sleeve is None else (broker.cash, sleeve.equity)
+    if not math.isfinite(amount) or any(
+        not math.isfinite(balance + amount) or (amount != 0.0 and balance + amount == balance)
+        for balance in balances
+    ):
+        _paper_fill_failure(engine, "PAPER_CASHFLOW_UNREPRESENTABLE", now,
+                            ValueError("cash change cannot be represented"))
+
+
 def _apply_entry(
     engine: SidecarEngine,
     broker: PaperBroker,
@@ -874,6 +887,10 @@ def _apply_entry(
             raise RuntimeError(f"unfilled entry cancellation rejected: {payload}")
         return None
     entry_fee = fill.notional * fee_rate
+    if fee_rate > 0.0 and entry_fee == 0.0:
+        _paper_fill_failure(engine, "PAPER_CASHFLOW_UNREPRESENTABLE", book.received_at,
+                            ValueError("entry fee underflows"))
+    _require_paper_cash_delta(engine, broker, strategy_id, -entry_fee, book.received_at)
     if before_fill is not None:
         before_fill()
     _dispatch_paper_fill(
@@ -944,9 +961,18 @@ def _apply_exit(
     fill = _quantize_paper_fill(levels, fill, position.size_decimals)
     if not fill.filled:
         return position, None, None
-    remainder = float(Decimal(str(position.qty)) - Decimal(str(fill.qty)))
-    if remainder < 0.0:
+    with localcontext() as context:
+        context.prec = 768
+        exact_remainder = Decimal(str(position.qty)) - Decimal(str(fill.qty))
+    if exact_remainder < 0:
         raise RuntimeError("paper exit fill exceeds position quantity")
+    remainder = float(exact_remainder)
+    if not math.isfinite(remainder) or Decimal(str(remainder)) != exact_remainder:
+        reason = "PAPER_EXIT_REMAINDER_UNREPRESENTABLE"
+        code, payload = engine.mark_fault(reason, now=book.received_at)
+        if code != 200:
+            raise RuntimeError(f"{reason}: fault could not be recorded: {payload}")
+        raise RuntimeError(reason)
 
     qty_before = position.qty
     filled_qty = min(fill.qty, qty_before)
@@ -958,6 +984,11 @@ def _apply_exit(
     )
     exit_fee = fill_notional * fee_rate
     net_pnl = gross_pnl - exit_fee
+    if ((fill.price != position.entry_price and gross_pnl == 0.0)
+            or (fee_rate > 0.0 and exit_fee == 0.0)):
+        _paper_fill_failure(engine, "PAPER_CASHFLOW_UNREPRESENTABLE", book.received_at,
+                            ValueError("exit cashflow underflows"))
+    _require_paper_cash_delta(engine, broker, strategy_id, net_pnl, book.received_at)
     is_final = remainder == 0.0
     if is_final:
         # The Canary ledger must judge the whole trade, not the last slice.
@@ -970,7 +1001,14 @@ def _apply_exit(
             - (position.exit_fee + exit_fee)
             + position.funding_cashflow
         )
-        raw_return = prospective_total_net / max(position.initial_notional, 1e-12)
+        if not math.isfinite(position.initial_notional) or position.initial_notional <= 0.0:
+            _paper_fill_failure(engine, "PAPER_RETURN_UNREPRESENTABLE", book.received_at,
+                                ValueError("initial notional must be positive and finite"))
+        raw_return = prospective_total_net / position.initial_notional
+        if (not math.isfinite(raw_return) or not math.isfinite(raw_return * 100.0)
+                or (prospective_total_net != 0.0 and raw_return == 0.0)):
+            _paper_fill_failure(engine, "PAPER_RETURN_UNREPRESENTABLE", book.received_at,
+                                ValueError("trade return must be finite"))
     else:
         # Non-final slices never count for Canary; the audit records 0.0 so a
         # fragment cannot be mistaken for a completed trade.
@@ -1067,9 +1105,9 @@ def _apply_exit(
         "exit_ts": _local_iso(book.received_at),
         "hold_sec": round(book.received_at - position.entry_ts, 3),
         "entry_price": position.entry_price,
-        "exit_vwap": round(position.exit_notional / max(position.exit_qty, 1e-12), 6),
-        "entry_notional": round(position.initial_notional, 6),
-        "exit_notional": round(position.exit_notional, 6),
+        "exit_vwap": position.exit_notional / position.exit_qty,
+        "entry_notional": position.initial_notional,
+        "exit_notional": position.exit_notional,
         "entry_slippage_bps": round(position.entry_slippage_bps, 6),
         "exit_slippage_bps": round(
             position.exit_slippage_qty_weighted_sum / max(position.exit_qty, 1e-12), 6
@@ -1078,11 +1116,11 @@ def _apply_exit(
             position.exit_slippage_bps_sum / max(position.exit_fills, 1), 6
         ),
         "exit_fills": list(position.exit_fills_detail),
-        "gross_pnl": round(position.gross_pnl, 8),
-        "fees": round(position.initial_fee + position.exit_fee, 8),
-        "funding": round(position.funding_cashflow, 8),
-        "net_pnl": round(total_net, 8),
-        "return_pct": round(total_net / max(position.initial_notional, 1e-12) * 100.0, 6),
+        "gross_pnl": position.gross_pnl,
+        "fees": position.initial_fee + position.exit_fee,
+        "funding": position.funding_cashflow,
+        "net_pnl": total_net,
+        "return_pct": total_net / position.initial_notional * 100.0,
         "exit_reason": reason,
         "exit_fill_count": position.exit_fills,
         "partial_exit_fill_count": position.exit_fills - 1,
@@ -1233,6 +1271,7 @@ class PaperSession:
                 self.engine.startup_integrity_halt is not None
                 or core.fault_halted or core.recon_mismatch
                 or core.positions or core.in_flight or core.cashflow_streams or core.close_streams
+                or core.capital_flow_streams
                 or core.pending_cfg is not None
                 or (core.confirmed_total_equity is not None and core.confirmed_total_equity != cfg.equity)
                 or core.sleeves != expected.sleeves or core.total_equity != cfg.equity
@@ -1564,6 +1603,11 @@ class PaperSession:
                 amount = -signed_notional * rate
                 if not math.isfinite(amount):
                     raise ValueError("funding cashflow must be finite")
+                if signed_notional != 0.0 and rate != 0.0 and amount == 0.0:
+                    _paper_fill_failure(self.engine, "PAPER_CASHFLOW_UNREPRESENTABLE",
+                                        book.received_at, ValueError("funding underflows"))
+                _require_paper_cash_delta(self.engine, self.broker, self.cfg.strategy_id,
+                                          amount, book.received_at)
                 # Core first: a rejected /fill must leave the broker ledger
                 # untouched so the two ledgers cannot diverge.
                 try:

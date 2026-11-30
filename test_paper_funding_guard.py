@@ -91,6 +91,12 @@ class PaperFundingGuardTests(unittest.TestCase):
         self.session.last_context = replace(self.session.last_context, funding_hourly=float("inf"))
         self.assert_funding_failure(3600.0, "FUNDING_RATE_INVALID")
 
+    def test_unrepresentable_estimated_funding_is_not_booked(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=1e-25,
+        )
+        self.assert_funding_failure(3600.0, "PAPER_CASHFLOW_UNREPRESENTABLE")
+
     def test_strict_mode_halts_without_estimated_settlement(self):
         self.session.cfg = replace(self.session.cfg, allow_estimated_funding=False)
         self.session.last_context = replace(

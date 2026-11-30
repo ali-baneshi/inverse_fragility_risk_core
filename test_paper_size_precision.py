@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hyperliquid_paper import (
-    HyperliquidPublicClient, PaperBroker, PaperFill, PaperSession, _apply_entry, _quantize_paper_fill,
-    simulate_market_fill, simulate_market_fill_by_qty,
+    HyperliquidPublicClient, PaperBroker, PaperFill, PaperPosition, PaperSession, _apply_entry,
+    _apply_exit, _quantize_paper_fill, _snapshot, simulate_market_fill, simulate_market_fill_by_qty,
 )
 from sidecar import SidecarEngine
 from test_fault_injection import _FakeClock, _book, _paper_config
@@ -48,6 +48,133 @@ class PaperSizePrecisionTests(unittest.TestCase):
         original = PaperFill("long", 1.0, float(exact), float(exact), True, False, 1, exact)
         with self.assertRaisesRegex(ValueError, "cannot be represented safely"):
             _quantize_paper_fill(((1.0, 1e17),), original, 1)
+
+    def test_unrepresentable_partial_exit_remainder_faults_before_fill(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+                engine.handle("/register_close_producer", {"producer": "paper", "reason": "test"}, now=999.0)
+                position = PaperPosition(
+                    side="long", qty=1e12, initial_qty=1e12, entry_price=1e-9,
+                    initial_notional=1000.0, initial_fee=0.0, entry_mid=1e-9,
+                    entry_ts=999.0, entry_slippage_bps=0.0, size_decimals=5,
+                )
+                broker = PaperBroker(cash=10000.0, position=position)
+                book = _book(1000.0, 1.1e-9, 1.2e-9,
+                             ((1.1e-9, 0.00001),), ((1.2e-9, 1e12),))
+                _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1000.0)
+                core_equity = engine.core.sleeves["A"].equity
+                core_mark = engine.core.sleeves["A"].unrealized_pnl
+                with self.assertRaisesRegex(RuntimeError, "PAPER_EXIT_REMAINDER_UNREPRESENTABLE"):
+                    _apply_exit(engine, broker, book, book.mid, "BTC", "A", 0.0005,
+                                "TEST", 1.0, close_producer="paper", close_sequence=1,
+                                execution_id="exit-1")
+                self.assertTrue(engine.core.fault_halted)
+                self.assertEqual(engine.core.fault_reason, "PAPER_EXIT_REMAINDER_UNREPRESENTABLE")
+                self.assertEqual(engine.core.close_streams["paper"]["sequence"], 0)
+                self.assertEqual(engine.core.sleeves["A"].equity, core_equity)
+                self.assertEqual(engine.core.sleeves["A"].unrealized_pnl, core_mark)
+                self.assertEqual(broker.cash, 10000.0)
+                self.assertIs(broker.position, position)
+                self.assertEqual(position.qty, 1e12)
+                self.assertEqual(position.exit_fills, 0)
+            with SidecarEngine(root / "state.json", root / "audit.jsonl") as restored:
+                self.assertTrue(restored.core.fault_halted)
+                self.assertEqual(restored.core.fault_reason, "PAPER_EXIT_REMAINDER_UNREPRESENTABLE")
+                self.assertEqual(restored.core.close_streams["paper"]["sequence"], 0)
+
+    def test_tiny_close_cashflow_faults_before_any_close(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+                engine.handle("/register_close_producer", {"producer": "paper", "reason": "test"}, now=999.0)
+                engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
+                code, decision = engine.handle("/evaluate", {"intent": {
+                    "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+                    "side": "long", "desired_notional": 100.0,
+                }}, now=1001.0)
+                self.assertEqual(code, 200)
+                broker = PaperBroker(cash=10000.0)
+                entry = _book(1001.0, 0.99e-7, 1e-7, ((0.99e-7, 1e-8),), ((1e-7, 1e-8),))
+                position = _apply_entry(engine, broker, entry, decision, "long", 1e-7,
+                                        "BTC", "A", 0.0, 1.0, 8)
+                self.assertEqual(position.initial_notional, 1e-15)
+                book = _book(1002.0, 0.9e-7, 0.91e-7, ((0.9e-7, 1e-8),), ((0.91e-7, 1.0),))
+                _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1002.0)
+                with self.assertRaisesRegex(RuntimeError, "PAPER_CASHFLOW_UNREPRESENTABLE"):
+                    _apply_exit(engine, broker, book, book.mid, "BTC", "A", 0.0, "TEST", 1.0,
+                                close_producer="paper", close_sequence=1, execution_id="exit-1")
+                self.assertTrue(engine.core.fault_halted)
+                self.assertEqual(engine.core.close_streams["paper"]["sequence"], 0)
+                self.assertIs(broker.position, position)
+                self.assertEqual(broker.cash, 10000.0)
+
+    def test_tiny_entry_fee_faults_before_booking(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+                engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
+                code, decision = engine.handle("/evaluate", {"intent": {
+                    "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+                    "side": "long", "desired_notional": 100.0,
+                }}, now=1001.0)
+                self.assertEqual(code, 200)
+                broker = PaperBroker(cash=10000.0)
+                book = _book(1001.0, 0.99e-7, 1e-7, ((0.99e-7, 1e-8),), ((1e-7, 1e-8),))
+                with self.assertRaisesRegex(RuntimeError, "PAPER_CASHFLOW_UNREPRESENTABLE"):
+                    _apply_entry(engine, broker, book, decision, "long", 1e-7,
+                                 "BTC", "A", 0.0005, 1.0, 8)
+                self.assertTrue(engine.core.fault_halted)
+                self.assertIsNone(broker.position)
+                self.assertIn(decision["order_id"], engine.core.in_flight)
+                self.assertEqual(broker.cash, 10000.0)
+                self.assertEqual(engine.core.sleeves["A"].equity, 10000.0)
+
+    def test_tiny_representable_trade_keeps_true_return_and_prices(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 1e-15}, now=999.0)
+                engine.handle("/register_close_producer", {"producer": "paper", "reason": "test"}, now=999.0)
+                position = PaperPosition(side="long", qty=1e-8, initial_qty=1e-8, entry_price=1e-7,
+                                         initial_notional=1e-15, initial_fee=0.0, entry_mid=1e-7,
+                                         entry_ts=999.0, entry_slippage_bps=0.0, size_decimals=8)
+                broker = PaperBroker(cash=1e-15, position=position)
+                book = _book(1000.0, 0.9e-7, 0.91e-7, ((0.9e-7, 1e-8),), ((0.91e-7, 1.0),))
+                _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1000.0)
+                remaining, trade, _ = _apply_exit(
+                    engine, broker, book, book.mid, "BTC", "A", 0.0, "TEST", 1.0,
+                    close_producer="paper", close_sequence=1, execution_id="exit-1",
+                )
+                self.assertIsNone(remaining)
+                self.assertAlmostEqual(trade["return_pct"], -10.0)
+                self.assertEqual(trade["entry_notional"], 1e-15)
+                self.assertEqual(trade["exit_vwap"], 0.9e-7)
+                self.assertLess(trade["net_pnl"], 0.0)
+                self.assertEqual(broker.cash, 1e-15 + trade["net_pnl"])
+
+    def test_invalid_return_denominator_faults_before_close(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
+                engine.handle("/register_close_producer", {"producer": "paper", "reason": "test"}, now=999.0)
+                position = PaperPosition(side="long", qty=1.0, initial_qty=1.0, entry_price=100.0,
+                                         initial_notional=0.0, initial_fee=0.0, entry_mid=100.0,
+                                         entry_ts=999.0, entry_slippage_bps=0.0, size_decimals=0)
+                broker = PaperBroker(cash=10000.0, position=position)
+                book = _book(1000.0, 101.0, 102.0, ((101.0, 1.0),), ((102.0, 1.0),))
+                _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1000.0)
+                with self.assertRaisesRegex(RuntimeError, "PAPER_RETURN_UNREPRESENTABLE"):
+                    _apply_exit(engine, broker, book, book.mid, "BTC", "A", 0.0, "TEST", 1.0,
+                                close_producer="paper", close_sequence=1, execution_id="exit-1")
+                self.assertTrue(engine.core.fault_halted)
+                self.assertEqual(engine.core.close_streams["paper"]["sequence"], 0)
+                self.assertIs(broker.position, position)
+                self.assertEqual(broker.cash, 10000.0)
 
     def test_entry_rounds_down_then_reprices_across_book(self):
         levels = ((59600.0, 0.02), (59601.0, 1.0))
