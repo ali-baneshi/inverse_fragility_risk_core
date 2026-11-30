@@ -14,7 +14,7 @@
 | 0010 | 2026-11-30 | 30-minute-survival-boundary-observation | Public feed, risk sizing, and accounting | Reviewed; no partial fills or restart, readiness blockers remain | `fix(risk): verify unrounded survival before reservation` |
 | 0011 | 2026-11-30 | 30-minute-book-integrity-observation | Public feed, book parsing, and accounting | Reviewed; old unbound checkpoint halts under current integrity rules, readiness blockers remain | `fix(paper): reject ambiguous public order book depth` |
 
-Latest subsequent local observation: `artifacts/readiness-evidence-DsiMdtE3`,
+Earlier subsequent local observation: `artifacts/readiness-evidence-DsiMdtE3`,
 runtime `3a2609e9a01cfc3a3be00104d8b9472f6dad729c`, 2026-11-30
 11:50:53.861418–12:20:54.748482 UTC; 901 ticks, 12 trades, net
 −$27.95330038, final flat and internally reconciled. Raw data and `analysis.md`
@@ -24,3 +24,7 @@ are git-ignored, not portable evidence. SHA-256: audit
 `3cf7d3d76b39370dcd7bccbbfbba6d62c68a00917a5fa6a6e896304312935d79`.
 Depth sizes were not retained; funding used pre-boundary inputs. No crash,
 partial fill, restart, or real order was observed.
+
+The later completed `artifacts/readiness-review-W2ZPmy3t` observation and failed
+`artifacts/readiness-final-OODOJGBy` startup attempt are summarized separately
+in `docs/PRODUCTION_READINESS_PLAN.md`; neither is a post-remediation soak.

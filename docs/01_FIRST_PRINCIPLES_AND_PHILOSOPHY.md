@@ -6,7 +6,7 @@ This is design rationale, not a verified trading strategy or production-readines
 
 A trading edge is uncertain, regimes change, and fees, spread, funding, market impact and operational failures can overwhelm it. Positive expected returns are not established by risk controls. Compounding is multiplicative: a 50% gain followed by a 50% loss leaves 75% of initial capital.
 
-Under suitable moment and solvency assumptions, a local expansion is `E[log(1+fR)] = f E[R] - f² E[R²]/2 + ...`. A small-return quadratic approximation gives `g(f) ≈ fμ - f²σ²/2`, peaking at `μ/σ²`; half that scale gives 75% of modeled peak growth and double gives zero. These are approximation-specific, not universal survival guarantees. Distributional tails, changing parameters, liquidation and inability to recapitalize remain material.
+Under suitable moment and solvency assumptions, a local expansion is `E[log(1+fR)] = f E[R] - f² E[R²]/2 + ...`. For positive `μ = E[R]`, this quadratic peaks at `μ/E[R²]`; half that scale gives 75% of its modeled peak growth and double gives zero. Replacing `E[R²]` with the variance `σ²` additionally assumes `μ²` is negligible. These are approximation-specific, not universal survival guarantees. Distributional tails, changing parameters, liquidation and inability to recapitalize remain material.
 
 Measurable historical risk is not the same as uncertainty about exchange failures, depegs, exploits or regime changes. Limits on modeled exposures do not eliminate those risks. Leverage and forced selling can drain liquidity precisely when many participants need to exit.
 
