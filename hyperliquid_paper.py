@@ -19,6 +19,7 @@ import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_DOWN
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
@@ -117,6 +118,7 @@ class MarketContext:
     oi_to_volume: float
     stress_mult: float
     latency_ms: float
+    size_decimals: int
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,7 @@ class PaperPosition:
     entry_mid: float
     entry_ts: float
     entry_slippage_bps: float
+    size_decimals: int
     exit_qty: float = 0.0
     exit_notional: float = 0.0
     exit_fee: float = 0.0
@@ -409,6 +412,9 @@ class HyperliquidPublicClient:
         )
         if index is None or index >= len(contexts):
             raise ValueError(f"metaAndAssetCtxs does not contain {coin}")
+        size_decimals = universe[index].get("szDecimals")
+        if isinstance(size_decimals, bool) or not isinstance(size_decimals, int) or not 0 <= size_decimals <= 8:
+            raise ValueError("metaAndAssetCtxs szDecimals must be an integer between 0 and 8")
         raw = contexts[index]
         mark_px = float(raw["markPx"])
         mid_px = float(raw["midPx"])
@@ -455,6 +461,7 @@ class HyperliquidPublicClient:
             oi_to_volume=oi_to_volume,
             stress_mult=compute_crypto_stress_mult(telemetry),
             latency_ms=latency_ms,
+            size_decimals=size_decimals,
         )
 
     def fetch_daily_candles(self, coin: str, days: int = 130) -> Tuple[List[Dict[str, Any]], float]:
@@ -576,6 +583,26 @@ def simulate_market_fill_by_qty(
         filled=True,
         partial=remaining > 1e-12,
         levels_consumed=consumed,
+    )
+
+
+def _quantize_paper_fill(
+    levels: Sequence[Tuple[float, float]], fill: PaperFill, size_decimals: int
+) -> PaperFill:
+    if isinstance(size_decimals, bool) or not isinstance(size_decimals, int) or not 0 <= size_decimals <= 8:
+        raise ValueError("size_decimals must be an integer between 0 and 8")
+    if not fill.filled:
+        return fill
+    step = Decimal(1).scaleb(-size_decimals)
+    quantity = float(Decimal(str(fill.qty)).quantize(step, rounding=ROUND_DOWN))
+    if quantity <= 0.0:
+        return PaperFill(fill.side, 0.0, 0.0, 0.0, False, True, 0)
+    rounded = simulate_market_fill_by_qty(levels, fill.side, quantity)
+    if not rounded.filled or rounded.partial:
+        raise RuntimeError("rounded paper quantity exceeds available book depth")
+    return PaperFill(
+        fill.side, rounded.notional / quantity, quantity, rounded.notional,
+        True, fill.partial, rounded.levels_consumed,
     )
 
 
@@ -760,11 +787,17 @@ def _apply_entry(
     strategy_id: str,
     fee_rate: float,
     horizon_days: float,
+    size_decimals: int,
 ) -> Optional[PaperPosition]:
     levels = book.asks if side == "long" else book.bids
     fill = simulate_market_fill(levels, side, float(decision["approved_notional"]))
+    fill = _quantize_paper_fill(levels, fill, size_decimals)
     if not fill.filled:
-        engine.handle("/cancel", {"order_id": decision["order_id"]}, now=book.received_at)
+        code, payload = engine.handle(
+            "/cancel", {"order_id": decision["order_id"]}, now=book.received_at
+        )
+        if code != 200:
+            raise RuntimeError(f"unfilled entry cancellation rejected: {payload}")
         return None
     entry_fee = fill.notional * fee_rate
     code, payload = engine.handle(
@@ -801,6 +834,7 @@ def _apply_entry(
         entry_mid=decision_mid,
         entry_ts=book.received_at,
         entry_slippage_bps=slippage_bps,
+        size_decimals=size_decimals,
         entry_levels_consumed=fill.levels_consumed,
         entry_partial=fill.partial,
     )
@@ -825,8 +859,12 @@ def _apply_exit(
     exit_side = "short" if position.side == "long" else "long"
     levels = book.bids if position.side == "long" else book.asks
     fill = simulate_market_fill_by_qty(levels, exit_side, position.qty)
+    fill = _quantize_paper_fill(levels, fill, position.size_decimals)
     if not fill.filled:
         return position, None, None
+    remainder = float(Decimal(str(position.qty)) - Decimal(str(fill.qty)))
+    if remainder < 0.0:
+        raise RuntimeError("paper exit fill exceeds position quantity")
 
     qty_before = position.qty
     filled_qty = min(fill.qty, qty_before)
@@ -838,7 +876,7 @@ def _apply_exit(
     )
     exit_fee = fill_notional * fee_rate
     net_pnl = gross_pnl - exit_fee
-    is_final = (qty_before - filled_qty) <= 1e-12
+    is_final = remainder == 0.0
     if is_final:
         # The Canary ledger must judge the whole trade, not the last slice.
         # Include every prior partial slice, the full entry fee, every exit
@@ -895,7 +933,7 @@ def _apply_exit(
         if position.side == "long"
         else (fill.price / decision_mid - 1.0) * 10_000.0
     )
-    position.qty = max(0.0, qty_before - filled_qty)
+    position.qty = remainder
     position.exit_qty += filled_qty
     position.exit_notional += fill_notional
     position.exit_fee += exit_fee
@@ -914,7 +952,7 @@ def _apply_exit(
         }
     )
 
-    remaining = position if position.qty > 1e-12 else None
+    remaining = position if position.qty > 0.0 else None
     broker.apply_exit(remaining, gross_pnl, exit_fee)
     fill_info = {
         "levels_consumed": fill.levels_consumed,
@@ -934,6 +972,8 @@ def _apply_exit(
     )
     trade = {
         "side": position.side,
+        "entry_qty": position.initial_qty,
+        "size_decimals": position.size_decimals,
         "entry_ts": _local_iso(position.entry_ts),
         "exit_ts": _local_iso(book.received_at),
         "hold_sec": round(book.received_at - position.entry_ts, 3),
@@ -1438,6 +1478,14 @@ class PaperSession:
         if context_stale:
             self.stale_context_ticks += 1
         stress_mult = self.last_context.stress_mult if self.last_context is not None else 1.0
+        if (
+            self.broker.position is not None and self.last_context is not None
+            and self.broker.position.size_decimals != self.last_context.size_decimals
+        ):
+            code, payload = self.engine.mark_fault("PAPER_SIZE_PRECISION_CHANGED", now=book.received_at)
+            if code != 200:
+                raise RuntimeError(f"size precision fault could not be recorded: {payload}")
+            raise RuntimeError("PAPER_SIZE_PRECISION_CHANGED")
 
         # Funding must be booked before the snapshot that confirms equity so the
         # broker ledger and the core sleeve ledger move together.
@@ -1535,6 +1583,7 @@ class PaperSession:
                                 self.cfg.strategy_id,
                                 self.cfg.fee_bps / 10_000.0,
                                 self.cfg.horizon_days,
+                                self.last_context.size_decimals,
                             )
                             account_changed = position is not None
                             action_record["levels_consumed"] = (
@@ -1543,6 +1592,8 @@ class PaperSession:
                             action_record["filled_notional"] = (
                                 position.initial_notional if position is not None else 0.0
                             )
+                            action_record["filled_qty"] = position.initial_qty if position is not None else 0.0
+                            action_record["size_decimals"] = self.last_context.size_decimals
                             action_record["partial"] = (
                                 position.entry_partial if position is not None else None
                             )
@@ -1600,6 +1651,10 @@ class PaperSession:
                     )
                     if fill_info is not None:
                         account_changed = True
+                        action_record["size_decimals"] = (
+                            remaining.size_decimals if remaining is not None
+                            else self.last_context.size_decimals
+                        )
                         action_record["levels_consumed"] = fill_info["levels_consumed"]
                         action_record["filled_qty"] = fill_info["filled_qty"]
                         action_record["fill_price"] = fill_info["fill_price"]
@@ -1704,6 +1759,7 @@ class PaperSession:
             "position_qty": round(self.broker.position.qty, 12)
             if self.broker.position is not None
             else 0.0,
+            "size_decimals": self.last_context.size_decimals if self.last_context is not None else None,
             "momentum_bps": round(momentum, 6) if momentum is not None else None,
             "entry_threshold_bps": round(threshold_bps, 6),
             "sigma_eff": round(
@@ -1738,6 +1794,12 @@ class PaperSession:
         for attempt in range(1, 4):
             action_record: Dict[str, Any] = {}
             try:
+                if (
+                    self.last_context is not None
+                    and self.broker.position.size_decimals != self.last_context.size_decimals
+                ):
+                    raise RuntimeError("end-of-run size precision is unavailable or changed")
+                size_decimals = self.broker.position.size_decimals
                 final_book = self.client.fetch_book(self.cfg.coin)
                 if final_book.exchange_time_ms < self.last_exchange_time_ms:
                     raise RuntimeError(
@@ -1825,6 +1887,7 @@ class PaperSession:
                 )
                 if fill_info is not None:
                     action_record["levels_consumed"] = fill_info["levels_consumed"]
+                    action_record["size_decimals"] = size_decimals
                     action_record["filled_qty"] = fill_info["filled_qty"]
                     action_record["fill_price"] = fill_info["fill_price"]
                     action_record["partial"] = fill_info["partial"]
@@ -2141,7 +2204,8 @@ def _run_paper_session_with_client(
             "context_stale_sec": cfg.context_stale_sec,
             "max_feed_gap_sec": cfg.max_feed_gap_sec,
             "fill_model": (
-                "displayed L2 book VWAP; exits walk by target quantity; "
+                "displayed L2 book VWAP; quantities rounded down to polled szDecimals; "
+                "exits walk by target quantity; "
                 "partial exits retry on subsequent ticks"
             ),
             "funding_payments": (

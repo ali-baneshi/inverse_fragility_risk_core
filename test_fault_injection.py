@@ -98,7 +98,7 @@ def drill_reconciliation_drift(tmp: str) -> None:
     )[1]
     assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
     position = _apply_entry(
-        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0005, 1.0
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0005, 1.0, 5
     )
     assert position is not None
     _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
@@ -246,7 +246,7 @@ def drill_normal_exit_gap_triggers_canary(tmp: str) -> None:
     )[1]
     assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
     position = _apply_entry(
-        engine, session.broker, entry_book, entry, "short", entry_book.mid, "BTC", "A", 0.0, 1.0
+        engine, session.broker, entry_book, entry, "short", entry_book.mid, "BTC", "A", 0.0, 1.0, 5
     )
     assert position is not None
     session.pending_action = {
@@ -316,6 +316,7 @@ class _ScriptedClient:
             oi_to_volume=1.0,
             stress_mult=1.0,
             latency_ms=1.0,
+            size_decimals=5,
         )
 
 
@@ -455,7 +456,7 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
     )[1]
     assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
     position = _apply_entry(
-        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0, 5
     )
     assert position is not None
     _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
@@ -502,6 +503,7 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
         oi_to_volume=1.0,
         stress_mult=1.0,
         latency_ms=1.0,
+        size_decimals=5,
     )
     session._apply_hourly_funding(book)
     session.last_context = replace(session.last_context, received_at=3699.0)
@@ -527,7 +529,7 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
     )[1]
     assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
     position = _apply_entry(
-        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0, 5
     )
     assert position is not None
     _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
@@ -574,6 +576,7 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
         oi_to_volume=1.0,
         stress_mult=1.0,
         latency_ms=1.0,
+        size_decimals=5,
     )
     session._apply_hourly_funding(book)
     session.last_context = replace(session.last_context, received_at=3699.0)

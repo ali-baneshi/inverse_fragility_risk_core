@@ -1209,7 +1209,7 @@ def test_paper_entry_exit_accounting() -> None:
             now=1001.0,
         )[1]
         position = _apply_entry(
-            engine, broker, entry_book, decision, "long", 100.05, "BTC", "A", 0.0005, 1.0
+            engine, broker, entry_book, decision, "long", 100.05, "BTC", "A", 0.0005, 1.0, 5
         )
         assert position is not None
         assert broker.position is position
@@ -1299,7 +1299,7 @@ def _open_short(engine: SidecarEngine, broker: PaperBroker, book: BookSnapshot) 
     )[1]
     assert decision["action"] in ("ALLOW", "RESIZE", "CANARY")
     position = _apply_entry(
-        engine, broker, book, decision, "short", book.mid, "BTC", "A", 0.0005, 1.0
+        engine, broker, book, decision, "short", book.mid, "BTC", "A", 0.0005, 1.0, 5
     )
     assert position is not None and abs(position.qty - 10.0) < 1e-12
 
@@ -1457,6 +1457,7 @@ class _ScriptedBookClient:
             oi_to_volume=1.0,
             stress_mult=1.0,
             latency_ms=1.0,
+            size_decimals=5,
         )
 
 
@@ -1662,6 +1663,7 @@ def test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick() -> 
                 entry_mid=100.0,
                 entry_ts=1000.0,
                 entry_slippage_bps=0.0,
+                size_decimals=5,
             ),
             0.0,
         )
@@ -1725,6 +1727,7 @@ def test_paper_end_of_run_retries_thin_book_partial() -> None:
                 entry_mid=100.0,
                 entry_ts=1000.0,
                 entry_slippage_bps=0.0,
+                size_decimals=5,
             ),
             0.0,
         )
@@ -2388,6 +2391,7 @@ def test_paper_context_refresh_precedes_book() -> None:
                 oi_to_volume=1.0,
                 stress_mult=1.0,
                 latency_ms=1.0,
+                size_decimals=5,
             )
 
         def fetch_book(self, coin: str) -> BookSnapshot:
@@ -2728,6 +2732,7 @@ def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
             oi_to_volume=1.0,
             stress_mult=1.0,
             latency_ms=1.0,
+            size_decimals=5,
         )
         session.last_context_at = 3500.0
         first_book = _paper_book(3500.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
@@ -3467,6 +3472,7 @@ def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
             oi_to_volume=1.0,
             stress_mult=1.0,
             latency_ms=1.0,
+            size_decimals=5,
         )
         session.last_context_at = 3500.0
         first_book = _paper_book(3500.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
@@ -3574,6 +3580,7 @@ class _SummaryClient:
             oi_to_volume=1.0,
             stress_mult=1.0,
             latency_ms=1.0,
+            size_decimals=5,
         )
 
     def fetch_book(self, coin: str) -> BookSnapshot:
@@ -4339,7 +4346,7 @@ def test_hyperliquid_live_spread_feeds_stress() -> None:
         }
 
     meta = [
-        {"universe": [{"name": "BTC"}]},
+        {"universe": [{"name": "BTC", "szDecimals": 5}]},
         [
             {
                 "markPx": "100", "midPx": "100", "funding": "0.00001",

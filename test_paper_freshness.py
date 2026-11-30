@@ -83,7 +83,7 @@ class PaperFreshnessTests(unittest.TestCase):
         timestamp = [1_000_000]
         def post(payload):
             if payload["type"] == "metaAndAssetCtxs":
-                return ([{"universe": [{"name": "BTC"}]}, [{"markPx": "100", "midPx": "100",
+                return ([{"universe": [{"name": "BTC", "szDecimals": 5}]}, [{"markPx": "100", "midPx": "100",
                     "funding": "0", "openInterest": "1", "dayNtlVlm": "1000"}]], 1.0)
             return ({"coin": "BTC", "time": timestamp[0], "levels": [[{"px": "99", "sz": "10"}],
                      [{"px": "101", "sz": "10"}]]}, 1.0)
