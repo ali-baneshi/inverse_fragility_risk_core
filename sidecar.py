@@ -587,6 +587,7 @@ class SidecarEngine:
                     released = body.get("released_unrealized_pnl")
                     trade_realized_pnl = body.get("trade_realized_pnl")
                     filled_notional = body.get("filled_notional")
+                    position_id = body.get("position_id")
                     pre_state = self.core.snapshot_runtime_state()
                     self.core.on_fill(
                         order_id=order_id,
@@ -603,6 +604,7 @@ class SidecarEngine:
                         released_unrealized_pnl=released,
                         trade_realized_pnl=trade_realized_pnl,
                         filled_notional=filled_notional,
+                        position_id=position_id,
                     )
                     if strategy_id in self.core.sleeves:
                         before_canary = False
@@ -647,6 +649,7 @@ class SidecarEngine:
                         "released_unrealized_pnl": released,
                         "trade_realized_pnl": trade_realized_pnl,
                         "filled_notional": filled_notional,
+                        "position_id": position_id,
                         "in_canary": self.core.sleeves[strategy_id].in_canary
                         if strategy_id in self.core.sleeves else None,
                         "canary_entered_by": canary_entered_by,

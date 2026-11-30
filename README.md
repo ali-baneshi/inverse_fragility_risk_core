@@ -2,6 +2,8 @@
 
 A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk X-Ray**, **Ex-Ante Survival Gate**, **Tamper-Evident Audit Sidecar**, and **Post-Flight Forensics** toolkit built from first principles.
 
+> **Current status:** Research and development only. The public-data paper runner has known crash-recovery, stale-feed, execution, funding, and risk-model gaps and is **not** suitable for unattended strict paper trading or live orders. See `docs/PRODUCTION_READINESS_PLAN.md` for the current findings and verification scope; historical version and run claims below do not certify the present working tree.
+
 > **Core Thesis:** In crypto and high-volatility markets, the time required to statistically prove whether an edge is alive or dead is often longer than the lifetime of the edge itself. Instead of trying to forecast market probabilities or micromanage open trades during liquidity vacuums, engineer **Inverse Fragility**: expose invisible risks before launch, enforce two dimensionless survival invariants *Ex-Ante* without distorting healthy strategies, isolate strategies in watertight compartments, and sweep realized profits one-way into Cold Storage.
 
 ---

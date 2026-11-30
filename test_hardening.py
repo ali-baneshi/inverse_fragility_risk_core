@@ -261,8 +261,10 @@ def test_closing_fill_releases_mark_without_double_count() -> None:
 
 def test_multi_position_release_uses_explicit_leg_mark() -> None:
     positions = [
-        Position("A", "BTC", "venue", "USDC", "long", 1000.0),
-        Position("A", "ETH", "venue", "USDC", "long", 1000.0),
+        Position("A", "BTC", "venue", "USDC", "long", 1000.0,
+                 position_id="loss", unrealized_pnl=-50.0),
+        Position("A", "ETH", "venue", "USDC", "long", 1000.0,
+                 position_id="gain", unrealized_pnl=150.0),
     ]
     core = _fresh_core()
     core.on_snapshot(
@@ -281,6 +283,7 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
         is_close=True,
         counts_for_canary=True,
         released_unrealized_pnl=-50.0,
+        position_id="loss",
     )
     assert core.recon_mismatch is False
     assert abs(core.sleeves["A"].unrealized_pnl - 150.0) < 1e-9
@@ -289,7 +292,7 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
     core.on_snapshot(
         1001.0,
         10000.0,
-        positions,
+        [replace(position, position_id=None, unrealized_pnl=None) for position in positions],
         {"BTC": 0.04, "ETH": 0.04},
         sleeve_unrealized_pnl={"A": 0.0},
     )

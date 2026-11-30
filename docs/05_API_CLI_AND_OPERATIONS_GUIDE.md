@@ -38,8 +38,16 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 
 ## Current financial boundary changes
 
-- A release from exactly one confirmed position cannot have the opposite sign to a positive sleeve mark. With multiple positions, an explicitly supplied negative leg mark may coexist with a positive sleeve mark; the core does not independently verify that leg mark.
-- Completed-trade returns at or below -100% are accepted: for example, a short position can lose more than its entry notional. Canary probation resets on a negative compounded return. Sleeve equity remains floored at zero; a realized loss exceeding sleeve equity permanently halts that state because settlement is unresolved. A normal fault acknowledgement cannot clear it; preserve the state for investigation and retire it. `cumulative_realized_pnl` preserves subsequent realized cashflows, but starts at zero for states written before this field existed and is not a venue debt calculation. New checkpoints use schema version 3; versions 1 and 2 remain readable by this version, but older releases cannot read version 3.
+**Verified in code**
+
+- When the core holds multiple positions, closing fills require a `position_id` and a snapshot with unique per-position IDs and finite `unrealized_pnl` marks whose sum matches the sleeve mark within an absolute tolerance of `1e-8`. A partial close cannot release more than that leg's remaining mark; a completed close must release its full mark. A completed unidentified single-position close must also release the full sleeve mark. Invalid fills and snapshots fault-halt the core.
+- Canary entries respect the price-survival capacity as well as the Canary exposure cap. Completed-trade returns at or below -100% are accepted; positive cumulative returns saturate at the largest finite float. Sleeve realized equity is signed, and negative marked sleeve equity causes a persistent halt. A normal acknowledgement cannot clear unresolved insolvency.
+- Checkpoints use schema version 4. A version 1–3 checkpoint with a positive sleeve may be read for inspection but is fault-halted as unverified because past clipped losses cannot be ruled out; the flag survives restart and cannot be acknowledged away. Legacy sleeves with zero equity or unresolved insolvency are rejected. Preserve such state and establish a new session from independently reconciled balances rather than treating it as verified continuity.
+- Aggregated marked and capacity equity, capital-flow scaling, and subsequent cash/mark values must remain finite. `cumulative_realized_pnl` is a running sum of supplied cashflows and starts at zero where older state omitted it.
+
+**Modeling assumption:** The adapter supplies truthful position identities, marks, completed-close status, and cashflows. The core checks internal consistency, not venue truth.
+
+**Out of scope / not guaranteed:** A mark is not independently verified against an exchange; an identified close does not independently prove executed quantity. Disk checkpoints do not store positions: a fresh snapshot is needed to reestablish leg checks after restart, but the core does not prevent a fill from being recorded first. The current paper runner is not a crash-safe or realistic production simulator; see `docs/PRODUCTION_READINESS_PLAN.md`.
 
 ## 1b. Frozen core `v0.2.1` notes
 
@@ -63,7 +71,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 - **Forensics detail.** Internal blank audit lines invalidate the chain at the exact line. `canary_fill_entries`, `sizing_shaved_pct`, `total_rejected_notional`, and `blank_lines` are reported alongside the retained `canary_triggers`.
 - **X-Ray trim and zero-loss flag.** The top-three trim keeps at least three observations, and an all-positive return stream receives `NO_LOSING_TRADES_OBSERVED`.
 
-The core is frozen: after `v0.2.2`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
+This describes the historical `v0.2.2` research freeze, not the current working tree.
 
 ---
 
@@ -78,13 +86,13 @@ The core is frozen: after `v0.2.2`, `risk_core.py`, `sidecar.py`, `forensics.py`
 - **Partial-mutation rollback.** Every mutating route passes its captured pre-state into `_reject`, so a mid-mutation `ValueError` cannot leave half-applied accounting state behind.
 - **Forensics first-fill Canary.** `analyze_audit_log` initializes `last_canary[sid]=False` on `register_sleeve`, so a sleeve whose very first `/fill` trips Canary is counted in `canary_fill_entries`. Consecutive fills inside Canary are not double-counted, and a sleeve already shown in Canary by an earlier `CANARY` evaluation is not falsely counted.
 
-The core is frozen: after `v0.2.3`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
+This describes the historical `v0.2.3` research freeze, not the current working tree.
 
 ---
 
 ## 1e. Frozen core `v0.2.4` notes
 
-`v0.2.4` is the current frozen core (tag on top of `v0.2.3`). Behavioural changes since `v0.2.3`:
+`v0.2.4` was a historical frozen core (tag on top of `v0.2.3`). Behavioural changes introduced since `v0.2.3`:
 
 - **Runtime rollback preserves live state.** `SidecarEngine._commit` and `_reject` restore an in-memory `snapshot_runtime_state()` checkpoint instead of reloading `dump_state()`. A rejected `/cancel`, `/config`, `/capital_flow`, `/register_sleeve`, or `/seed_returns` therefore leaves `positions`, `in_flight`, `last_snapshot_ts`, `market_stress_mult`, sleeves, vols, config, and `clock_high_water` byte-for-byte unchanged. Disk `dump_state` / `load_state` remain fail-closed for cold restarts.
 - **Sticky fault halt.** `fault_halted` and `fault_reason` are persisted separately from transient `recon_mismatch`. `on_snapshot` may update reconciliation drift but never clears a fault halt. Non-`reduce_only` intents are rejected with `FAULT_HALT_OPERATOR_RESET_REQUIRED`; `reduce_only=True` remains always allowed. Recovery requires the audited `POST /acknowledge_fault` route with a non-empty reason.
@@ -95,7 +103,7 @@ The core is frozen: after `v0.2.3`, `risk_core.py`, `sidecar.py`, `forensics.py`
 - **Pending config activation first.** `request_config_update` activates any matured `pending_cfg` before deciding whether a new request loosens or tightens.
 - **Forensics and X-Ray exit semantics.** `forensics.py` exits `1` on an invalid chain and `0` on a valid chain. X-Ray caps `safe_left_f` at `0.15` when no losing trades were observed.
 
-The core is frozen: after `v0.2.4`, `risk_core.py`, `sidecar.py`, `forensics.py`, and `xray.py` are not edited during research.
+The current working tree includes subsequent changes and is not the frozen `v0.2.4` core.
 
 ---
 
@@ -184,7 +192,7 @@ Contract notes for the current core, including post-`v0.2.4` fixes:
 - Volatility observations and lookups canonicalize asset names by stripping surrounding whitespace and uppercasing, including for intents, positions, and fill slippage. `get_vol_state(asset)` returns the corresponding `VolState` or `None`; `vols` uses canonical keys. A snapshot with multiple `asset_daily_returns` keys for the same canonical asset is rejected and fault-halted. When loading legacy state with duplicate aliases, each fast and slow component is merged using its maximum and saved under the canonical key on the next persistence.
 - Reservation-backed opening fills require `filled_notional`, the actual executed quantity multiplied by its execution price. This is an interface change: omitted, non-finite, or non-positive values halt the core and leave the reservation unsettled. Supply it to `RiskCore.on_fill` or `/fill`; do not supply it for closes or reservation-free funding cashflows. Settle the reservation only when any unfilled remainder is no longer live. Until the next snapshot, the recorded position uses the greater of the reservation and the executed notional.
 - Execution notional records the opening fill, not subsequent market-price changes. Supply timely authoritative position snapshots to keep all exposure marks current. Slippage can cause an already executed fill to exceed a limit; the gate accounts for it when evaluating later orders, but cannot reverse the fill.
-- `total_equity` between snapshots is conservative: `sum(equity + min(0.0, unrealized_pnl))`. Unrealized losses shrink capacity immediately; unconfirmed unrealized gains never inflate it. Reconciliation inside `on_snapshot` still compares the exact marked ledger against confirmed equity.
+- Let `ledger = max(0, sum(equity + min(0, unrealized_pnl)))`. `total_equity` is `ledger` without confirmed equity, otherwise `max(0, min(confirmed_total_equity, ledger))`. Reconciliation inside `on_snapshot` compares the signed marked ledger against confirmed equity.
 - Entering or restarting Canary uses `max(last_snapshot_ts, fill_timestamp)`, so an old heartbeat can never backdate `canary_entered_at` and collapse the wall-time unlock gate to seconds.
 - `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
 - `suggest_vault_sweep` rejects non-finite values, `sweep_ratio` outside `(0, 1]`, and negative `trigger_pct`.
@@ -203,11 +211,11 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | Method & Route | Request Body (JSON) | Response |
 | :--- | :--- | :--- |
 | `GET /health` | — | Equity, all sleeve states, `suggested_vault_sweeps`, `in_flight_count`, `recon_mismatch`, `fault_halted`, `fault_reason`, active `cfg`. |
-| `POST /acknowledge_fault` | `{"reason": "operator reconciled order X"}` | Clears the sticky fault halt after an audited acknowledgement. A non-empty reason is mandatory. |
+| `POST /acknowledge_fault` | `{"reason": "operator reconciled order X"}` | Clears an ordinary sticky fault after an audited acknowledgement; unresolved insolvency and unverified legacy equity cannot be cleared. |
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
 | `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. The server clock is the lease timestamp. |
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
-| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "realized_pnl": 120.0, "raw_return": 0.04, "trade_realized_pnl": 120.0, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}`. |
+| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "position_id": "...", "realized_pnl": 120.0, "raw_return": 0.04, "trade_realized_pnl": 120.0, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}`. |
 | `POST /cancel` | `{"order_id": "..."}` | Releases `In-Flight` reservation. |
 | `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. Unknown sleeves, non-finite amounts, non-boolean sweep flags, and overdraft withdrawals return HTTP `400` and write `capital_flow_rejected`. |
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |

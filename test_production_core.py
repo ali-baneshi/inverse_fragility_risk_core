@@ -39,18 +39,22 @@ class FinancialBoundaryTests(unittest.TestCase):
         self.assertTrue(core.fault_halted)
 
     def test_multi_position_can_release_negative_leg_from_positive_mark(self):
-        positions = [Position("A", asset, "venue", "USDC", "long", 1000.0)
-                     for asset in ("BTC", "ETH")]
+        positions = [
+            Position("A", "BTC", "venue", "USDC", "long", 1000.0,
+                     position_id="loss", unrealized_pnl=-5.0),
+            Position("A", "ETH", "venue", "USDC", "long", 1000.0,
+                     position_id="gain", unrealized_pnl=15.0),
+        ]
         core = self.core_with_mark(positions, 10.0)
         core.on_fill(None, "A", -5.0, -0.005, 1001.0,
-                     released_unrealized_pnl=-5.0)
+                     released_unrealized_pnl=-5.0, position_id="loss")
         self.assertEqual(core.sleeves["A"].unrealized_pnl, 15.0)
         self.assertFalse(core.fault_halted)
 
     def test_insolvency_preserves_realized_loss_and_halts_across_restart(self):
         core = self.core_with_mark([], 0.0)
         core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
-        self.assertEqual(core.sleeves["A"].equity, 0.0)
+        self.assertEqual(core.sleeves["A"].equity, -5000.0)
         self.assertEqual(core.sleeves["A"].cumulative_realized_pnl, -15000.0)
         self.assertTrue(core.fault_halted)
         restored = RiskCore.load_state(core.dump_state())

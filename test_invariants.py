@@ -172,8 +172,10 @@ class _Fuzzer:
         # Seed a hedged book with a shared look-through root so hedge credit and
         # structural bucketing are exercised from the first step.
         self.confirmed = [
-            Position("strat_A", "BTC", "binance", "USDT", "long", 2000.0, 1.0, ("root:ETH", "proto:lido")),
-            Position("strat_B", "ETH", "bybit", "USDT", "short", 1500.0, 1.0, ("root:ETH",)),
+            Position("strat_A", "BTC", "binance", "USDT", "long", 2000.0, 1.0,
+                     ("root:ETH", "proto:lido"), "initial-A", 0.0),
+            Position("strat_B", "ETH", "bybit", "USDT", "short", 1500.0, 1.0,
+                     ("root:ETH",), "initial-B", 0.0),
         ]
         self.pending: dict[str, dict] = {}
         self.now = 10000.0
@@ -224,6 +226,22 @@ class _Fuzzer:
         if rng.random() < 0.04:
             victim = rng.choice(self.sleeves)
             upnl_map[victim] = -self.core.sleeves[victim].equity
+        for strategy_id in self.sleeves:
+            indexes = [
+                index for index, position in enumerate(self.confirmed)
+                if position.strategy_id == strategy_id
+            ]
+            if indexes:
+                total_notional = sum(self.confirmed[index].notional for index in indexes)
+                remaining_mark = upnl_map[strategy_id]
+                for index in indexes[:-1]:
+                    mark = upnl_map[strategy_id] * self.confirmed[index].notional / total_notional
+                    remaining_mark -= mark
+                    self.confirmed[index] = replace(self.confirmed[index], unrealized_pnl=mark)
+                last_index = indexes[-1]
+                self.confirmed[last_index] = replace(
+                    self.confirmed[last_index], unrealized_pnl=remaining_mark
+                )
         drift_mult = rng.choice([1.0, 1.0, 1.0, 1.0, 0.85, 1.15])
         conf_eq = max(0.0, (ledger_eq + sum(upnl_map.values())) * drift_mult)
         rets = {a: rng.gauss(0.0, rng.choice([0.02, 0.05, 0.25])) for a in self.assets}
@@ -240,11 +258,12 @@ class _Fuzzer:
         if ledger_total > 0:
             expected = (abs(conf_eq - ledger_total) / ledger_total) > self.core.cfg.max_recon_drift
         else:
-            # Mirrors RiskCore: a non-positive ledger must reconcile against
-            # max(0.0, ledger_total), not silently clear the mismatch flag.
-            expected = abs(conf_eq - max(0.0, ledger_total)) > 1e-6
+            expected = abs(conf_eq - ledger_total) > 1e-6
         assert self.core.recon_mismatch == expected
-        if self.core.fault_halted:
+        if any(s.insolvency_unresolved for s in self.core.sleeves.values()):
+            _expect_value_error(self.core.acknowledge_fault, "insolvency is not reconciled")
+            assert self.core.fault_halted
+        elif self.core.fault_halted:
             # A valid reconciled snapshot is the operator's recovery evidence;
             # the sticky fault still requires an explicit acknowledgement.
             self.core.acknowledge_fault("fuzzer reconciled snapshot")
@@ -288,6 +307,8 @@ class _Fuzzer:
                 order["notional"],
                 order["horizon"],
                 order["roots"],
+                oid,
+                0.0,
             )
         )
         self.counts["fill_entry"] += 1
@@ -298,10 +319,13 @@ class _Fuzzer:
 
     def _fill_close(self) -> None:
         rng = self.rng
+        self._snapshot()
+        if any(sleeve.insolvency_unresolved for sleeve in self.core.sleeves.values()):
+            return
         idx = rng.randrange(len(self.confirmed))
         pos = self.confirmed[idx]
         raw_r = rng.gauss(0.0, 0.08)
-        mark = self.core.sleeves[pos.strategy_id].unrealized_pnl
+        mark = pos.unrealized_pnl
         exit_side = "short" if pos.side == "long" else "long"
         sleeve_positions = [
             p for p in self.confirmed if p.strategy_id == pos.strategy_id
@@ -311,7 +335,9 @@ class _Fuzzer:
         if rng.random() < 0.35 and pos.notional > 50.0:
             frac = rng.uniform(0.2, 0.8)
             closed = pos.notional * frac
-            self.confirmed[idx] = replace(pos, notional=pos.notional - closed)
+            self.confirmed[idx] = replace(
+                pos, notional=pos.notional - closed, unrealized_pnl=mark * (1.0 - frac)
+            )
             self.core.on_fill(
                 None,
                 pos.strategy_id,
@@ -323,11 +349,11 @@ class _Fuzzer:
                 is_close=True,
                 counts_for_canary=False,
                 released_unrealized_pnl=mark * frac,
+                position_id=pos.position_id,
             )
             self.counts["fill_partial"] += 1
         else:
-            sleeve_notional = sum(p.notional for p in sleeve_positions)
-            released = mark * pos.notional / sleeve_notional if sleeve_notional > 0 else 0.0
+            released = mark
             self.confirmed.pop(idx)
             self.core.on_fill(
                 None,
@@ -340,6 +366,7 @@ class _Fuzzer:
                 is_close=True,
                 counts_for_canary=True,
                 released_unrealized_pnl=released,
+                position_id=pos.position_id,
             )
             self.counts["fill_close"] += 1
 
@@ -410,7 +437,10 @@ class _Fuzzer:
         assert self.core.cfg == before_cfg
         assert {k: v.floor for k, v in self.core.sleeves.items()} == before_floors
         assert {k: v.in_canary for k, v in self.core.sleeves.items()} == before_canary
-        if self.core.fault_halted:
+        if any(s.insolvency_unresolved for s in self.core.sleeves.values()):
+            _expect_value_error(self.core.acknowledge_fault, "insolvency is not reconciled")
+            assert self.core.fault_halted
+        elif self.core.fault_halted:
             self.core.acknowledge_fault("fuzzer restart recovery")
             self.counts["fault_halt"] += 1
         if before_clock is not None:
@@ -532,6 +562,7 @@ class _Fuzzer:
             if dec.action in ("ALLOW", "RESIZE"):
                 assert dec.s_price >= self.core.cfg.min_s_price - 0.05, f"S_price breached: {dec}"
             if dec.action == "CANARY":
+                assert dec.s_price >= self.core.cfg.min_s_price - 0.05, f"Canary S_price breached: {dec}"
                 sleeve = self.core.sleeves[sid]
                 eff_eq = sleeve.equity + min(0.0, sleeve.unrealized_pnl)
                 canary_used = sum(
@@ -595,6 +626,14 @@ class _Fuzzer:
                 self._clock_attack()
             else:
                 self._evaluate()
+
+            if any(s.insolvency_unresolved for s in self.core.sleeves.values()):
+                _expect_value_error(self.core.acknowledge_fault, "unsettled insolvency")
+                assert self.core.fault_halted
+                replacement = _Fuzzer(rng.getrandbits(64))
+                self.core = replacement.core
+                self.confirmed = replacement.confirmed
+                self.pending = replacement.pending
 
         required = (
             "eval",
