@@ -1,6 +1,7 @@
 """Public HTTP retries must respect venue cooldowns across polls."""
 
 import json
+import socket
 import threading
 import unittest
 from email.utils import formatdate
@@ -18,6 +19,10 @@ class ScriptedHandler(BaseHTTPRequestHandler):
         self.rfile.read(length)
         self.server.seen += 1
         status, retry_after = self.server.responses.pop(0)
+        if status == 0:
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.connection.close()
+            return
         body = json.dumps({"status": "ok"}).encode() if status == 200 else b""
         self.send_response(status)
         if retry_after is not None:
@@ -123,6 +128,28 @@ class PaperRateLimitTests(unittest.TestCase):
         self.assertEqual(self.client.request_count, 1)
         self.assertEqual(self.client.request_attempt_count, 2)
         self.assertEqual(self.server.seen, 2)
+        self.assertEqual(self.client.http_failure_counts["http_status"], 1)
+        self.assertEqual(self.client.last_http_failure, {
+            "kind": "http_status", "request_type": "exchangeStatus", "attempt": 1,
+            "attempt_started_at": 1000.0, "status": 503, "error_type": None,
+        })
+
+    def test_recovered_disconnect_retains_sanitized_cause(self):
+        self.server.responses = [(0, None), (200, None)]
+        self.assertEqual(self.client.fetch_status()["status"], "ok")
+        self.assertEqual(self.client.retry_count, 1)
+        self.assertEqual(self.client.http_failure_counts["transport"], 1)
+        self.assertEqual(self.client.last_http_failure["error_type"], "RemoteDisconnected")
+        self.assertEqual(self.client.last_http_failure["request_type"], "exchangeStatus")
+        self.assertIsNone(self.client.last_http_failure["status"])
+
+    def test_nonretryable_status_is_also_counted(self):
+        self.server.responses = [(400, None)]
+        with self.assertRaisesRegex(RuntimeError, "HTTP 400"):
+            self.client.fetch_status()
+        self.assertEqual(self.client.retry_count, 0)
+        self.assertEqual(self.client.http_failure_counts["http_status"], 1)
+        self.assertEqual(self.client.last_http_failure["status"], 400)
 
 
 if __name__ == "__main__":

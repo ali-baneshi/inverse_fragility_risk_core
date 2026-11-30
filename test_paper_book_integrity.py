@@ -100,6 +100,9 @@ class PaperBookIntegrityTests(unittest.TestCase):
                 client.fetch_book("BTC")
             self.assertEqual(client.request_attempt_count, 1)
             self.assertEqual(client.request_count, 0)
+            self.assertEqual(client.http_failure_counts["invalid_json"], 1)
+            self.assertEqual(client.last_http_failure["request_type"], "l2Book")
+            self.assertEqual(client.last_http_failure["error_type"], "ValueError")
         finally:
             client.close()
             server.shutdown()
@@ -131,6 +134,25 @@ class PaperBookIntegrityTests(unittest.TestCase):
                 self.assertEqual(engine.core.in_flight, {})
                 self.assertIsNone(session.broker.position)
                 self.assertEqual(self.client.spread_history, [])
+
+    def test_oversized_response_has_a_distinct_failure_category(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), DuplicateKeyHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        client = HyperliquidPublicClient(
+            host="127.0.0.1", port=server.server_address[1], use_tls=False,
+            max_retries=0, timeout_sec=2.0, max_response_bytes=4,
+        )
+        try:
+            with self.assertRaisesRegex(RuntimeError, "exceeds"):
+                client.fetch_book("BTC")
+            self.assertEqual(client.http_failure_counts["response_size"], 1)
+            self.assertEqual(client.last_http_failure["status"], 200)
+        finally:
+            client.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
 
 
 if __name__ == "__main__":

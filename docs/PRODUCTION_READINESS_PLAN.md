@@ -16,25 +16,7 @@ The illustrative exchange adapter rejects missing or non-finite position marks a
 
 Current regression evidence: after the sidecar I/O-integrity change, `python3 -Wd -m unittest discover -v` passed 180 tests without reported resource warnings, and `python3 run_all.py` passed all 11 suites. After the contract-documentation review, `~/.foundry/bin/forge test` passed 47 tests; the default `forge` on this machine is a different program. These checks do not establish a clean long-running lifecycle or durable paper-broker recovery.
 
-The 1,800.17-second public BTC baseline and its limitations are recorded in `docs/audit_runs/0002-30-minute-live-baseline.md`. It ran code loaded before the post-fill telemetry and documentation changes and does not satisfy the planned post-remediation soak.
-
-A second 1,801.102-second public BTC observation is recorded in `docs/audit_runs/0003-30-minute-post-fix-observation.md`. It verified post-fill telemetry on that historical process, but found noncompliant size precision and misleading summary assumptions. It predates several subsequent fixes and is not the planned post-remediation soak.
-
-A third 1,800.675-second observation at `631d90b` exited zero and included one modeled funding cashflow. It again exposed noncompliant quantity precision; details, independent reconciliation, artifact hashes, and later changes not exercised by the process are in `docs/audit_runs/0004-30-minute-feed-and-funding-observation.md`.
-
-A fourth 1,801.138-second observation at `d6d2cfa` exited zero, checked the observed size step, and exposed mislabeled exit counts. Its independent reconciliation, artifact hashes, overlaps, and limitations are in `docs/audit_runs/0005-30-minute-precision-observation.md`; it predates the exit-count fix and does not complete the soak milestone.
-
-A fifth 1,800.556-second observation at `d9dea4a` exited zero, but did not exercise its signal handler. Independent reconciliation and limitations are recorded in `docs/audit_runs/0006-30-minute-signal-aware-observation.md`; this also predates later fixes and does not complete the soak milestone.
-
-A sixth 1,800.843-second observation at `3a74324` exited zero without an injected I/O failure. Its reconciliation and limitations are recorded in `docs/audit_runs/0007-30-minute-io-latch-observation.md`; it predates later risk fixes and does not complete the soak milestone.
-
-A seventh 1,800.212-second observation at `aaa9abe` exited zero and confirmed corrected single-fill exit counts. Its reconciliation and limitations are recorded in `docs/audit_runs/0008-30-minute-exit-count-observation.md`; it predates later risk fixes and does not complete the soak milestone.
-
-An eighth 1,800.715-second observation at `9a626af` exited zero, including one end-of-run close. Its reconciliation and limitations are recorded in `docs/audit_runs/0009-30-minute-risk-arithmetic-observation.md`; it predates later feed and checkpoint changes and does not complete the soak milestone.
-
-A ninth 1,801.368-second observation at `8443bd7` exited zero, including one end-of-run close. Its reconciliation and limitations are recorded in `docs/audit_runs/0010-30-minute-survival-boundary-observation.md`; it predates feed and checkpoint changes and does not complete the soak milestone.
-
-A tenth 1,801.610-second observation at `6e299fb` exited zero, with five modeled round trips. Its reconciliation and limitations are recorded in `docs/audit_runs/0011-30-minute-book-integrity-observation.md`; it predates checkpoint binding and the structural post-check and does not complete the soak milestone.
+Ten historical 30-minute public BTC observations, their commits, reconciliations, artifact hashes, and limitations are indexed in `docs/audit_runs/INDEX.md` (runs 0002–0011). They predate later changes and do not satisfy the planned post-remediation soak.
 
 A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
 
@@ -68,6 +50,7 @@ Separate fault injections and code review exposed unresolved production blockers
 - `python3 -Wd test_hardening.py` originally exposed 104 unclosed lock-file warnings. Explicit test-owned context stacks now close those engines even when assertions fail. The same review found an unclosed client socket and two reference-simulation locks; the client and reference engine now close on normal and exceptional paths. `unittest discover` still does not execute the hardening harness's module-level test functions, so it must be run separately.
 - Disk and memory growth are not globally bounded, and margin and liquidation are not modeled. Momentum history now discards observations older than the latest pre-window anchor, and the tamper-copy check streams rather than loading the entire audit file; tick, trade, equity and audit retention still grows with a run, and the temporary tamper copy uses disk. The reproduced extreme positive canary return overflow is now guarded by finite saturation.
 - The HTTP client clamped long `Retry-After` values to its short backoff maximum and could retry again on the next poll; its request counter also omitted failed attempts. The client now retains server cooldowns across polls and separately reports attempts and valid JSON responses. Cooldowns are process-local and lost on restart.
+- A 30-minute observation had one retry and reconnect with a 12.677-second accepted-book gap, but its artifacts did not retain the underlying failure category. New bounded counters and sanitized latest-failure metadata appear in the summary and on ticks when counts change; they cannot recover that historical cause or preserve every event between ticks.
 - The runner did not explicitly close its public HTTP client on successful completion or startup/runtime errors. It now closes the connection in a `finally` block; this does not bound the tick, trade, or log growth.
 - Volatility seeding accepted stale, duplicated, gapped, or wrong-instrument daily candles. The paper client now rejects those shapes and requires consecutive closed UTC days through the previous day; it still cannot independently verify venue prices. Rejected books previously contaminated later spread-stress estimates; the public client now records spreads after the session accepts a book.
 - Cent rounding could exceed a structural cap just below one cent, while scaling very large finite approvals could overflow and raise. The risk gate now rounds down without an upward epsilon and rejects unrepresentable scaling before reserving exposure.

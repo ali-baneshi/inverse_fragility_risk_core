@@ -201,6 +201,8 @@ class HyperliquidPublicClient:
         self.retry_count = 0
         self.reconnect_count = 0
         self.last_latency_ms = 0.0
+        self.http_failure_counts = {"http_status": 0, "invalid_json": 0, "transport": 0, "response_size": 0}
+        self.last_http_failure: Optional[Dict[str, Any]] = None
         self.spread_history: List[float] = []
         self._retry_not_before = 0.0
         self._retry_block_reason: Optional[str] = None
@@ -248,7 +250,7 @@ class HyperliquidPublicClient:
             delay = max(delay, retry_seconds)
         return delay
 
-    def _check_retry_cooldown(self) -> None:
+    def _check_retry_cooldown(self) -> float:
         if self._retry_block_reason is not None:
             raise RuntimeError(self._retry_block_reason)
         now = self.clock()
@@ -258,6 +260,21 @@ class HyperliquidPublicClient:
             raise RuntimeError(
                 f"HTTP retry cooldown active for {self._retry_not_before - now:.3f}s"
             )
+        return now
+
+    def _record_http_failure(
+        self, kind: str, payload: Dict[str, Any], attempt: int, started_at: float,
+        *, status: Optional[int] = None, error: Optional[Exception] = None,
+    ) -> None:
+        request_type = payload.get("type")
+        if request_type not in ("exchangeStatus", "l2Book", "metaAndAssetCtxs", "candleSnapshot"):
+            request_type = "other"
+        self.http_failure_counts[kind] += 1
+        self.last_http_failure = {
+            "kind": kind, "request_type": request_type, "attempt": attempt + 1,
+            "attempt_started_at": started_at, "status": status,
+            "error_type": type(error).__name__ if error is not None else None,
+        }
 
     def _post(self, payload: Dict[str, Any]) -> Tuple[Any, float]:
         body = json.dumps(payload).encode("utf-8")
@@ -267,7 +284,7 @@ class HyperliquidPublicClient:
         }
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
-            self._check_retry_cooldown()
+            attempt_started_at = self._check_retry_cooldown()
             started = time.perf_counter()
             try:
                 conn = self._connection()
@@ -279,11 +296,13 @@ class HyperliquidPublicClient:
                 retry_after = response.getheader("Retry-After")
                 latency_ms = (time.perf_counter() - started) * 1000.0
                 if len(raw) > self.max_response_bytes:
+                    self._record_http_failure("response_size", payload, attempt, attempt_started_at, status=status)
                     self._close()
                     raise RuntimeError(
                         f"HTTP response exceeds {self.max_response_bytes} bytes"
                     )
                 if status == 429 or 500 <= status < 600:
+                    self._record_http_failure("http_status", payload, attempt, attempt_started_at, status=status)
                     self._close()
                     try:
                         delay = self._backoff(attempt, retry_after)
@@ -304,6 +323,7 @@ class HyperliquidPublicClient:
                         f"HTTP {status} after {attempt + 1} attempts: {raw[:200]!r}"
                     )
                 if status != 200:
+                    self._record_http_failure("http_status", payload, attempt, attempt_started_at, status=status)
                     self._close()
                     raise RuntimeError(f"HTTP {status}: {raw[:200]!r}")
                 try:
@@ -312,6 +332,7 @@ class HyperliquidPublicClient:
                         object_pairs_hook=reject_duplicate_keys,
                     )
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    self._record_http_failure("invalid_json", payload, attempt, attempt_started_at, status=status, error=exc)
                     self._close()
                     if attempt < self.max_retries:
                         self.retry_count += 1
@@ -322,6 +343,7 @@ class HyperliquidPublicClient:
                 self.last_latency_ms = latency_ms
                 return data, latency_ms
             except (http.client.HTTPException, OSError, TimeoutError) as exc:
+                self._record_http_failure("transport", payload, attempt, attempt_started_at, error=exc)
                 last_error = exc
                 self._close()
                 if attempt < self.max_retries:
@@ -1159,6 +1181,7 @@ class PaperSession:
         self.last_progress = 0.0
         self.error: Optional[str] = None
         self.tick_index = 0
+        self.recorded_http_failures = 0
         self.context_errors = 0
         self.stale_context_ticks = 0
         self.pending_expired = 0
@@ -1197,6 +1220,14 @@ class PaperSession:
             self.sleep(min(remaining, 0.25))
 
     def _record(self, ticks_file: Any, record: Dict[str, Any]) -> None:
+        failures = getattr(self.client, "http_failure_counts", None)
+        if failures is not None:
+            count = sum(failures.values())
+            if count != self.recorded_http_failures:
+                record["http_failure_counts"] = dict(failures)
+                last_failure = self.client.last_http_failure
+                record["http_last_failure"] = dict(last_failure) if last_failure is not None else None
+                self.recorded_http_failures = count
         self.ticks.append(record)
         ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
         ticks_file.flush()
@@ -2343,6 +2374,8 @@ def _run_paper_session_with_client(
             "successful_responses": client.request_count,
             "retries": client.retry_count,
             "reconnects": client.reconnect_count,
+            "failure_counts": getattr(client, "http_failure_counts", None),
+            "last_failure": getattr(client, "last_http_failure", None),
             "last_latency_ms": round(client.last_latency_ms, 3),
             "connection_reuse": True,
             "max_retries": args.max_retries,

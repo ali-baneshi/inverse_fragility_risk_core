@@ -74,6 +74,18 @@ class PaperClientLifecycleTests(unittest.TestCase):
         self.assertIn("funding", assumptions["broker_ledger"])
         self.assert_locks_released()
 
+    def test_failure_provenance_is_retained_in_ticks_and_summary(self):
+        client = TrackingClient()
+        client.http_failure_counts = {"http_status": 1, "invalid_json": 0, "transport": 0, "response_size": 0}
+        client.last_http_failure = {"kind": "http_status", "status": 503}
+        summary = self.run_with(client)
+        ticks = [json.loads(line) for line in (self.root / "ticks.jsonl").read_text().splitlines()]
+        self.assertEqual(ticks[0]["http_last_failure"], client.last_http_failure)
+        self.assertEqual(ticks[0]["http_failure_counts"], client.http_failure_counts)
+        self.assertTrue(all("http_last_failure" not in tick for tick in ticks[1:]))
+        self.assertEqual(summary["http"]["failure_counts"], client.http_failure_counts)
+        self.assertEqual(summary["http"]["last_failure"], client.last_http_failure)
+
     def test_startup_failure_closes_client_and_releases_locks(self):
         client = TrackingClient()
         client.fail_status = True
