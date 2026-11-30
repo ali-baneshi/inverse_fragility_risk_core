@@ -13,6 +13,7 @@ import http.client
 import json
 import math
 import os
+import signal
 import statistics
 import tempfile
 import time
@@ -1098,6 +1099,15 @@ class PaperConfig:
     max_feed_gap_sec: float = 60.0
 
 
+class StopRequest:
+    def __init__(self) -> None:
+        self.signal_number: Optional[int] = None
+
+    def handle(self, signal_number: int, frame: Any) -> None:
+        if self.signal_number is None:
+            self.signal_number = signal_number
+
+
 class PaperSession:
     """Deterministic, injectable paper-session loop.
 
@@ -1114,6 +1124,7 @@ class PaperSession:
         *,
         clock: Any = time.time,
         sleep: Any = time.sleep,
+        stop_request: Optional[StopRequest] = None,
     ) -> None:
         self.engine = engine
         self.client = client
@@ -1121,6 +1132,7 @@ class PaperSession:
         self.ticks_path = ticks_path
         self.clock = clock
         self.sleep = sleep
+        self.stop_request = stop_request
         self.broker = PaperBroker(cash=cfg.equity)
         self.history: Deque[Tuple[float, float]] = deque()
         self.ticks: List[Dict[str, Any]] = []
@@ -1155,6 +1167,21 @@ class PaperSession:
         self.funding_fills = 0
         self.started_at = 0.0
         self.ended_at = 0.0
+        self.stop_signal: Optional[int] = None
+
+    def _stop_requested(self) -> bool:
+        return self.stop_request is not None and self.stop_request.signal_number is not None
+
+    def _wait_for_next_tick(self, delay: float) -> None:
+        if self.stop_request is None:
+            self.sleep(delay)
+            return
+        deadline = self.clock() + delay
+        while not self._stop_requested():
+            remaining = deadline - self.clock()
+            if remaining <= 0.0:
+                return
+            self.sleep(min(remaining, 0.25))
 
     def _record(self, ticks_file: Any, record: Dict[str, Any]) -> None:
         self.ticks.append(record)
@@ -1357,10 +1384,12 @@ class PaperSession:
         deadline = self.started_at + self.cfg.duration
         with open(self.ticks_path, "w", encoding="utf-8") as ticks_file:
             try:
-                while self.clock() < deadline:
+                while self.clock() < deadline and not self._stop_requested():
                     tick_started = self.clock()
                     self._tick(ticks_file)
-                    self.sleep(max(0.0, self.cfg.poll_sec - (self.clock() - tick_started)))
+                    self._wait_for_next_tick(max(0.0, self.cfg.poll_sec - (self.clock() - tick_started)))
+                if self.pending_action is not None and self.pending_action.get("kind") == "entry":
+                    self.pending_action = None
                 self._check_feed_gap()
                 if self.feed_degraded:
                     self._mark_feed_fault("PAPER_FEED_DEGRADED_AT_SHUTDOWN")
@@ -1373,6 +1402,8 @@ class PaperSession:
                 self.error = f"{type(exc).__name__}: {exc}"
             finally:
                 self.ended_at = self.clock()
+                if self.stop_request is not None:
+                    self.stop_signal = self.stop_request.signal_number
 
     def _tick(self, ticks_file: Any) -> None:
         self.tick_index += 1
@@ -1508,7 +1539,10 @@ class PaperSession:
         account_changed = False
         if self.pending_action is not None:
             age = book.received_at - self.pending_action["decision_ts"]
-            if self.pending_action["kind"] == "entry" and age > self.cfg.stale_action_sec:
+            if self.pending_action["kind"] == "entry" and self._stop_requested():
+                action_record = {"kind": "entry", "action": "SKIPPED", "reason": "STOP_REQUESTED"}
+                self.pending_action = None
+            elif self.pending_action["kind"] == "entry" and age > self.cfg.stale_action_sec:
                 pending_expired = True
                 self.pending_expired += 1
                 action_record = {
@@ -1571,7 +1605,15 @@ class PaperSession:
                             "approved_notional": decision["approved_notional"],
                             "age_sec": round(age, 3),
                         }
-                        if decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
+                        if decision["action"] in ("ALLOW", "RESIZE", "CANARY") and self._stop_requested():
+                            code, payload = self.engine.handle(
+                                "/cancel", {"order_id": decision["order_id"]}, now=book.received_at
+                            )
+                            if code != 200:
+                                raise RuntimeError(f"stop cancellation rejected: {payload}")
+                            action_record["action"] = "CANCELLED"
+                            action_record["reason"] = "STOP_REQUESTED"
+                        elif decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
                             position = _apply_entry(
                                 self.engine,
                                 self.broker,
@@ -1709,7 +1751,8 @@ class PaperSession:
                         "decision_ts": book.received_at,
                     }
             elif (
-                not context_stale
+                not self._stop_requested()
+                and not context_stale
                 and self.engine.core.sleeves[self.cfg.strategy_id].equity > 0.0
                 and momentum is not None
                 and abs(momentum) >= threshold_bps
@@ -1989,13 +2032,17 @@ def _atomic_write_text(path: Path, text: str) -> None:
             os.unlink(tmp_name)
 
 
-def run_paper_session(args: argparse.Namespace) -> Dict[str, Any]:
+def run_paper_session(
+    args: argparse.Namespace, *, stop_request: Optional[StopRequest] = None
+) -> Dict[str, Any]:
     out_dir = Path(args.out_dir)
     with acquire_file_ownership([out_dir / "state.json", out_dir / "audit.jsonl"]) as ownership:
-        return _run_paper_session_owned(args, ownership)
+        return _run_paper_session_owned(args, ownership, stop_request)
 
 
-def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[str, Any]:
+def _run_paper_session_owned(
+    args: argparse.Namespace, ownership: Any, stop_request: Optional[StopRequest]
+) -> Dict[str, Any]:
     if not args.coin.strip() or not args.strategy_id.strip():
         raise ValueError("coin and strategy_id must be non-empty")
     if args.equity <= 0.0 or not math.isfinite(args.equity):
@@ -2065,7 +2112,7 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
         clock=clock,
     )
     try:
-        return _run_paper_session_with_client(args, ownership, clock, client, out_dir)
+        return _run_paper_session_with_client(args, ownership, clock, client, out_dir, stop_request)
     finally:
         client.close()
 
@@ -2076,15 +2123,22 @@ def _run_paper_session_with_client(
     clock: LocalMonotonicClock,
     client: HyperliquidPublicClient,
     out_dir: Path,
+    stop_request: Optional[StopRequest],
 ) -> Dict[str, Any]:
     state_path = out_dir / "state.json"
     audit_path = out_dir / "audit.jsonl"
     ticks_path = out_dir / "ticks.jsonl"
     summary_path = out_dir / "live_run_summary.json"
+    if stop_request is not None and stop_request.signal_number is not None:
+        raise InterruptedError("stop requested during startup")
     status = client.fetch_status()
+    if stop_request is not None and stop_request.signal_number is not None:
+        raise InterruptedError("stop requested during startup")
     if status.get("specialStatuses"):
         raise RuntimeError(f"Hyperliquid reports a special exchange status: {status}")
     candles, candle_latency_ms = client.fetch_daily_candles(args.coin, days=args.seed_days)
+    if stop_request is not None and stop_request.signal_number is not None:
+        raise InterruptedError("stop requested during startup")
 
     engine = SidecarEngine(state_path, audit_path, clock=clock, _ownership=ownership)
     seed_now = clock()
@@ -2114,7 +2168,7 @@ def _run_paper_session_with_client(
         out_dir=out_dir,
         max_feed_gap_sec=getattr(args, "max_feed_gap_sec", 60.0),
     )
-    session = PaperSession(engine, client, cfg, ticks_path, clock=clock)
+    session = PaperSession(engine, client, cfg, ticks_path, clock=clock, stop_request=stop_request)
     session.run()
 
     report = analyze_audit_log(audit_path)
@@ -2181,6 +2235,7 @@ def _run_paper_session_with_client(
             "private_keys_used": False,
             "real_orders_placed": False,
             "error": session.error,
+            "stop_signal": session.stop_signal,
         },
         "initialization": {
             "closed_daily_candles": len(candles),
@@ -2337,7 +2392,15 @@ def main() -> None:
     parser.add_argument("--out-dir", default="artifacts/live_latest")
     parser.add_argument("--clean", action="store_true", help="purge prior raw run files in --out-dir first")
     args = parser.parse_args()
-    run_paper_session(args)
+    stop_request = StopRequest()
+    previous_handlers: Dict[int, Any] = {}
+    try:
+        for signal_number in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[signal_number] = signal.signal(signal_number, stop_request.handle)
+        run_paper_session(args, stop_request=stop_request)
+    finally:
+        for signal_number, handler in previous_handlers.items():
+            signal.signal(signal_number, handler)
 
 
 if __name__ == "__main__":

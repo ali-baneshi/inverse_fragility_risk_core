@@ -1,14 +1,20 @@
 """Paper sessions must close their public connection on every exit path."""
 
 import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import hyperliquid_paper
 from file_ownership import acquire_file_ownership
-from hyperliquid_paper import HyperliquidPublicClient
+from hyperliquid_paper import HyperliquidPublicClient, StopRequest
 from test_hardening import _SummaryClient
 
 
@@ -75,6 +81,54 @@ class PaperClientLifecycleTests(unittest.TestCase):
             self.run_with(client)
         self.assertTrue(client.closed)
         self.assert_locks_released()
+
+    def test_stop_during_startup_does_not_start_session(self):
+        client = TrackingClient()
+        request = StopRequest()
+
+        def stop_during_status():
+            request.handle(signal.SIGTERM, None)
+            return {"specialStatuses": []}
+
+        with patch.object(client, "fetch_status", side_effect=stop_during_status), \
+             patch.object(hyperliquid_paper, "HyperliquidPublicClient", return_value=client):
+            with self.assertRaisesRegex(InterruptedError, "stop requested during startup"):
+                hyperliquid_paper.run_paper_session(self.args, stop_request=request)
+        self.assertTrue(client.closed)
+        self.assertFalse((self.root / "state.json").exists())
+        self.assert_locks_released()
+
+    def test_cli_sigterm_interrupts_poll_wait_and_writes_summary(self):
+        script = (
+            "import hyperliquid_paper as paper; "
+            "from test_hardening import _SummaryClient; "
+            "paper.HyperliquidPublicClient = _SummaryClient; paper.main()"
+        )
+        process = subprocess.Popen([
+            sys.executable, "-c", script, "--out-dir", str(self.root), "--duration", "100",
+            "--poll-sec", "30", "--seed-days", "30",
+        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 10.0
+            ticks = self.root / "ticks.jsonl"
+            while time.monotonic() < deadline and process.poll() is None:
+                if ticks.exists() and ticks.stat().st_size:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(ticks.exists() and ticks.stat().st_size, "first tick was not written")
+            os.kill(process.pid, signal.SIGTERM)
+            stdout, stderr = process.communicate(timeout=10.0)
+            self.assertEqual(process.returncode, 0, stdout + stderr)
+            summary = json.loads((self.root / "live_run_summary.json").read_text())
+            self.assertEqual(summary["run"]["stop_signal"], signal.SIGTERM)
+            self.assertIsNone(summary["run"]["error"])
+            self.assertLess(summary["run"]["actual_duration_sec"], 10.0)
+            self.assertIsNone(summary["trades"]["open_position"])
+            self.assertTrue(summary["forensics"]["chain_valid"])
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
 
     def test_feed_gap_configuration_rejects_invalid_values(self):
         for value in (0.0, -1.0, float("nan"), float("inf"), True):

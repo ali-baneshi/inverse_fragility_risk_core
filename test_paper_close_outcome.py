@@ -1,13 +1,15 @@
 """A paper run must not report success while shutdown exposure remains."""
 
 import io
+import signal
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from forensics import analyze_audit_log
-from hyperliquid_paper import PaperSession
+from hyperliquid_paper import PaperSession, StopRequest
 from sidecar import SidecarEngine
 from test_fault_injection import _FakeClock, _paper_config
 from test_paper_tick_accounting import DepthClient
@@ -78,6 +80,37 @@ class PaperCloseOutcomeTests(unittest.TestCase):
         self.assertIsNotNone(self.session.broker.position)
         self.assertFalse(self.engine.core.fault_halted)
         self.assertEqual(analyze_audit_log(self.engine.audit_path).fault_halts, 0)
+
+    def test_signal_finishes_current_tick_and_closes_exposure(self):
+        request = StopRequest()
+        self.session.stop_request = request
+        self.session.cfg = replace(self.session.cfg, duration=100.0, poll_sec=20.0)
+
+        def stop_during_wait(seconds):
+            self.clock.sleep(seconds)
+            request.handle(signal.SIGTERM, None)
+
+        self.session.sleep = stop_during_wait
+        self.session.run()
+        self.assertIsNone(self.session.error)
+        self.assertEqual(self.session.stop_signal, signal.SIGTERM)
+        self.assertLess(self.session.ended_at - self.session.started_at, 1.0)
+        self.assertIsNone(self.session.broker.position)
+        self.assertEqual(len(self.session.trades), 1)
+        self.assertTrue(analyze_audit_log(self.engine.audit_path).chain_valid)
+
+    def test_signal_with_insufficient_depth_fails_and_preserves_exposure(self):
+        request = StopRequest()
+        request.handle(signal.SIGINT, None)
+        request.handle(signal.SIGTERM, None)
+        self.session.stop_request = request
+        self.client.bid_qty = self.initial_quantity * 0.1
+        self.session.run()
+        self.assertEqual(self.session.stop_signal, signal.SIGINT)
+        self.assertIn("end_of_run_unclosed_exposure", self.session.error)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 3)
 
 
 if __name__ == "__main__":
