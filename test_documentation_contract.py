@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from risk_core import RiskConfig
+from sidecar import POST_ROUTES
 
 
 class DocumentationContractTests(unittest.TestCase):
@@ -60,6 +61,34 @@ class DocumentationContractTests(unittest.TestCase):
         documented = {name: ast.literal_eval(value) for name, value in rows}
         self.assertEqual(len(rows), len(documented), "duplicate CLI option documentation")
         self.assertEqual(documented, expected)
+
+    def test_sidecar_cli_table_lists_every_exact_default_once(self):
+        source = ast.parse(Path("sidecar.py").read_text(encoding="utf-8"))
+        main = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        expected = {}
+        for call in ast.walk(main):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                continue
+            if call.func.attr != "add_argument" or not call.args:
+                continue
+            option = ast.literal_eval(call.args[0])
+            keywords = {item.arg: item.value for item in call.keywords}
+            default = keywords.get("default")
+            if default is None:
+                default = ast.Constant(False if ast.literal_eval(keywords.get("action", ast.Constant(None))) == "store_true" else None)
+            expected[option] = ast.unparse(default)
+        guide = Path("docs/05_API_CLI_AND_OPERATIONS_GUIDE.md").read_text(encoding="utf-8")
+        section = guide.split("### Sidecar options", 1)[1].split("### HTTP routes", 1)[0]
+        rows = re.findall(r"^\| `(--[a-z-]+)` \| `([^`]+)` \|", section, flags=re.MULTILINE)
+        documented = dict(rows)
+        self.assertEqual(len(rows), len(documented), "duplicate sidecar CLI option documentation")
+        self.assertEqual(documented, expected)
+
+    def test_http_reference_lists_every_route(self):
+        guide = Path("docs/05_API_CLI_AND_OPERATIONS_GUIDE.md").read_text(encoding="utf-8")
+        section = guide.split("### HTTP routes", 1)[1].split("The HTTP handler calls", 1)[0]
+        routes = re.findall(r"^\| `(?:GET|POST) (/[^`]+)`", section, flags=re.MULTILINE)
+        self.assertEqual(set(routes), POST_ROUTES | {"/health"})
 
 
 if __name__ == "__main__":

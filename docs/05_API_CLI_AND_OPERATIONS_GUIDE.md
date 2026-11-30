@@ -191,11 +191,27 @@ curl -H "Authorization: Bearer $RISK_TRADER_TOKEN" http://127.0.0.1:8765/health
 
 Both tokens are required and must differ unless `--allow-insecure-local-dev` is explicitly used on loopback. Both operator and trader tokens can read health; only the operator token can access control-plane routes and only the trader token can access trading routes. HTTP is unencrypted; do not expose it outside a protected local environment without an authenticated TLS proxy.
 
+### Sidecar options
+
+| Option | Default | Boundary |
+| --- | --- | --- |
+| `--host` | `'127.0.0.1'` | `localhost` binds explicitly to IPv4 `127.0.0.1`; numeric IPv6 literals use an IPv6 socket. |
+| `--port` | `8765` | Integer passed to the socket server. |
+| `--state` | `'state.json'` | Persistent core checkpoint. |
+| `--audit` | `'audit.jsonl'` | An empty value disables auditing and audit-to-state binding. |
+| `--operator-token` | `os.environ.get('RISK_OPERATOR_TOKEN')` | Required when authentication is enabled. |
+| `--trader-token` | `os.environ.get('RISK_TRADER_TOKEN')` | Required and distinct from the operator token when authentication is enabled. |
+| `--allow-insecure-local-dev` | `False` | Disables authentication only for `127.0.0.1`, `::1`, or `localhost`; the last is bound as numeric `127.0.0.1`. |
+| `--max-workers` | `8` | Positive integer; excess concurrent requests receive `503`. |
+
+### HTTP routes
+
 | Method & Route | Request Body (JSON) | Response |
 | :--- | :--- | :--- |
 | `GET /health` | — | Process liveness and global gate state: `status`, `risk_gate_ready`, `readiness_reasons`, `snapshot_age_sec`, equity, sleeves, reservations, reconciliation, faults, and active `cfg`. |
 | `POST /acknowledge_fault` | `{"reason": "operator reconciled order X"}` | Clears an ordinary sticky fault after an audited acknowledgement; unresolved insolvency and unverified legacy equity cannot be cleared. |
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
+| `POST /start_canary` | `{"strategy_id": "A"}` | `{"ok": true, "sleeve": ...}`; restarts that sleeve's Canary probation using the server clock without renewing the snapshot lease. |
 | `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. The server clock is the lease timestamp. |
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
 | `POST /fill` | `{"order_id": null, "strategy_id": "A", "position_id": "...", "realized_pnl": 120.0, "raw_return": 0.04, "trade_realized_pnl": 120.0, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "short", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}` for a valid close of a recorded long position; `position_id` and mark release are required where applicable. |
@@ -205,7 +221,7 @@ Both tokens are required and must differ unless `--allow-insecure-local-dev` is 
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
 | `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
 
-The HTTP handler supplies a shared `LocalMonotonicClock` (wall-anchored at startup plus `time.monotonic()`) to `SidecarEngine.handle(route, body, now=...)`; this avoids following subsequent wall-clock step-backs during that process, not an incorrect initial clock anchor or restart step-back. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Sidecar routes parse and validate their supported fields and restore a captured pre-mutation state on rejected transitions where available. A malformed `/snapshot` or `/fill` attempts a fail-closed fault and `*_rejected` audit record; when those writes succeed the response is HTTP `400`, while an audit or checkpoint failure returns `500`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events when auditing succeeds. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
+The HTTP handler calls `SidecarEngine.handle` without an explicit time; the engine reads a shared `LocalMonotonicClock` (wall-anchored at startup plus `time.monotonic()`) inside its lock. This avoids following subsequent wall-clock step-backs during that process, not an incorrect initial clock anchor or restart step-back. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Sidecar routes parse and validate their supported fields and restore a captured pre-mutation state on rejected transitions where available. A malformed `/snapshot` or `/fill` attempts a fail-closed fault and `*_rejected` audit record; when those writes succeed the response is HTTP `400`, while an audit or checkpoint failure returns `500`. `/register_sleeve`, `/start_canary`, `/acknowledge_fault`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events when auditing succeeds. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
 
 **Verified in code:** `/health` returns HTTP `200` while the process can answer, even if the gate is halted. Its `status` is `halted` for a sticky or integrity halt, `degraded` for other global readiness failures, and `ok` otherwise. `risk_gate_ready` is false when there is an integrity or core fault, reconciliation mismatch, missing or expired local snapshot, unrepresentable snapshot age, clock stepback, no registered sleeve, or nonpositive risk capital. `snapshot_age_sec` is measured from the local snapshot timestamp. A newly entered fault caused by a committed mutation or rejected request is recorded on that same audit event as `fault_entered` and `fault_reason`; forensics counts those transitions and explicit `fault_marked` events without double-counting one record.
 

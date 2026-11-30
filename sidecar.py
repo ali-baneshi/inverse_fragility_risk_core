@@ -996,6 +996,10 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
             self._slots.release()
 
 
+class BoundedThreadingHTTPServerV6(BoundedThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 def _is_loopback(host: str) -> bool:
     return host in ("127.0.0.1", "::1", "localhost")
 
@@ -1038,13 +1042,16 @@ def main() -> None:
             flush=True,
         )
 
+    bind_host = "127.0.0.1" if args.host == "localhost" else args.host
+    server_type = BoundedThreadingHTTPServerV6 if ":" in bind_host else BoundedThreadingHTTPServer
     with SidecarEngine(Path(args.state), Path(args.audit) if args.audit else None) as engine:
-        server = BoundedThreadingHTTPServer(
-            (args.host, args.port),
+        server = server_type(
+            (bind_host, args.port),
             make_handler(engine, auth),
             max_workers=args.max_workers,
         )
-        print(f"RiskCore Sidecar listening on http://{args.host}:{args.port} (state={args.state}, audit={args.audit})")
+        display_host = f"[{args.host}]" if ":" in args.host else args.host
+        print(f"RiskCore Sidecar listening on http://{display_host}:{args.port} (state={args.state}, audit={args.audit})")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
