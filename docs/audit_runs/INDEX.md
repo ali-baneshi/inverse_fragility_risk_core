@@ -1,29 +1,24 @@
 # Recurring Audit Runs
 
-Run 0001 remains in this directory. Runs 0002–0011 below are historical public-data simulations dated 2026-11-30 UTC, not proof of execution, profitability or recovery. Raw artifacts are local and git-ignored. Their filenames below identify archived Git paths, not current files: retrieve any original report, methodology, commands and hashes with `git show 6657109:docs/audit_runs/<filename>`. The original index, including statuses and commit subjects, is `git show 6657109:docs/audit_runs/INDEX.md`.
+Run 0001 remains here. Runs 0002–0011 were 2026-11-30 UTC public-data simulations, not proof of execution, profitability or recovery; raw artifacts are local and git-ignored. Full filenames, commits, findings and heads: `git show 0435293:docs/audit_runs/INDEX.md`; original reports: `git show 6657109:docs/audit_runs/<filename>`.
 
-- `0002-30-minute-live-baseline.md`: `afa9ecd`; 05:16:46–05:46:46 UTC; `artifacts/readiness-baseline-HxRAWU`. 900 ticks, 930 audit events, seven trades, net −$18.48464515, flat, zero reported cash gap. Fourteen fill ticks mixed pre/post-fill accounting; `ded98ed` changed subsequent snapshots. Quantity precision was not checked; no funding boundary, partial fill, disconnection or restart was observed.
-- `0003-30-minute-post-fix-observation.md`: `e3273d4`; 06:06:20–06:36:21 UTC; `artifacts/readiness-candidate-8kYgVW`. Exit status was not independently captured. 901 ticks, 939 audit events, six trades, net −$20.82637808, flat, zero reported cash gap. Stress exceeded one on 18 ticks. Quantities exceeded precision observed later; that observation does not establish the rule throughout the run.
-- `0004-30-minute-feed-and-funding-observation.md`: `631d90bd0a14409c852de6e117f4c5507cc8df7b`; 07:47:59–08:18:00 UTC; `artifacts/readiness-review-BWucu6Pd`, exit 0. 901 ticks, 964 audit events, ten trades, net −$21.56586701, flat, zero reported cash gap. One exposed boundary produced a modeled +$0.01695047 funding cashflow, not verified settlement. Quantities exceeded precision observed later; that observation does not establish the rule throughout the run.
-- `0005-30-minute-precision-observation.md`: `d6d2cfa3714281dbf60de9c5f917a6a306436d9a`; 08:39:03–09:09:04 UTC; `artifacts/readiness-final-jBmnifRH`, exit 0. 901 ticks, 945 audit events, seven trades, net −$18.06615475, flat, zero reported cash gap. Quantities followed polled five-decimal precision; no partial fill occurred. The historical `partial_exit_fills` field counted all exit fills. Funding boundary was flat. Audit head: `e538ceb454dc35ed39aab9eb77f16df420ed03c9870f955d578c5ab5bce5f954`.
-- `0006-30-minute-signal-aware-observation.md`: `d9dea4a0223ffd812992c7fc7e412bf257adcecb`; 08:51:06–09:21:07 UTC; `artifacts/readiness-signal-2soKB0CN`, exit 0. 901 ticks, 957 audit events, nine trades, net −$15.16617257, flat, zero reported cash gap. Quantities followed polled five-decimal precision; no signal or partial fill occurred. Historical `partial_exit_fills` counted all exit fills. Funding boundary was flat. Audit head: `a97b4d37754fa43538c5e9b6541a23d3b5e8a11d0f739042ba84e00738134e6b`.
-- `0007-30-minute-io-latch-observation.md`: `3a74324380b9894c3fe70d552ec679fd4f563ec0`; 09:09:38–09:39:39 UTC; `artifacts/readiness-io-l2m1YlFf`, exit 0. 901 ticks, 951 audit events, eight trades, net −$24.07077829, flat, zero reported cash gap. No I/O fault or partial fill was injected; only successful I/O was exercised. Historical `partial_exit_fills` counted all exit fills. Audit head: `89280b19f0d175a92f134076cb2544ee8155a5b186bc50715e17d12d3203874c`.
-- `0008-30-minute-exit-count-observation.md`: `aaa9abe94428a89296cc15ecd89153e749c05f4d`; 09:24:47–09:54:47 UTC; `artifacts/readiness-finalfix-MRZtyoVj`, exit 0. 900 ticks, 950 audit events, eight trades, gross −$6.81416000, fees $23.96785132, net −$30.78201130, flat, zero reported cash gap. No partial exit or funding boundary occurred; eight exits were single fills. Verified audit head: `4b5a3bd11ab1d0543bf72036712d258f1262be0fbaf4ec22821756bb7908c948`.
-- `0009-30-minute-risk-arithmetic-observation.md`: `9a626af462bef1d258632aa610d2c6f9c879d978`; 09:43:27–10:13:28 UTC; `artifacts/readiness-riskfix-xTL6KHAj`, exit 0. 901 ticks, 951 audit events, eight trades, gross +$8.36105000, fees $23.97813201, net −$15.61708203, flat, zero reported cash gap. All exits were single fills; the funding boundary was crossed while flat.
-- `0010-30-minute-survival-boundary-observation.md`: `8443bd7f2456f26129f634e573501addc00080ec`; 09:55:12–10:25:13 UTC; `artifacts/readiness-current-M3OBMXoy`, exit 0. 901 ticks, 957 audit events, nine trades, gross +$12.56110000, fees $26.99575607, net −$14.43465608, flat, zero reported cash gap. All exits were single fills; the funding boundary was crossed while flat.
-- `0011-30-minute-book-integrity-observation.md`: `6e299fba5a19a80d7026826a341e3e6f85929f21`; 10:07:26–10:37:27 UTC; `artifacts/readiness-bookfix-ZaUseeQl`, exit 0. 898 ticks, 930 audit events, five trades, gross +$3.98546000, fees $14.99848005, net −$11.01302005, flat, zero reported cash gap. All exits were single fills; no funding boundary occurred. Loading copies of the old unbound audit and checkpoint into a newer sidecar produced `AUDIT_STATE_CONTENT_UNBOUND`.
+Artifacts are relative to `artifacts/`. All ended flat with zero reported cash gap. Exit 0: 0004–0011; 0003's exit was not independently captured; 0002's is not stated here.
 
-Earlier subsequent local observation: `artifacts/readiness-evidence-DsiMdtE3`,
-runtime `3a2609e9a01cfc3a3be00104d8b9472f6dad729c`, 2026-11-30
-11:50:53.861418–12:20:54.748482 UTC; 901 ticks, 12 trades, net
-−$27.95330038, final flat and internally reconciled. Raw data and `analysis.md`
-are git-ignored, not portable evidence. SHA-256: audit
-`1c10803a50df4cfa3074c5a2ba8568c7cc2e322a194d83acf5ba49bc9159d7f6`, ticks
-`83cd28e9a05a2a57ee2d844110130701c45e4b4fd45da250daf665873676fdf1`, summary
-`3cf7d3d76b39370dcd7bccbbfbba6d62c68a00917a5fa6a6e896304312935d79`.
-Depth sizes were not retained; funding used pre-boundary inputs. No crash,
-partial fill, restart, or real order was observed.
+| Run | Source | UTC start–end | Artifact | Ticks / audit / trades | Net USD |
+| --- | --- | --- | --- | --- | ---: |
+| 0002 | `afa9ecd` | 05:16:46–05:46:46 | `readiness-baseline-HxRAWU` | 900 / 930 / 7 | -18.48464515 |
+| 0003 | `e3273d4` | 06:06:20–06:36:21 | `readiness-candidate-8kYgVW` | 901 / 939 / 6 | -20.82637808 |
+| 0004 | `631d90b` | 07:47:59–08:18:00 | `readiness-review-BWucu6Pd` | 901 / 964 / 10 | -21.56586701 |
+| 0005 | `d6d2cfa` | 08:39:03–09:09:04 | `readiness-final-jBmnifRH` | 901 / 945 / 7 | -18.06615475 |
+| 0006 | `d9dea4a` | 08:51:06–09:21:07 | `readiness-signal-2soKB0CN` | 901 / 957 / 9 | -15.16617257 |
+| 0007 | `3a74324` | 09:09:38–09:39:39 | `readiness-io-l2m1YlFf` | 901 / 951 / 8 | -24.07077829 |
+| 0008 | `aaa9abe` | 09:24:47–09:54:47 | `readiness-finalfix-MRZtyoVj` | 900 / 950 / 8 | -30.78201130 |
+| 0009 | `9a626af` | 09:43:27–10:13:28 | `readiness-riskfix-xTL6KHAj` | 901 / 951 / 8 | -15.61708203 |
+| 0010 | `8443bd7` | 09:55:12–10:25:13 | `readiness-current-M3OBMXoy` | 901 / 957 / 9 | -14.43465608 |
+| 0011 | `6e299fb` | 10:07:26–10:37:27 | `readiness-bookfix-ZaUseeQl` | 898 / 930 / 5 | -11.01302005 |
 
-The later completed `artifacts/readiness-review-W2ZPmy3t` observation and failed
-`artifacts/readiness-final-OODOJGBy` startup attempt are summarized separately
-in `docs/PRODUCTION_READINESS_PLAN.md`; neither is a post-remediation soak.
+Boundaries: 0002 had 14 mixed pre/post-fill ticks and no funding boundary, partial fill, disconnect or restart observed. 0003 had stress above one on 18 ticks; 0003–0004 exceeded later-observed precision, not proof of an earlier venue rule. The 0004 exposed-boundary $0.01695047 funding credit was modeled, not verified. 0005–0006 followed observed five-decimal precision; 0005–0007's `partial_exit_fills` counted all exits. 0006 had no signal or partial fill; 0007 injected no I/O fault or partial fill. 0008–0011 exits were single fills. Funding boundaries were flat in 0005–0006 and 0009–0010; none occurred in 0008 or 0011. Old 0011 audit/checkpoint copies produced `AUDIT_STATE_CONTENT_UNBOUND` on a newer sidecar.
+
+For 0008–0011 respectively, gross PnL was -$6.81416000, +$8.36105000, +$12.56110000, +$3.98546000; fees $23.96785132, $23.97813201, $26.99575607, $14.99848005. Original audit heads remain in Git.
+
+Later `artifacts/readiness-evidence-DsiMdtE3`, source `3a2609e9a01cfc3a3be00104d8b9472f6dad729c`, 11:50:53.861418–12:20:54.748482 UTC: 901 ticks, 12 trades, net -$27.95330038, flat and internally reconciled. Raw data and `analysis.md` are git-ignored. Depth was not retained; funding used pre-boundary inputs. No crash, partial fill, restart or real order was observed. Git retains artifact hashes. Later observations and failed startup are in `docs/PRODUCTION_READINESS_PLAN.md`; none is a post-remediation soak.
