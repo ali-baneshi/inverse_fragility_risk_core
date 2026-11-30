@@ -8,13 +8,13 @@ The current paper runner is **not production-ready**. These milestones are seque
 | Durable state and fault tolerance | Pending | SIGINT/SIGTERM now request an orderly simulated close, with partial-close and cancellation failure tests. Atomic paper ledger, crash recovery, restart reconciliation, and broader lifecycle fault injection remain open. |
 | Strict live-market paper trading | Pending | Feed integrity, isolated margin, explicit funding uncertainty, bounded IOC simulation, and local strategy API. |
 | Fault injection and soak verification | Pending | Accelerated long-horizon test and 72-hour public-data run, including restart and reconciliation. |
-| Documentation and drift audit | Pending | Current warnings, configuration defaults, selected formulas, authentication, and Persian/English claims were checked against code. A config-default contract test was added. The complete repository-wide interface, formula, and operational drift audit remains open. |
+| Documentation and drift audit | Pending | Current warnings, configuration defaults, selected formulas, authentication, and Persian/English claims were checked against code. Contract tests check core and paper CLI defaults. The complete repository-wide interface, formula, and operational drift audit remains open. |
 
 Focused core-accounting, checkpoint, and health changes are tracked separately; no production milestone is complete. The legacy runner must not be treated as a strict, durable paper-trading system while this plan is incomplete.
 
 The illustrative exchange adapter rejects missing or non-finite position marks and unconfirmed, partial, mismatched, or incomplete fill responses; ambiguous outcomes retain reservations and require reconciliation. It remains an in-memory example, not a venue integration. Opening reservations and absent positions can no longer authorize closing fills; adapter-supplied quantities and venue truth remain unverified. Cashflow identity depends on a correctly sequenced adapter; general close-fill replay and paper-session durability remain open.
 
-Current regression evidence: `python3 -Wd -m unittest discover -v` passed 157 tests without reported resource warnings, and `python3 run_all.py` passed all 11 suites after the sequenced-cashflow change. An earlier `~/.foundry/bin/forge test` passed 46 tests; the default `forge` on this machine is a different program. These checks do not establish a clean long-running lifecycle or durable paper-broker recovery.
+Current regression evidence: after the signal-aware shutdown change, `python3 -Wd -m unittest discover -v` passed 174 tests without reported resource warnings, and `python3 run_all.py` passed all 11 suites. An earlier `~/.foundry/bin/forge test` passed 46 tests; the default `forge` on this machine is a different program. These checks do not establish a clean long-running lifecycle or durable paper-broker recovery.
 
 The 1,800.17-second public BTC baseline and its limitations are recorded in `docs/audit_runs/0002-30-minute-live-baseline.md`. It ran code loaded before the post-fill telemetry and documentation changes and does not satisfy the planned post-remediation soak.
 

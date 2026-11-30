@@ -249,13 +249,45 @@ python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir ar
 
 The runner uses only `POST https://api.hyperliquid.xyz/info` with public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`. It never signs a request, never reads an API key, and never calls an order endpoint.
 
+### Runner options
+
+These are CLI defaults; seconds are real-valued and funding is modeled separately from fees.
+
+| Option | Default |
+| --- | --- |
+| `--coin` | `'BTC'` |
+| `--strategy-id` | `'paper_btc_momentum'` |
+| `--equity` | `10000.0` |
+| `--duration` | `900.0` |
+| `--poll-sec` | `2.0` |
+| `--context-sec` | `10.0` |
+| `--lookback-sec` | `300.0` |
+| `--max-hold-sec` | `120.0` |
+| `--fee-bps` | `5.0` |
+| `--horizon-days` | `1.0` |
+| `--seed-days` | `130` |
+| `--timeout-sec` | `10.0` |
+| `--stale-action-sec` | `10.0` |
+| `--book-freshness-sec` | `5.0` |
+| `--context-stale-sec` | `60.0` |
+| `--max-feed-gap-sec` | `60.0` |
+| `--max-retries` | `3` |
+| `--backoff-base-sec` | `0.5` |
+| `--backoff-max-sec` | `8.0` |
+| `--out-dir` | `'artifacts/live_latest'` |
+| `--clean` | `False` |
+
+The CLI parses `--seed-days` and `--max-retries` as integers and numeric durations, rates, equity and horizon as floats. Coin and strategy ID must be nonblank; seed days must be at least 30; retries must be nonnegative; fee must be finite and nonnegative. All remaining numeric values must be positive and finite. `--duration` starts after initialization; blocking calls, closing attempts, and report generation can extend wall-clock runtime. The hold limit schedules an exit rather than guaranteeing its execution by that time. `--timeout-sec` is not a total retry deadline. `--clean` is an explicit flag, not a resume operation. The paper broker holds at most one position; no global runtime-duration, output-size or memory bound is enforced.
+
+### Session model
+
 | Stage | Behavior |
 | :--- | :--- |
 | Volatility seed | Requests 130 days by default, requires at least 30 consecutive closed UTC daily candles through the most recently completed day, and validates coin, interval, timestamps, and positive finite closes. The current day is excluded. Close-to-close returns go through the audited `/seed_returns` route without renewing the Dead-Man's Lease. These checks assume the venue's timestamp convention and cannot establish price truth. |
 | Live snapshot | On an accepted book, a `Position` is built from the independent paper broker and marked at mid. The local receive time renews the core lease; confirmed equity is `broker_cash + unrealized`. After an executed fill the runner refreshes the snapshot before recording the tick. `asset_daily_returns` is sent only when a *new* observation exists: a UTC-day rollover return, or an hourly-rate-limited symmetric peak-or-trough intraday shock that must exceed the un-stressed daily volatility. |
 | Funding | If exactly one UTC hour has crossed while a position is open, a polled rate is applied as `funding_usd = -signed_notional * funding_hourly` (a long pays positive funding). The broker cashflow is mirrored through `/fill` with `is_close=False, counts_for_canary=False` and producer `paper-funding`. An unexpected duplicate halts instead of guessing whether broker cash was already updated. Missing, invalid, future, or older-than-`--context-stale-sec` context, and a multi-hour gap with exposure, mark a fault and raise without booking the unknown amount or advancing the funding cursor. |
 | Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, the latest session-accepted spread divided by the median of up to 60 accepted spreads, and `liq_wall_dist_pct = 0.15`. Context is fetched before the current book, so it uses prior accepted spreads. |
-| Decision | A 5-minute momentum probe schedules a decision when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); on a later accepted book, the runner evaluates it and attempts a fill subject to the modeled depth and size precision. Stale or stopped entries can be discarded; exits can remain partial. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a conservative floor for the short probe horizon; it is passed explicitly to the core and telemetry. |
+| Decision | The default 5-minute momentum probe schedules a decision when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); on a later accepted book, the runner evaluates it and attempts a fill subject to the modeled depth and size precision. Stale or stopped entries can be discarded; exits can remain partial. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a modeling choice, not an enforced minimum; it is passed explicitly to the core and telemetry. |
 | Paper fill | Walk displayed L2 levels for a VWAP; entries are sized by approved notional, exits by target quantity. Round the simulated quantity down using polled `szDecimals`, then re-walk depth for that quantity; metadata must specify an integer from 0 to 8. A sub-lot entry is unfilled and its reservation is cancelled. Partial exits keep a pending exit active and retry on subsequent ticks; a precision change while exposed marks a fault and stops. Long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side by default. Quantity, precision and levels consumed are recorded on executed tick actions, and the trade retains precision and exit fills. |
 | Clock handling | Local receive time comes from `LocalMonotonicClock` (wall anchor + `time.monotonic`). The runner rejects a backward timestamp, a timestamp that remains frozen longer than `--book-freshness-sec`, an exchange timestamp more than `--book-freshness-sec` behind receive time, or any exchange timestamp in the future. An age equal to the configured threshold is accepted. Rejected books cannot renew the lease or execute a simulated fill, including during end-of-run close attempts. A pending entry older than `--stale-action-sec` expires when an acceptable book arrives; a stale exit decision retains its original decision-mid reference. |
 | Feed health | A fetch failure or rejected book marks the session degraded until a valid book is accepted. At `--max-feed-gap-sec` without an accepted book (positive, finite; default 60 seconds), the session attempts to persist `PAPER_FEED_GAP_EXCEEDED` and fails, including when flat. A session still degraded at its deadline attempts to persist `PAPER_FEED_DEGRADED_AT_SHUTDOWN`, tries a fresh-book reduce-only close if exposed, and fails even if that close succeeds. The check runs between and after blocking requests; it is not an independent watchdog or hard real-time deadline. An earlier runtime failure can leave an open paper position. |

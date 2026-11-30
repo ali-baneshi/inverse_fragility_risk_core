@@ -30,6 +30,26 @@ class DocumentationContractTests(unittest.TestCase):
         self.assertEqual(len(rows), len(documented), "duplicate config documentation")
         self.assertEqual(documented, asdict(RiskConfig()))
 
+    def test_paper_cli_table_lists_every_exact_default_once(self):
+        source = ast.parse(Path("hyperliquid_paper.py").read_text(encoding="utf-8"))
+        main = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        expected = {}
+        for call in ast.walk(main):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                continue
+            if call.func.attr != "add_argument" or not call.args:
+                continue
+            option = ast.literal_eval(call.args[0])
+            keywords = {item.arg: ast.literal_eval(item.value) for item in call.keywords
+                        if item.arg in ("default", "action")}
+            expected[option] = keywords.get("default", False if keywords.get("action") == "store_true" else None)
+        guide = Path("docs/05_API_CLI_AND_OPERATIONS_GUIDE.md").read_text(encoding="utf-8")
+        section = guide.split("### Runner options", 1)[1].split("### Session model", 1)[0]
+        rows = re.findall(r"^\| `(--[a-z-]+)` \| `([^`]+)` \|", section, flags=re.MULTILINE)
+        documented = {name: ast.literal_eval(value) for name, value in rows}
+        self.assertEqual(len(rows), len(documented), "duplicate CLI option documentation")
+        self.assertEqual(documented, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
