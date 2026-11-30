@@ -1138,6 +1138,7 @@ class PaperConfig:
     context_stale_sec: float
     out_dir: Path
     max_feed_gap_sec: float = 60.0
+    allow_estimated_funding: bool = False
 
 
 class StopRequest:
@@ -1238,10 +1239,59 @@ class PaperSession:
         ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
         ticks_file.flush()
 
+    def _record_execution_attempt(
+        self, book: BookSnapshot, action: Dict[str, Any], side: str,
+        target_kind: str, target: float, size_decimals: int, decision_mid: float,
+        *, shutdown: bool = False,
+    ) -> None:
+        levels = book.asks if side == "long" else book.bids
+        if len(levels) > 100:
+            raise ValueError("paper execution depth exceeds evidence limit")
+        attempt_id = f"{self.tick_index + int(shutdown)}:{'shutdown' if shutdown else 'tick'}"
+        evidence = {
+            "attempt_id": attempt_id, "side": side, "target_kind": target_kind,
+            "target": target, "size_decimals": size_decimals, "decision_mid": decision_mid,
+            "received_at": book.received_at, "exchange_time_ms": book.exchange_time_ms,
+            "bid": book.bid, "ask": book.ask, "book_latency_ms": book.latency_ms,
+            "levels": levels, "action": dict(action),
+        }
+        with open(self.ticks_path.with_name("execution.jsonl"), "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(_json_safe(evidence), allow_nan=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        dir_fd = os.open(self.ticks_path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+        action["execution_attempt_id"] = attempt_id
+
     def _mark_feed_fault(self, reason: str) -> None:
         code, payload = self.engine.mark_fault(reason, now=self.clock())
         if code != 200:
             raise RuntimeError(f"{reason}: feed fault could not be recorded: {payload}")
+
+    def _check_paper_ledger(self, book: Optional[BookSnapshot] = None) -> None:
+        sleeve = self.engine.core.sleeves[self.cfg.strategy_id]
+        pairs = [(self.broker.cash, sleeve.equity)]
+        if book is not None:
+            _, unrealized = self.broker.mark(book.mid)
+            pairs.append((unrealized, sleeve.unrealized_pnl))
+            pairs.append((self.broker.cash + unrealized, sleeve.equity + sleeve.unrealized_pnl))
+        for broker_value, core_value in pairs:
+            if (
+                not math.isfinite(broker_value)
+                or not math.isfinite(core_value)
+                or abs(broker_value - core_value) > max(
+                    1e-8, 16 * math.ulp(max(1.0, abs(broker_value), abs(core_value)))
+                )
+            ):
+                reason = f"PAPER_LEDGER_MISMATCH: broker={broker_value!r} core={core_value!r}"
+                if not self.engine.core.fault_halted:
+                    code, payload = self.engine.mark_fault("PAPER_LEDGER_MISMATCH", now=self.clock())
+                    if code != 200:
+                        raise RuntimeError(f"{reason}; fault could not be recorded: {payload}")
+                raise RuntimeError(reason)
 
     def _check_feed_gap(self) -> None:
         if self.feed_reference_at is None:
@@ -1397,6 +1447,12 @@ class PaperSession:
         position = self.broker.position
         total = 0.0
         if position is not None:
+            if self.cfg.allow_estimated_funding is not True:
+                reason = "FUNDING_SETTLEMENT_UNRESOLVED"
+                code, payload = self.engine.mark_fault(reason, now=book.received_at)
+                if code != 200:
+                    raise RuntimeError(f"{reason}: funding fault could not be recorded: {payload}")
+                raise RuntimeError(reason)
             context = self.last_context
             reason = None
             if hour - self.last_funding_hour > 1:
@@ -1492,6 +1548,10 @@ class PaperSession:
             except Exception as exc:
                 self.error = f"{type(exc).__name__}: {exc}"
             finally:
+                try:
+                    self._check_paper_ledger()
+                except Exception as exc:
+                    self.error = f"{self.error}; {exc}" if self.error else str(exc)
                 self.ended_at = self.clock()
                 if self.stop_request is not None:
                     self.stop_signal = self.stop_request.signal_number
@@ -1615,7 +1675,9 @@ class PaperSession:
 
         # Funding must be booked before the snapshot that confirms equity so the
         # broker ledger and the core sleeve ledger move together.
+        self._check_paper_ledger()
         self._apply_hourly_funding(book)
+        self._check_paper_ledger()
         daily_return = self._observe_market_volatility(book)
 
         confirmed_equity, unrealized = _snapshot(
@@ -1629,6 +1691,7 @@ class PaperSession:
             book.received_at,
             asset_daily_return=daily_return,
         )
+        self._check_paper_ledger(book)
         action_record: Dict[str, Any] = {}
         pending_expired = False
         account_changed = False
@@ -1709,6 +1772,27 @@ class PaperSession:
                             action_record["action"] = "CANCELLED"
                             action_record["reason"] = "STOP_REQUESTED"
                         elif decision["action"] in ("ALLOW", "RESIZE", "CANARY"):
+                            try:
+                                self._record_execution_attempt(
+                                    book, action_record, self.pending_action["side"], "notional",
+                                    decision["approved_notional"], self.last_context.size_decimals,
+                                    self.pending_action["decision_mid"],
+                                )
+                            except Exception:
+                                try:
+                                    cancel_code, cancel_payload = self.engine.handle(
+                                        "/cancel", {"order_id": decision["order_id"]},
+                                        now=book.received_at,
+                                    )
+                                    if cancel_code != 200:
+                                        raise RuntimeError(f"entry cancellation rejected: {cancel_payload}")
+                                except Exception as cancel_error:
+                                    self._mark_feed_fault("PAPER_EXECUTION_EVIDENCE_UNAVAILABLE")
+                                    raise RuntimeError(
+                                        f"execution evidence unavailable; entry cancellation ambiguous: {cancel_error}"
+                                    ) from cancel_error
+                                self._mark_feed_fault("PAPER_EXECUTION_EVIDENCE_UNAVAILABLE")
+                                raise
                             position = _apply_entry(
                                 self.engine,
                                 self.broker,
@@ -1779,6 +1863,14 @@ class PaperSession:
                     }
                     if outage_gap_bps is not None:
                         action_record["outage_gap_bps"] = round(outage_gap_bps, 6)
+                    try:
+                        self._record_execution_attempt(
+                            book, action_record, exit_side, "quantity", self.broker.position.qty,
+                            self.broker.position.size_decimals, decision_mid,
+                        )
+                    except Exception:
+                        self._mark_feed_fault("PAPER_EXECUTION_EVIDENCE_UNAVAILABLE")
+                        raise
                     remaining, trade, fill_info = _apply_exit(
                         self.engine,
                         self.broker,
@@ -1807,8 +1899,6 @@ class PaperSession:
                     if remaining is not None:
                         self.pending_action = {
                             **self.pending_action,
-                            "decision_mid": book.mid,
-                            "decision_ts": book.received_at,
                             "partial": True,
                         }
                     else:
@@ -1817,6 +1907,7 @@ class PaperSession:
                     self.pending_action = None
 
         if account_changed:
+            self._check_paper_ledger()
             confirmed_equity, unrealized = _snapshot(
                 self.engine,
                 self.broker,
@@ -1827,6 +1918,7 @@ class PaperSession:
                 self.cfg.horizon_days,
                 book.received_at,
             )
+            self._check_paper_ledger(book)
         self.equity_curve.append(confirmed_equity)
 
         momentum = momentum_bps(self.history, self.cfg.lookback_sec)
@@ -1934,8 +2026,10 @@ class PaperSession:
     def _close_at_end(self, ticks_file: Any) -> None:
         if self.broker.position is None:
             return
+        prior_error = self.error
         for attempt in range(1, 4):
             action_record: Dict[str, Any] = {}
+            retry_safe = True
             try:
                 if (
                     self.last_context is not None
@@ -1967,10 +2061,15 @@ class PaperSession:
                     observe_book(final_book)
                 # Book any funding hour crossed since the last tick before the
                 # closing snapshot so cash and core equity move together.
+                retry_safe = False
+                self._check_paper_ledger()
                 self._apply_hourly_funding(final_book)
+                self._check_paper_ledger()
+                retry_safe = True
                 stress_mult = (
                     self.last_context.stress_mult if self.last_context is not None else 1.0
                 )
+                retry_safe = False
                 _snapshot(
                     self.engine,
                     self.broker,
@@ -1981,7 +2080,10 @@ class PaperSession:
                     self.cfg.horizon_days,
                     final_book.received_at,
                 )
+                self._check_paper_ledger(final_book)
+                retry_safe = True
                 exit_side = "short" if self.broker.position.side == "long" else "long"
+                retry_safe = False
                 code, decision = self.engine.handle(
                     "/evaluate",
                     {
@@ -2000,6 +2102,12 @@ class PaperSession:
                 )
                 if code != 200:
                     raise RuntimeError(f"end-of-run evaluation rejected: {decision}")
+                retry_safe = True
+                if self.pending_action is None or self.pending_action.get("kind") != "exit":
+                    self.pending_action = {
+                        "kind": "exit", "exit_reason": "END_OF_RUN",
+                        "decision_mid": final_book.mid, "decision_ts": final_book.received_at,
+                    }
                 decision_mid, stale_delay, outage_gap_bps = _exit_reference(
                     self.pending_action, final_book, self.cfg.stale_action_sec
                 )
@@ -2017,6 +2125,17 @@ class PaperSession:
                 }
                 if outage_gap_bps is not None:
                     action_record["outage_gap_bps"] = round(outage_gap_bps, 6)
+                retry_safe = False
+                self._record_execution_attempt(
+                    final_book, action_record, exit_side, "quantity", self.broker.position.qty,
+                    size_decimals, decision_mid, shutdown=True,
+                )
+                retry_safe = True
+                def before_shutdown_fill() -> None:
+                    nonlocal retry_safe
+                    self._require_execution_data(final_book, shutdown=True)
+                    retry_safe = False
+
                 remaining, trade, fill_info = _apply_exit(
                     self.engine,
                     self.broker,
@@ -2027,8 +2146,9 @@ class PaperSession:
                     self.cfg.fee_bps / 10_000.0,
                     "END_OF_RUN",
                     self.cfg.horizon_days,
-                    before_fill=lambda: self._require_execution_data(final_book, shutdown=True),
+                    before_fill=before_shutdown_fill,
                 )
+                self._check_paper_ledger()
                 if fill_info is not None:
                     action_record["levels_consumed"] = fill_info["levels_consumed"]
                     action_record["size_decimals"] = size_decimals
@@ -2043,10 +2163,9 @@ class PaperSession:
                         **(self.pending_action or {}),
                         "kind": "exit",
                         "exit_reason": "END_OF_RUN",
-                        "decision_mid": final_book.mid,
-                        "decision_ts": final_book.received_at,
                         "partial": True,
                     }
+                retry_safe = False
                 confirmed_equity, _ = _snapshot(
                     self.engine,
                     self.broker,
@@ -2057,6 +2176,7 @@ class PaperSession:
                     self.cfg.horizon_days,
                     final_book.received_at,
                 )
+                self._check_paper_ledger(final_book)
                 self.equity_curve.append(confirmed_equity)
                 self.tick_index += 1
                 self._record(
@@ -2077,8 +2197,9 @@ class PaperSession:
                     },
                 )
                 if remaining is None:
-                    self.error = None
+                    self.error = prior_error
                     return
+                retry_safe = True
                 if attempt < 3:
                     self.sleep(self.cfg.poll_sec)
                 else:
@@ -2100,17 +2221,20 @@ class PaperSession:
                 }
                 if action_record:
                     error_record["action"] = action_record
-                self._record(ticks_file, error_record)
                 self.error = f"end_of_run_close_failed: {exc}"
-                if attempt < 3:
+                if (not retry_safe or attempt >= 3) and not self.engine.core.fault_halted:
+                    try:
+                        code, payload = self.engine.mark_fault(
+                            "PAPER_SHUTDOWN_CLOSE_FAILED", now=self.clock()
+                        )
+                        if code != 200:
+                            self.error += f"; shutdown fault could not be recorded: {payload}"
+                    except Exception as fault_error:
+                        self.error += f"; shutdown fault could not be recorded: {fault_error}"
+                self._record(ticks_file, error_record)
+                if retry_safe and attempt < 3:
                     self.sleep(self.cfg.poll_sec)
                     continue
-                if self.broker.position is not None and not self.engine.core.fault_halted:
-                    code, payload = self.engine.mark_fault(
-                        "PAPER_SHUTDOWN_CLOSE_FAILED", now=self.clock()
-                    )
-                    if code != 200:
-                        self.error += f"; shutdown fault could not be recorded: {payload}"
                 return
 
 
@@ -2194,11 +2318,12 @@ def _run_paper_session_owned(
     audit_path = out_dir / "audit.jsonl"
     ticks_path = out_dir / "ticks.jsonl"
     summary_path = out_dir / "live_run_summary.json"
+    execution_path = out_dir / "execution.jsonl"
     if getattr(args, "clean", False):
-        for stale in (state_path, audit_path, ticks_path, summary_path, out_dir / "run.log"):
+        for stale in (state_path, audit_path, ticks_path, summary_path, execution_path, out_dir / "run.log"):
             if stale.exists():
                 stale.unlink()
-    if state_path.exists() or audit_path.exists() or ticks_path.exists():
+    if any(path.exists() for path in (state_path, audit_path, ticks_path, summary_path, execution_path, out_dir / "run.log")):
         raise FileExistsError(
             f"{out_dir} already contains a paper run; choose a fresh --out-dir"
         )
@@ -2365,11 +2490,9 @@ def _run_paper_session_with_client(
                 "partial exits retry on subsequent ticks"
             ),
             "funding_payments": (
-                "estimated from a fresh polled rate on a single crossed UTC "
-                "hour; long pays positive funding, short receives it. Missing, "
-                "stale, future or invalid context and multi-hour gaps with "
-                "exposure halt without advancing the funding cursor. Rates "
-                "are not verified as finalized settlement."
+                "Unresolved settlement with open exposure halts at a crossed UTC "
+                "hour without booking a cashflow or advancing the cursor; the "
+                "public runner does not obtain a finalized rate and settlement oracle."
             ),
             "broker_ledger": "independent cash ledger updated by paper fills, fees, funding, and injected drift",
             "stress_spread_model": "latest accepted spread divided by median of up to 60 accepted spreads; 1.0 when unavailable",
@@ -2457,6 +2580,7 @@ def _run_paper_session_with_client(
             "state": str(state_path),
             "audit": str(audit_path),
             "ticks": str(ticks_path),
+            "execution": str(out_dir / "execution.jsonl") if (out_dir / "execution.jsonl").exists() else None,
             "summary": str(summary_path),
         },
     }

@@ -75,6 +75,47 @@ class PaperCloseOutcomeTests(unittest.TestCase):
             self.session.trades[0]["net_pnl"], places=7,
         )
 
+    def test_shutdown_partial_keeps_preexisting_decision_reference(self):
+        self.session.pending_action = {
+            "kind": "exit", "exit_reason": "TEST", "decision_mid": 100.0,
+            "decision_ts": self.clock.now - 11.0,
+        }
+        self.client.mid = 90.0
+        self.client.bid_qty = self.initial_quantity * 0.6
+        def next_book(seconds):
+            self.clock.sleep(seconds)
+            self.client.mid = 89.0
+            self.client.bid_qty = 100.0
+        self.session.sleep = next_book
+        self.session._close_at_end(io.StringIO())
+        self.assertIsNone(self.session.error)
+        actions = [tick["action"] for tick in self.session.ticks if tick.get("end_of_run")]
+        self.assertEqual([action["decision_mid"] for action in actions], [100.0, 100.0])
+        self.assertGreater(actions[1]["stale_delay_sec"], actions[0]["stale_delay_sec"])
+        self.assertAlmostEqual(actions[1]["outage_gap_bps"], -1100.0)
+        self.assertEqual([fill["decision_mid"] for fill in self.session.trades[0]["exit_fills"]], [100.0, 100.0])
+
+    def test_shutdown_initial_reference_survives_partial_retry(self):
+        self.session.pending_action = None
+        self.client.mid = 90.0
+        self.client.bid_qty = self.initial_quantity * 0.6
+        def next_book(seconds):
+            self.clock.sleep(seconds)
+            self.client.mid = 89.0
+            self.client.bid_qty = 100.0
+        self.session.sleep = next_book
+        self.session._close_at_end(io.StringIO())
+        self.assertIsNone(self.session.error)
+        self.assertEqual([fill["decision_mid"] for fill in self.session.trades[0]["exit_fills"]], [90.0, 90.0])
+
+    def test_shutdown_evidence_failure_halts_without_filling_or_retrying(self):
+        with patch.object(self.session, "_record_execution_attempt", side_effect=OSError("disk full")) as record:
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(record.call_count, 1)
+        self.assertIn("disk full", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(self.session.broker.position.qty, self.initial_quantity)
+
     def test_fault_write_failure_is_reported_without_claiming_durable_halt(self):
         self.client.bid_qty = self.initial_quantity * 0.1
         with patch.object(self.engine, "mark_fault", return_value=(500, {"error": "injected"})):
@@ -83,6 +124,98 @@ class PaperCloseOutcomeTests(unittest.TestCase):
         self.assertIsNotNone(self.session.broker.position)
         self.assertFalse(self.engine.core.fault_halted)
         self.assertEqual(analyze_audit_log(self.engine.audit_path).fault_halts, 0)
+
+    def _assert_lost_close_response_stops(self, *, mid, depth_fraction):
+        self.client.mid = mid
+        self.client.bid_qty = self.initial_quantity * depth_fraction
+        actual_handle = self.engine.handle
+        closes = []
+
+        def lose_response(route, body, **kwargs):
+            result = actual_handle(route, body, **kwargs)
+            if route == "/fill" and body.get("is_close"):
+                closes.append(body["realized_pnl"])
+                raise ConnectionError("injected response loss after commit")
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=lose_response):
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(len(closes), 1)
+        self.assertIn("response loss", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertNotAlmostEqual(self.session.broker.cash, self.engine.core.sleeves["A"].equity)
+        self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 1)
+
+    def test_lost_response_after_profitable_close_is_not_retried(self):
+        self._assert_lost_close_response_stops(mid=101.0, depth_fraction=2.0)
+
+    def test_lost_response_after_losing_close_is_not_retried(self):
+        self._assert_lost_close_response_stops(mid=99.0, depth_fraction=2.0)
+
+    def test_lost_response_after_partial_close_is_not_retried(self):
+        self._assert_lost_close_response_stops(mid=101.0, depth_fraction=0.6)
+
+    def test_ambiguous_close_with_fault_write_failure_still_stops(self):
+        actual_handle = self.engine.handle
+        closes = []
+
+        def lose_response(route, body, **kwargs):
+            result = actual_handle(route, body, **kwargs)
+            if route == "/fill" and body.get("is_close"):
+                closes.append(body)
+                raise ConnectionError("lost response")
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=lose_response), patch.object(
+            self.engine, "mark_fault", return_value=(500, {"error": "disk failure"})
+        ):
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(len(closes), 1)
+        self.assertIn("shutdown fault could not be recorded", self.session.error)
+        self.assertFalse(self.engine.core.fault_halted)
+        self.assertIsNotNone(self.session.broker.position)
+
+    def test_lost_snapshot_response_stops_without_dispatching_close(self):
+        actual_handle = self.engine.handle
+        closes = []
+
+        def lose_response(route, body, **kwargs):
+            result = actual_handle(route, body, **kwargs)
+            if route == "/snapshot":
+                raise ConnectionError("lost snapshot response")
+            if route == "/fill" and body.get("is_close"):
+                closes.append(body)
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=lose_response):
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(closes, [])
+        self.assertIn("lost snapshot response", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 1)
+
+    def test_small_cash_mismatch_fails_even_below_general_tolerance(self):
+        self.session.broker.apply_drift(0.01)
+        self.assertFalse(self.engine.core.recon_mismatch)
+        with self.assertRaisesRegex(RuntimeError, "PAPER_LEDGER_MISMATCH"):
+            self.session._tick(io.StringIO())
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_finalization_reports_small_cash_mismatch(self):
+        self.session.broker.apply_drift(0.01)
+        self.session.cfg = replace(self.session.cfg, duration=0.0)
+        self.session.run()
+        self.assertIn("PAPER_LEDGER_MISMATCH", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+
+    def test_shutdown_ledger_mismatch_does_not_retry_or_close(self):
+        self.session.broker.apply_drift(0.01)
+        self.session._close_at_end(io.StringIO())
+        self.assertIn("PAPER_LEDGER_MISMATCH", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 1)
 
     def test_signal_finishes_current_tick_and_closes_exposure(self):
         request = StopRequest()

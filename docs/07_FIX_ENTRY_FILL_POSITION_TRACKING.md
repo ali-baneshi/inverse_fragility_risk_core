@@ -27,8 +27,7 @@ account were flat.
 
 ## Why It Is Serious
 
-The two survival invariants are the whole point of the engine, and both are
-computed from `active`:
+The engine computes two admission-time constraints from `active`:
 
 - `S_price = Cushion / V_portfolio >= min_s_price`
 - `S_struct = max(fault-domain exposure) / total_equity <= max_s_struct`
@@ -42,9 +41,11 @@ Concrete reproduction (sleeve equity 10000, floor 8000, cushion 2000,
    (below the 10-sigma floor), and the single BTC/binance/USDC bucket is 6000
    against a 3000 structural cap.
 
-So the engine could approve risk that breaches both invariants. In a crash,
-under-counted exposure can magnify losses and liquidation risk; these sizing
-checks do not guarantee bounded losses.
+So the engine could approve risk that breaches both constraints. They are not
+continuous invariants: fees, market moves, or changed equity after approval
+can breach them, and the core does not automatically reduce existing exposure.
+Under-counted exposure can magnify losses and liquidation risk; these checks
+do not guarantee bounded losses.
 
 The existing 5,000-step fuzzer did not catch it because it validated the core's
 decision against the core's *own* (stale) `positions + in_flight` view — a

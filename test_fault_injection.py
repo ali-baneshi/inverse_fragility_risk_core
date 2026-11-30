@@ -336,6 +336,7 @@ def _paper_config(tmp: str, **overrides: object) -> PaperConfig:
         "book_freshness_sec": 5.0,
         "context_stale_sec": 100.0,
         "out_dir": Path(tmp),
+        "allow_estimated_funding": True,
     }
     values.update(overrides)
     return PaperConfig(**values)  # type: ignore[arg-type]
@@ -486,6 +487,7 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
             book_freshness_sec=5.0,
             context_stale_sec=100.0,
             out_dir=Path(tmp),
+            allow_estimated_funding=True,
         ),
         Path(tmp) / "ticks.jsonl",
         clock=lambda: 3700.0,
@@ -559,6 +561,7 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
             book_freshness_sec=5.0,
             context_stale_sec=100.0,
             out_dir=Path(tmp),
+            allow_estimated_funding=True,
         ),
         Path(tmp) / "ticks.jsonl",
         clock=lambda: 3700.0,

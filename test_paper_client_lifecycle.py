@@ -74,6 +74,25 @@ class PaperClientLifecycleTests(unittest.TestCase):
         self.assertIn("funding", assumptions["broker_ledger"])
         self.assert_locks_released()
 
+    def test_summary_only_collision_preserves_evidence_without_request(self):
+        self.root.mkdir()
+        summary = self.root / "live_run_summary.json"
+        summary.write_bytes(b"previous run evidence\n")
+        client = TrackingClient()
+        with patch.object(client, "fetch_status", wraps=client.fetch_status) as status:
+            with self.assertRaises(FileExistsError):
+                self.run_with(client)
+        status.assert_not_called()
+        self.assertEqual(summary.read_bytes(), b"previous run evidence\n")
+
+    def test_explicit_clean_replaces_existing_summary(self):
+        self.root.mkdir()
+        summary = self.root / "live_run_summary.json"
+        summary.write_text("previous run evidence\n")
+        self.args.clean = True
+        self.run_with(TrackingClient())
+        self.assertIsNone(json.loads(summary.read_text())["run"]["error"])
+
     def test_failure_provenance_is_retained_in_ticks_and_summary(self):
         client = TrackingClient()
         client.http_failure_counts = {"http_status": 1, "invalid_json": 0, "transport": 0, "response_size": 0}

@@ -1144,10 +1144,12 @@ def test_sidecar_http_boundaries_fail_closed_without_bricking_forensics() -> Non
         report = analyze_audit_log(audit_path)
         assert report.chain_valid is True
         assert report.rejected_events >= 7
-        assert engine.core.recon_mismatch is False
+        assert engine.core.recon_mismatch is True
+        assert engine.core.fault_halted is True
         engine.close()
-        with SidecarEngine(state_path, audit_path):
-            pass
+        with SidecarEngine(state_path, audit_path) as reopened:
+            assert reopened.core.recon_mismatch is True
+            assert reopened.core.fault_halted is True
 
 
 def test_synthetic_book_fills_and_momentum() -> None:
@@ -1484,6 +1486,7 @@ def _paper_config(tmp: str, **overrides: object) -> PaperConfig:
         "book_freshness_sec": 5.0,
         "context_stale_sec": 100.0,
         "out_dir": Path(tmp),
+        "allow_estimated_funding": True,
     }
     values.update(overrides)
     return PaperConfig(**values)  # type: ignore[arg-type]

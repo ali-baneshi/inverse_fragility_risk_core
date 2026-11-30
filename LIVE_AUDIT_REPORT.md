@@ -31,9 +31,9 @@ The historical report associates v4–v8 respectively with frozen cores
 `v0.2.0`–`v0.2.4`; v1–v3 preceded the v0.2.0 freeze. The v8 compact results
 are in `reports/live_paper_summary.json`. Research results are in
 `reports/path_a_summary.json` and `docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`.
-Later observations and locally retained artifacts are indexed in
-`docs/audit_runs/INDEX.md`; `docs/PRODUCTION_READINESS_PLAN.md` records current
-blockers and verification status.
+Observations through 0011 are indexed in `docs/audit_runs/INDEX.md`; later raw
+artifacts are local and git-ignored. `docs/PRODUCTION_READINESS_PLAN.md`
+records current blockers and verification status.
 
 ## Modeling Assumptions
 

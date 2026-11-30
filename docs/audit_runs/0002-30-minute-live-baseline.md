@@ -6,22 +6,11 @@ On 2026-11-30 the public BTC paper runner loaded at commit `afa9ecd` ran from 05
 
 The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-baseline-HxRAWU`, with console output redirected to that directory. A separate process sampled process status, counts, and the latest tick approximately once per minute beginning at 05:20:30 UTC. The complete raw files remain locally in the git-ignored directory; they are not automatically retained or portable with the repository.
 
-## Verified observations
+## Findings and limits
 
-- All 900 tick records parsed, had contiguous sequence numbers, and reported no book-fetch errors, out-of-order books, context errors, or stale-context flags. Exchange timestamps advanced on every tick. Local receive time minus the venue timestamp ranged from 0.335 to 1.132 seconds; this comparison depends on both clocks and is not proof that a timestamp is truthful.
-- There were 1,052 public requests, zero recorded retries or reconnects, seven simulated entries, and seven completed simulated exits. One trade won. The runner ended flat with no session error. No UTC funding boundary occurred during the run.
-- Summing the seven rounded trade records produced gross PnL `2.50180825`, fees `20.98645338`, funding `0`, and net PnL `-18.48464515` USD. The independently summed audit fill cashflows were `-18.484645139729757`; broker cash finished at `9981.51535486`, with zero reported broker/core cash gap. Small differences reflect rounding of individual trade records.
-- All 930 audit records parsed; an independent event count found 900 snapshots, 14 evaluations, and 14 fills. `python3 forensics.py artifacts/readiness-baseline-HxRAWU/audit.jsonl` verified the hash chain. The runner's modification test reported detection at audit line 308. An unkeyed chain cannot authenticate the writer or detect a complete rewrite without a trusted external anchor.
-- Every one of the 14 fill ticks mixed pre-fill confirmed equity and unrealized PnL with post-fill broker cash or exposure. Entry discrepancies included the entry fee; exit discrepancies reflected the executed close. `ded98ed` changes subsequent runs to snapshot after simulated fills, with targeted entry, partial-exit, and full-exit regressions. This run predates that fix.
-- All seven reported exit quantities had more precision than a `0.00001` quantity step. The runner did not query or enforce the venue's quantity rules, so this observation alone does not independently establish the applicable rule or a valid exchange order.
+900 ticks, 930 audit events, seven completed trades, net −$18.48464515, and a flat final position with reported cash gap zero. Fourteen fill ticks mixed pre-fill and post-fill accounting; `ded98ed` changed subsequent snapshots. Recorded quantities were not checked against instrument precision. No funding boundary, partial fill, disconnection, or restart was observed.
 
-The raw audit and tick files were approximately 355 KiB and 770 KiB respectively for this half-hour. Retention and in-memory growth are unbounded; extrapolating those rates is illustrative only, not a measured long-run capacity estimate.
-
-## Boundaries and unresolved problems
-
-This calm session did not exercise reconnects, stale or future market data, an open position across an hourly funding boundary, partial exits, liquidation, a crash, or restart continuity. Its zero gap and successful audit do not prove realistic execution, funding accuracy, atomic broker recovery, venue-rule compliance, or bounded disk and memory use. The displayed-book fill assumption is not a guaranteed executable price. The tracked production plan remains incomplete and the runner remains unsuitable for unattended strict paper trading.
-
-The reviewed raw artifacts had these SHA-256 digests:
+The observation does not establish venue execution, unattended durability, or profitability. Hashes below describe locally retained, git-ignored evidence; an unkeyed hash does not authenticate its writer. The complete historical analysis, commands, and measurements remain in `git show 866b92b:docs/audit_runs/0002-30-minute-live-baseline.md`.
 
 | File | SHA-256 |
 | --- | --- |

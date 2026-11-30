@@ -90,6 +90,21 @@ class PaperFundingGuardTests(unittest.TestCase):
         self.session.last_context = replace(self.session.last_context, funding_hourly=float("inf"))
         self.assert_funding_failure(3600.0, "FUNDING_RATE_INVALID")
 
+    def test_strict_mode_halts_without_estimated_settlement(self):
+        self.session.cfg = replace(self.session.cfg, allow_estimated_funding=False)
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=-0.0002,
+        )
+        self.assert_funding_failure(3600.0, "FUNDING_SETTLEMENT_UNRESOLVED")
+        self.assertIsNotNone(self.session.broker.position)
+
+    def test_strict_mode_advances_an_unexposed_hour(self):
+        self.session.cfg = replace(self.session.cfg, allow_estimated_funding=False)
+        self.session.broker.position = None
+        self.assertEqual(self.session._apply_hourly_funding(self.boundary_book(3600.0)), 0.0)
+        self.assertEqual(self.session.last_funding_hour, 1)
+        self.assertFalse(self.engine.core.fault_halted)
+
     def test_context_outage_at_boundary_stops_session_with_open_position(self):
         self.clock.now = 3600.0
         self.session.last_context = replace(self.session.last_context, received_at=999.0)

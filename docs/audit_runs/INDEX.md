@@ -13,3 +13,14 @@
 | 0009 | 2026-11-30 | 30-minute-risk-arithmetic-observation | Public feed, risk sizing, and accounting | Reviewed; no funding exposure or restart, readiness blockers remain | `fix(risk): reject nonfinite price-risk calculations` |
 | 0010 | 2026-11-30 | 30-minute-survival-boundary-observation | Public feed, risk sizing, and accounting | Reviewed; no partial fills or restart, readiness blockers remain | `fix(risk): verify unrounded survival before reservation` |
 | 0011 | 2026-11-30 | 30-minute-book-integrity-observation | Public feed, book parsing, and accounting | Reviewed; old unbound checkpoint halts under current integrity rules, readiness blockers remain | `fix(paper): reject ambiguous public order book depth` |
+
+Latest subsequent local observation: `artifacts/readiness-evidence-DsiMdtE3`,
+runtime `3a2609e9a01cfc3a3be00104d8b9472f6dad729c`, 2026-11-30
+11:50:53.861418–12:20:54.748482 UTC; 901 ticks, 12 trades, net
+−$27.95330038, final flat and internally reconciled. Raw data and `analysis.md`
+are git-ignored, not portable evidence. SHA-256: audit
+`1c10803a50df4cfa3074c5a2ba8568c7cc2e322a194d83acf5ba49bc9159d7f6`, ticks
+`83cd28e9a05a2a57ee2d844110130701c45e4b4fd45da250daf665873676fdf1`, summary
+`3cf7d3d76b39370dcd7bccbbfbba6d62c68a00917a5fa6a6e896304312935d79`.
+Depth sizes were not retained; funding used pre-boundary inputs. No crash,
+partial fill, restart, or real order was observed.
