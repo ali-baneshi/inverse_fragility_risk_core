@@ -22,7 +22,7 @@ import uuid
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_DOWN, localcontext
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
@@ -135,6 +135,7 @@ class PaperFill:
     filled: bool
     partial: bool
     levels_consumed: int
+    _exact_qty: Optional[Decimal] = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -554,32 +555,27 @@ def simulate_market_fill(
         raise ValueError("order_side must be 'long' or 'short'")
     if not math.isfinite(desired_notional) or desired_notional <= 0.0:
         raise ValueError("desired_notional must be positive and finite")
-    remaining = desired_notional
-    qty = 0.0
-    cost = 0.0
-    consumed = 0
-    for price, size in levels:
-        if remaining <= 1e-9:
-            break
-        if not math.isfinite(price) or not math.isfinite(size) or price <= 0.0 or size <= 0.0:
-            continue
-        level_notional = price * size
-        take = min(remaining, level_notional)
-        qty += take / price
-        cost += take
-        remaining -= take
-        consumed += 1
-    if qty <= 1e-12:
-        return PaperFill(order_side, 0.0, 0.0, 0.0, False, False, consumed)
-    return PaperFill(
-        side=order_side,
-        price=cost / qty,
-        qty=qty,
-        notional=cost,
-        filled=True,
-        partial=remaining > 1e-6,
-        levels_consumed=consumed,
-    )
+    with localcontext() as context:
+        context.prec = 768
+        context.rounding = ROUND_DOWN
+        remaining = Decimal(str(desired_notional))
+        qty = Decimal(0)
+        cost = Decimal(0)
+        consumed = 0
+        for price, size in levels:
+            if remaining <= 0:
+                break
+            if not math.isfinite(price) or not math.isfinite(size) or price <= 0.0 or size <= 0.0:
+                continue
+            level_price = Decimal(str(price))
+            level_size = Decimal(str(size))
+            level_notional = level_price * level_size
+            take = min(remaining, level_notional)
+            qty += level_size if take == level_notional else take / level_price
+            cost += take
+            remaining -= take
+            consumed += 1
+        return _paper_fill_from_walk(order_side, qty, cost, remaining, consumed)
 
 
 def simulate_market_fill_by_qty(
@@ -597,31 +593,35 @@ def simulate_market_fill_by_qty(
         raise ValueError("order_side must be 'long' or 'short'")
     if not math.isfinite(target_qty) or target_qty <= 0.0:
         raise ValueError("target_qty must be positive and finite")
-    remaining = target_qty
-    qty = 0.0
-    cost = 0.0
-    consumed = 0
-    for price, size in levels:
-        if remaining <= 1e-12:
-            break
-        if not math.isfinite(price) or not math.isfinite(size) or price <= 0.0 or size <= 0.0:
-            continue
-        take = min(remaining, size)
-        qty += take
-        cost += take * price
-        remaining -= take
-        consumed += 1
-    if qty <= 1e-12:
-        return PaperFill(order_side, 0.0, 0.0, 0.0, False, False, consumed)
-    return PaperFill(
-        side=order_side,
-        price=cost / qty,
-        qty=qty,
-        notional=cost,
-        filled=True,
-        partial=remaining > 1e-12,
-        levels_consumed=consumed,
-    )
+    with localcontext() as context:
+        context.prec = 768
+        context.rounding = ROUND_DOWN
+        remaining = Decimal(str(target_qty))
+        qty = Decimal(0)
+        cost = Decimal(0)
+        consumed = 0
+        for price, size in levels:
+            if remaining <= 0:
+                break
+            if not math.isfinite(price) or not math.isfinite(size) or price <= 0.0 or size <= 0.0:
+                continue
+            take = min(remaining, Decimal(str(size)))
+            qty += take
+            cost += take * Decimal(str(price))
+            remaining -= take
+            consumed += 1
+        return _paper_fill_from_walk(order_side, qty, cost, remaining, consumed)
+
+
+def _paper_fill_from_walk(
+    side: str, qty: Decimal, cost: Decimal, remaining: Decimal, consumed: int
+) -> PaperFill:
+    if qty <= 0:
+        return PaperFill(side, 0.0, 0.0, 0.0, False, False, consumed)
+    price_float, qty_float, cost_float = float(cost / qty), float(qty), float(cost)
+    if not all(math.isfinite(value) and value > 0 for value in (price_float, qty_float, cost_float)):
+        raise ValueError("paper fill cannot be represented as finite positive floats")
+    return PaperFill(side, price_float, qty_float, cost_float, True, remaining > 0, consumed, qty)
 
 
 def _quantize_paper_fill(
@@ -632,7 +632,13 @@ def _quantize_paper_fill(
     if not fill.filled:
         return fill
     step = Decimal(1).scaleb(-size_decimals)
-    quantity = float(Decimal(str(fill.qty)).quantize(step, rounding=ROUND_DOWN))
+    with localcontext() as context:
+        context.prec = 768
+        exact_qty = fill._exact_qty if fill._exact_qty is not None else Decimal(str(fill.qty))
+        quantized = exact_qty.quantize(step, rounding=ROUND_DOWN)
+    quantity = float(quantized)
+    if not math.isfinite(quantity) or Decimal(str(quantity)) != quantized:
+        raise ValueError("quantized paper quantity cannot be represented safely")
     if quantity <= 0.0:
         return PaperFill(fill.side, 0.0, 0.0, 0.0, False, True, 0)
     rounded = simulate_market_fill_by_qty(levels, fill.side, quantity)

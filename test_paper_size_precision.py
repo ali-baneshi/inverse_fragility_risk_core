@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from hyperliquid_paper import (
-    HyperliquidPublicClient, PaperBroker, PaperSession, _apply_entry, _quantize_paper_fill,
+    HyperliquidPublicClient, PaperBroker, PaperFill, PaperSession, _apply_entry, _quantize_paper_fill,
     simulate_market_fill, simulate_market_fill_by_qty,
 )
 from sidecar import SidecarEngine
@@ -18,6 +18,37 @@ from test_paper_tick_accounting import DepthClient
 
 
 class PaperSizePrecisionTests(unittest.TestCase):
+    def test_multilevel_full_lot_is_not_lost_to_float_accumulation(self):
+        levels = ((100.0, 0.01096), (102.0, 0.03079))
+        for original in (simulate_market_fill_by_qty(levels, "long", 0.03079),
+                         simulate_market_fill(levels, "long", 3.11866)):
+            with self.subTest(original=original):
+                rounded = _quantize_paper_fill(levels, original, 5)
+                self.assertEqual(rounded.qty, 0.03079)
+                self.assertFalse(rounded.partial)
+                self.assertEqual(rounded.levels_consumed, 2)
+                self.assertAlmostEqual(rounded.notional, 3.11866)
+
+    def test_insufficient_depth_and_budget_never_round_up(self):
+        levels = ((100.0, 0.01096), (102.0, 0.0198299))
+        original = simulate_market_fill_by_qty(levels, "short", 0.03079)
+        rounded = _quantize_paper_fill(levels, original, 5)
+        self.assertTrue(rounded.partial)
+        self.assertEqual(rounded.qty, 0.03078)
+        self.assertLessEqual(Decimal(str(rounded.qty)),
+                             sum(Decimal(str(size)) for _, size in levels))
+        budget = 3.0789999999999997
+        levels = ((100.0, 1.0),)
+        rounded = _quantize_paper_fill(levels, simulate_market_fill(levels, "long", budget), 5)
+        self.assertEqual(rounded.qty, 0.03078)
+        self.assertLessEqual(Decimal(str(rounded.qty)) * Decimal("100"), Decimal(str(budget)))
+
+    def test_unrepresentable_quantized_quantity_fails_closed(self):
+        exact = Decimal("9007199254740992.1")
+        original = PaperFill("long", 1.0, float(exact), float(exact), True, False, 1, exact)
+        with self.assertRaisesRegex(ValueError, "cannot be represented safely"):
+            _quantize_paper_fill(((1.0, 1e17),), original, 1)
+
     def test_entry_rounds_down_then_reprices_across_book(self):
         levels = ((59600.0, 0.02), (59601.0, 1.0))
         original = simulate_market_fill(levels, "long", 3000.0)
