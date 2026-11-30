@@ -1,8 +1,8 @@
 # 03 — Empirical Experiments & Simulation Findings
 
-Every architectural claim in this repository was tested numerically—and several intuitive assumptions were revised or rejected when the numbers contradicted them. Below is the complete record of the empirical studies conducted during development.
+These historical experiments record selected development observations, not proof of every architectural claim or of present production readiness. Their figures, model choices, and interpretations apply to the described historical code and data, not automatically to the current implementation or future markets.
 
-> **Executable vs. historical.** Experiments 3, 11, 12, 13, 14, 15, 16, and 17 are reproducible from this repository: `pipeline_demo.py` runs the closed-loop out-of-sample replay, `hyperliquid_paper.py` runs the live public-data paper sessions, and `research/strategy_research.py` runs the Path A real-data study against a freshly fetched `research/data/` snapshot (`python3 research/fetch_public_data.py --clean`). Raw datasets and live logs are git-ignored; only the compact dated summaries under `reports/` are tracked. Experiments 1, 2, and 4–10 are historical design-study summaries. Their numbers are retained as design rationale, but the Monte Carlo harnesses that produced them are not part of this repository. Treat those tables as context, not as evidence you can rerun from the current tree. The verification suites in `run_all.py` cover the implemented invariants and failure paths directly.
+> **Executable vs. historical.** `pipeline_demo.py`, `hyperliquid_paper.py`, and `research/strategy_research.py` can run analogous experiments, but changed code and market data do not reproduce historical results automatically. The Monte Carlo harnesses behind Experiments 1, 2, and 4–10 are not included. Some historical raw data and logs were purged, limiting independent verification. Tests cover selected invariants and failure paths, not every claim or market condition. Current limitations and subsequent observations are in `docs/PRODUCTION_READINESS_PLAN.md` and `docs/audit_runs/`.
 
 ---
 
@@ -33,7 +33,7 @@ Starting equity: `$10,000`. Comparing a fair fixed exposure (`0.6x`), `Two-Numbe
 | Torture Test | Fragile / Shared Baseline | Hardened Isolated Model | Takeaway |
 | :--- | :--- | :--- | :--- |
 | **1. Short-Vol Tail Bomb** (97.5% `+1.5%`, 2.5% `-45%`) | `2x` naive: `$6` final, `85.5%` ruin (`<$1k`) | `vol_floor=4%`: `$11,874` final, **`0.0%` ruin** *(still `60.8%` med DD)* | Agnostic models cannot foresee a `-45%` hidden cliff from calm vol; survival requires no leverage + `vol_floor` + small isolated sleeve. |
-| **2. FTX Exchange Collapse** (100% loss on Venue A @ t=150) | Single venue (`100%`): **`$0`** (`100%` DD) | Bulkhead (`30%` max/venue): **`$18,253`** (`38.6%` DD) | Structural bulkheads turn extinction events into recoverable setbacks. |
+| **2. FTX Exchange Collapse** (100% loss on Venue A @ t=150) | Single venue (`100%`): **`$0`** (`100%` DD) | Bulkhead (`30%` max/venue): **`$18,253`** (`38.6%` DD) | In this historical model, the bulkhead reduced the loss from one venue's collapse. |
 | **3. Multi-Strategy** (A Healthy, B Dies @ t=50) | Shared single Floor: `$10,107` (`32.6%` DD) | **Isolated Per-Strategy Floors:** **`$48,335`** (`20.6%` DD) | **Fractal isolation acts as free Darwinian allocation**—dying sleeve drops into 5% Canary while healthy sleeve compounds undisturbed. |
 
 ---
@@ -52,7 +52,7 @@ Implemented in `pipeline_demo.py`. `xray.py` inspects backtest returns + user's 
 
 The protected replay feeds `RiskCore` only the previous step's completed return. An earlier revision passed the current step's return into `on_snapshot` before trading it, which inflated the volatility estimate and over-tightened the protected Honest Trend result (`$27,872`). The corrected run is `$64,578`; the raw unprotected result is unchanged.
 
-The deployment bridge uses `max_s_struct=0.90` for these single-strategy demonstrations so the price-survival constraint is visible. That is a demo-specific setting, not the recommended multi-asset or multi-venue structural cap; production portfolios should use the default `0.30` unless the fault-domain inventory justifies otherwise.
+The deployment bridge used `max_s_struct=0.90` for these single-strategy demonstrations so the price-survival constraint was visible. The current default `0.30` is a configuration value, not a validated safety recommendation or approval for live use.
 
 ---
 
@@ -221,7 +221,7 @@ The probe was the same 5-minute momentum signal used in Experiment 11: enter whe
 
 **Date:** 2026-11-27, 16:38:31–16:53:31 local time (13:08:31–13:23:31 UTC).
 **Data:** Public, unauthenticated Hyperliquid `info` endpoint. 130 closed daily candles seeded volatility through `/seed_returns`; the live L2 book was polled every 2 seconds; funding and open interest were refreshed every 10 seconds.
-**Execution model:** Displayed-L2 VWAP on the tick after the decision, 5 bps taker fee per side, long entry and short exit at asks, short entry and long exit at bids. Exits walk by target quantity; partial exits stay pending across ticks. An independent paper-broker cash ledger supplies confirmed equity. Normal exits measure slippage against the decision-tick mid; only exits delayed past `stale_action_sec` refresh to the current book. No mid-price fills. No private keys or real orders.
+**Execution model:** Displayed-L2 VWAP on the tick after the decision, 5 bps taker fee per side, long entry and short exit at asks, short entry and long exit at bids. Exits walk by target quantity; partial exits stay pending across ticks. An independent paper-broker cash ledger supplies confirmed equity. Normal exits measure slippage against the decision-tick mid. The current runner also preserves that original reference for delayed exits while filling against the current book; see the current operations guide for its behavior. No mid-price fills. No private keys or real orders.
 
 The probe was the same 5-minute momentum signal used in Experiments 11 and 12: enter when the move exceeds `2 * fee_bps + spread_bps`. It is a plumbing exercise, not a claimed edge.
 

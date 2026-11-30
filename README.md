@@ -95,7 +95,7 @@ Each sidecar holds exclusive advisory locks for its state and audit files. Compe
 
 **Authentication & role separation.** With authentication enabled, every route, including `/health`, requires an `Authorization: Bearer <token>` header, compared in constant time (`hmac.compare_digest`). Two distinct tokens are mandatory: the **operator token** gates the control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and the **trader token** gates the data plane (`/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`); either token can read `/health`. Authentication is checked before the body is parsed. Tokens come from `--operator-token`/`--trader-token` or `RISK_OPERATOR_TOKEN`/`RISK_TRADER_TOKEN`. The server refuses to bind outside loopback (`127.0.0.1`, `::1`, `localhost`) without authentication and prints a TLS/reverse-proxy warning for any non-loopback bind. For throwaway local testing only, `--allow-insecure-local-dev` disables auth and is rejected on non-loopback hosts.
 
-### 4. Wrap Any Existing Bot in 1 Line (`adapter_example.py`)
+### 4. Example Exchange Adapter (`adapter_example.py`)
 ```python
 from adapter_example import GuardedExchange
 safe_ex = GuardedExchange(raw_exchange, risk_core, strategy_id="trend_A", venue="binance", collateral="USDT")
@@ -107,19 +107,19 @@ python3 reference_bot.py
 python3 pipeline_demo.py
 ```
 
-### 5b. Path A — Real-Data Structural-Edge Research (Offline, Reproducible)
+### 5b. Path A — Real-Data Structural-Edge Research
 ```bash
-python3 research/fetch_public_data.py --clean    # fresh public snapshot + SHA-256 manifest
-python3 research/strategy_research.py --clean    # 5-stage study on real Hyperliquid data
+python3 research/fetch_public_data.py            # fetches and overwrites public snapshot files
+python3 research/strategy_research.py            # 5-stage study on the saved snapshot
 ```
-`research/` consumes the core through the `SidecarEngine` contract. Raw datasets are git-ignored; the compact, dated summary in `reports/path_a_summary.json` describes a historical run against an earlier core, not the present working tree. In that run, no trend candidate passed the in-sample gates and the carry candidate that passed produced zero holdout trades. `research/test_research.py` runs the harness twice on a deterministic synthetic fixture, so `run_all.py` stays offline with no committed data files.
+`research/` calls the checked-out `SidecarEngine` in-process, not over HTTP. Fetching overwrites the named snapshot files and the study replaces its named state and audit outputs; the optional `--clean` deletes additional matching files. Preserve needed evidence first. Default raw datasets are git-ignored; the compact, dated summary in `reports/path_a_summary.json` describes a historical run against an earlier core, not the present working tree. In that run, no trend candidate passed the in-sample gates and the carry candidate that passed produced zero holdout trades. `research/test_research.py` runs the harness twice on a deterministic synthetic fixture, so `run_all.py` stays offline with no committed data files.
 
 ### 6. Live Public-Data Paper Session (Read-Only, No Keys)
 ```bash
 python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/paper_001
 python3 forensics.py artifacts/paper_001/audit.jsonl
 ```
-Raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, and any redirected console log) are git-ignored and remain in the selected output directory. The runner requires a fresh directory unless `--clean` explicitly deletes its prior raw artifacts; it cannot resume a run. The tracked `reports/live_paper_summary.json` is historical evidence, not an automatically updated report.
+Raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, and any redirected console log) remain in the selected output directory. The shown `artifacts/` path is git-ignored; arbitrary selected paths may not be. The runner requires a fresh directory unless `--clean` explicitly deletes its prior raw artifacts; it cannot resume a run. The tracked `reports/live_paper_summary.json` is historical evidence, not an automatically updated report.
 `hyperliquid_paper.py` polls the public Hyperliquid `info` endpoint and passes simulated decisions through `SidecarEngine` and `RiskCore`. Simulated fills walk displayed depth on a later tick and charge a configured taker fee. Exit slippage uses the original decision-mid reference even after a stale delay; partial-exit retries reset their reference. The broker cash ledger is independent of the core, but is not atomically persisted with it. Funding is approximated using a polled rate, not a finalized exchange settlement. Books with future, excessively old, backward, or frozen timestamps are rejected, subject to the local and venue clocks being trustworthy. Quantity precision, liquidation, and long-run resource bounds are not enforced. No private keys or real orders are used. The momentum probe exercises the plumbing, not a claimed edge; neither a short run nor a zero ledger gap demonstrates realistic execution or profitability.
 
 ---

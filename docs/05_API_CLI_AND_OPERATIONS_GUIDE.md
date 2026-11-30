@@ -1,6 +1,6 @@
 # 05 — API, CLI, Sidecar & Operations Reference
 
-All Python modules in this repository use **Python 3.10+ standard library only (zero external dependencies)**.
+The Python modules use the Python 3.10+ standard library. State-file ownership uses POSIX `fcntl`; public HTTPS also requires working system CA trust and network access. Solidity tests require Foundry separately.
 
 ---
 
@@ -12,7 +12,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `risk_core.py` | Core Ex-Ante survival engine (`RiskCore`, `RiskConfig`, `TradeIntent`, `Position`, `Decision`) | In-Flight Core |
 | `market_stress.py` | Optional Crypto Powder-Keg adapter (`CryptoMarketTelemetry` -> `market_stress_mult`) | In-Flight Optional |
 | `sidecar.py` | Thread-safe HTTP Sidecar with atomic state persistence & SHA-256 hash-chained `audit.jsonl` | In-Flight Process Isolation |
-| `adapter_example.py` | 1-line drop-in `GuardedExchange` middleware wrapper for CCXT-style bots | Integration |
+| `adapter_example.py` | Example `GuardedExchange` wrapper for a CCXT-style adapter; it is not a production integration guarantee | Integration |
 | `cli.py` | Language-agnostic CLI (`xray`, `init`, `eval`, `forensics`) | CLI |
 | `forensics.py` | Post-Flight audit analyzer & SHA-256 tamper detector (`analyze_audit_log`) | Post-Flight |
 | `ExAnteRiskGuard.sol` | Minimal Solidity reference blueprint for Off-Chain Alpha + On-Chain Survival Guard | On-Chain Blueprint |
@@ -26,7 +26,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `test_fault_injection.py` | Deterministic offline drills for cap binding, reconciliation drift, Canary probation, stale actions, frozen books, and tamper detection | Verification |
 | `test_hygiene.py` | Repo-bloat & partial doc-drift gate: no tracked file > 250 KiB, no raw logs, no absolute paths, tracked tree < 1,200,000 bytes, suite count matches docs | Verification |
 | `research/` | Path A real-data research harness (`fetch_public_data.py`, `strategy_research.py`, `test_research.py`); raw data git-ignored | Research |
-| `reports/` | Compact, dated, verified run summaries (no raw logs/data) | Evidence |
+| `reports/` | Compact historical summaries, not automatically updated by new runs | Evidence |
 | `run_all.py` | Single-command CI runner executing all 11 verification suites | Verification |
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |

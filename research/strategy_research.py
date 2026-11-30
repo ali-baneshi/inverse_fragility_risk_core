@@ -4,7 +4,7 @@ Stage 1  Causal hypotheses are fixed in ``HYPOTHESES`` before any parameter run.
 Stage 2  Chronological 70/30 split; every IS trial counts toward ``M``.
 Stage 3  Plateau, 2x friction, sibling-asset transfer, top-3 removal (IS only).
 Stage 4  IS-only X-Ray + deployment plan; one-shot holdout X-Ray diagnostic.
-Stage 5  Holdout replay through the frozen RiskCore v0.2.4 / SidecarEngine /
+Stage 5  Holdout replay through the checked-out RiskCore / SidecarEngine /
          Forensics stack, raw vs protected, plus an isolated dual-sleeve run.
 
 Everything runs offline from ``research/data`` (see ``fetch_public_data.py``).

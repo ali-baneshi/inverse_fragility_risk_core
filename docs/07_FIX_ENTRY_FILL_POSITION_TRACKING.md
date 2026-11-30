@@ -42,8 +42,9 @@ Concrete reproduction (sleeve equity 10000, floor 8000, cushion 2000,
    (below the 10-sigma floor), and the single BTC/binance/USDC bucket is 6000
    against a 3000 structural cap.
 
-So the engine could approve risk that breaches both invariants. In a crash this
-is the difference between a bounded loss and a forced-liquidation cascade.
+So the engine could approve risk that breaches both invariants. In a crash,
+under-counted exposure can magnify losses and liquidation risk; these sizing
+checks do not guarantee bounded losses.
 
 The existing 5,000-step fuzzer did not catch it because it validated the core's
 decision against the core's *own* (stale) `positions + in_flight` view — a

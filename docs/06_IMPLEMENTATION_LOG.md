@@ -1,6 +1,6 @@
 # 06 — Dated Implementation and Audit Log
 
-This log records the work performed on the repository in chronological order. Each entry states the date and time, the action taken, the commands or checks used, the observed result, and the next step. Times are recorded in the environment timezone (`Asia/Tehran`, UTC+03:30) and UTC. Entries are appended after the work occurs; earlier entries are not rewritten to make later results look better.
+This log records historical work in chronological order, not the current operational specification or a claim that earlier findings and readiness assessments remain valid. Consult `docs/PRODUCTION_READINESS_PLAN.md`, the current operations guide, and later audit reports for the present boundaries. Times are recorded in the environment timezone (`Asia/Tehran`, UTC+03:30) and UTC. Earlier entries are not rewritten to make later results look better.
 
 ## 1. Baseline and Phase 1/2 Verification
 

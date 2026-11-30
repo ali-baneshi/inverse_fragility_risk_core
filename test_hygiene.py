@@ -57,7 +57,7 @@ def run_hygiene_tests() -> None:
             if _ABS_MARKERS[0] in text or _ABS_MARKERS[1] in text:
                 problems.append(f"absolute local path leaked into {rel}")
     if total >= MAX_TOTAL_BYTES:
-        problems.append(f"tracked working-tree size {total} bytes >= 1 MB")
+        problems.append(f"tracked working-tree size {total} bytes >= {MAX_TOTAL_BYTES} bytes")
 
     import run_all
 
