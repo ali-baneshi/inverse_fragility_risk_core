@@ -28,6 +28,8 @@ A fifth 1,800.556-second observation at `d9dea4a` exited zero, but did not exerc
 
 A sixth 1,800.843-second observation at `3a74324` exited zero without an injected I/O failure. Its reconciliation and limitations are recorded in `docs/audit_runs/0007-30-minute-io-latch-observation.md`; it predates later risk fixes and does not complete the soak milestone.
 
+A seventh 1,800.212-second observation at `aaa9abe` exited zero and confirmed corrected single-fill exit counts. Its reconciliation and limitations are recorded in `docs/audit_runs/0008-30-minute-exit-count-observation.md`; it predates later risk fixes and does not complete the soak milestone.
+
 A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
 
 ## Ten-minute review: 2026-11-30
