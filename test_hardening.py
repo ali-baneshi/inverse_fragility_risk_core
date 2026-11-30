@@ -1239,7 +1239,8 @@ def test_paper_entry_exit_accounting() -> None:
         assert fill_info is not None and fill_info["levels_consumed"] == 1
         assert trade["gross_pnl"] > 0.0
         assert trade["fees"] > 0.0
-        assert trade["partial_exit_fills"] == 1
+        assert trade["exit_fill_count"] == 1
+        assert trade["partial_exit_fill_count"] == 0
         assert trade["entry_levels_consumed"] == 1
         assert trade["exit_levels_consumed"] == 1
         assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
@@ -1349,7 +1350,8 @@ def test_paper_thin_book_partial_exit_retries_across_ticks() -> None:
         )
         assert remaining is None and broker.position is None
         assert trade is not None
-        assert trade["partial_exit_fills"] == 2
+        assert trade["exit_fill_count"] == 2
+        assert trade["partial_exit_fill_count"] == 1
         assert trade["exit_levels_consumed"] == 2
         assert abs(trade["exit_notional"] - (3.0 * 101.0 + 7.0 * 101.0)) < 1e-9
         assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
@@ -1735,7 +1737,8 @@ def test_paper_end_of_run_retries_thin_book_partial() -> None:
         assert session.error is None
         assert session.broker.position is None
         assert len(session.trades) == 1
-        assert session.trades[0]["partial_exit_fills"] == 2
+        assert session.trades[0]["exit_fill_count"] == 2
+        assert session.trades[0]["partial_exit_fill_count"] == 1
         assert [tick.get("end_of_run") for tick in session.ticks] == [True, True]
 
         report = analyze_audit_log(Path(tmp) / "audit.jsonl")
@@ -3441,7 +3444,8 @@ def test_paper_partial_exit_final_fill_reports_full_trade_raw_return() -> None:
             engine, broker, deep_book, deep_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None and trade is not None
-        assert trade["partial_exit_fills"] == 2
+        assert trade["exit_fill_count"] == 2
+        assert trade["partial_exit_fill_count"] == 1
 
         with open(Path(tmp) / "audit.jsonl", "r", encoding="utf-8") as handle:
             fills = [json.loads(line) for line in handle if line.strip()]

@@ -996,7 +996,8 @@ def _apply_exit(
         "net_pnl": round(total_net, 8),
         "return_pct": round(total_net / max(position.initial_notional, 1e-12) * 100.0, 6),
         "exit_reason": reason,
-        "partial_exit_fills": position.exit_fills,
+        "exit_fill_count": position.exit_fills,
+        "partial_exit_fill_count": position.exit_fills - 1,
         "entry_levels_consumed": position.entry_levels_consumed,
         "exit_levels_consumed": position.exit_levels_consumed,
     }

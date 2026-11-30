@@ -67,6 +67,9 @@ class PaperCloseOutcomeTests(unittest.TestCase):
         self.assertEqual(len(closes), 2)
         self.assertTrue(closes[0]["action"]["partial"])
         self.assertFalse(closes[1]["action"]["partial"])
+        self.assertEqual(self.session.trades[0]["exit_fill_count"], 2)
+        self.assertEqual(self.session.trades[0]["partial_exit_fill_count"], 1)
+        self.assertNotIn("partial_exit_fills", self.session.trades[0])
         self.assertAlmostEqual(
             self.session.broker.cash - 10000.0,
             self.session.trades[0]["net_pnl"], places=7,
@@ -97,6 +100,8 @@ class PaperCloseOutcomeTests(unittest.TestCase):
         self.assertLess(self.session.ended_at - self.session.started_at, 1.0)
         self.assertIsNone(self.session.broker.position)
         self.assertEqual(len(self.session.trades), 1)
+        self.assertEqual(self.session.trades[0]["exit_fill_count"], 1)
+        self.assertEqual(self.session.trades[0]["partial_exit_fill_count"], 0)
         self.assertTrue(analyze_audit_log(self.engine.audit_path).chain_valid)
 
     def test_signal_with_insufficient_depth_fails_and_preserves_exposure(self):
