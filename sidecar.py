@@ -441,13 +441,17 @@ class SidecarEngine:
                 now = float(now)
                 if not math.isfinite(now):
                     raise ValueError("server clock must be finite")
-            except (TypeError, ValueError, OverflowError, OSError):
+            except Exception as exc:
+                error = f"invalid server clock: {type(exc).__name__}: {exc}"
                 if route in ("/snapshot", "/fill", "/capital_flow"):
-                    return self._reject(
-                        route[1:] + "_rejected", {"error": "invalid server clock"},
+                    code, response = self._reject(
+                        route[1:] + "_rejected", {"error": error},
                         fail_closed=True,
                     )
-                return 400, {"error": "invalid server clock"}
+                    if code == 500:
+                        response["error"] = f"{error}; {response['error']}"
+                    return code, response
+                return 400, {"error": error}
             return self._handle_locked(route, body, now)
 
     def _handle_locked(

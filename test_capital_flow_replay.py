@@ -197,8 +197,6 @@ class CapitalFlowReplayTests(unittest.TestCase):
         self.assertEqual(self.engine.core.capital_flow_streams["bank"]["sequence"], 1)
 
     def test_invalid_streams_and_untrusted_unsequenced_calls_are_rejected(self):
-        with self.assertRaises(TypeError):
-            self.engine.core.record_capital_flow("A", 1000.0)
         self.assertEqual(self.engine.handle("/capital_flow", self.flow, now=3.0)[0], 200)
         state = json.loads(self.engine.core.dump_state())
         for key, value in (("sequence", True), ("sequence", 0), ("strategy_id", "missing"),
@@ -216,6 +214,23 @@ class CapitalFlowReplayTests(unittest.TestCase):
         unverified["unverified_capital_history"] = True
         with self.assertRaises(ValueError):
             RiskCore.load_state(json.dumps(unverified))
+
+    def test_missing_direct_arguments_fault_and_gate_after_reload(self):
+        baseline = self.engine.core.dump_state()
+        for args in ((), ("A",), ("A", -100.0), ("A", -100.0, False),
+                     ("A", -100.0, False, "bank"),
+                     ("A", -100.0, False, "bank", 1)):
+            with self.subTest(args=args):
+                core = RiskCore.load_state(baseline)
+                with self.assertRaises(ValueError):
+                    core.record_capital_flow(*args)
+                expected = json.loads(baseline)
+                expected.update(fault_halted=True, fault_reason="INVALID_CAPITAL_FLOW", recon_mismatch=True)
+                self.assertEqual(json.loads(core.dump_state()), expected)
+                core = RiskCore.load_state(core.dump_state())
+                core.on_snapshot(3.0, 10000.0, [])
+                decision = core.evaluate(TradeIntent("A", "BTC", "v", "USDC", "long", 3000.0), 4.0)
+                self.assertEqual(decision.reason, "FAULT_HALT_OPERATOR_RESET_REQUIRED")
 
     def test_capital_producer_count_is_bounded(self):
         core = self.engine.core

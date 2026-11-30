@@ -45,7 +45,7 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         intent = {"strategy_id": "A", "asset": "BTC", "venue": "venue",
                   "collateral": "USDC", "side": "long", "desired_notional": 100.0}
         for route in ("/snapshot", "/fill", "/capital_flow"):
-            for invalid_clock in (True, float("nan"), float("inf"), 10**400, OSError, OverflowError):
+            for invalid_clock in (True, float("nan"), float("inf"), 10**400, OSError, OverflowError, RuntimeError):
                 with self.subTest(route=route, invalid_clock=str(invalid_clock)):
                     with tempfile.TemporaryDirectory() as temporary:
                         state, audit = Path(temporary) / "state", Path(temporary) / "audit"
@@ -71,6 +71,9 @@ class SidecarIOIntegrityTests(unittest.TestCase):
                             else:
                                 code, response = engine.handle(route, {}, now=invalid_clock)
                             self.assertEqual(code, 400, response)
+                            self.assertIn("invalid server clock", response["error"])
+                            if isinstance(invalid_clock, type):
+                                self.assertIn(f"{invalid_clock.__name__}: clock failed", response["error"])
                             self.assertTrue(engine.core.fault_halted)
                             self.assertEqual(engine.handle("/evaluate", {"intent": intent}, now=1001.0)[1]["reason"],
                                              "FAULT_HALT_OPERATOR_RESET_REQUIRED")
@@ -83,17 +86,26 @@ class SidecarIOIntegrityTests(unittest.TestCase):
                                              "FAULT_HALT_OPERATOR_RESET_REQUIRED")
                         records = [json.loads(line) for line in audit.read_text().splitlines()]
                         self.assertEqual(sum(record["event"] == route[1:] + "_rejected" for record in records), 1)
+                        if isinstance(invalid_clock, type):
+                            rejected = next(record for record in records if record["event"] == route[1:] + "_rejected")
+                            self.assertIn(f"{invalid_clock.__name__}: clock failed", rejected["error"])
                         self.assertTrue(analyze_audit_log(audit).chain_valid)
 
     def test_persistent_clock_failure_latches_integrity_when_audit_cannot_timestamp(self):
         def failed_clock():
-            raise OSError("clock failed")
+            raise RuntimeError("clock failed")
 
         self.engine.clock = failed_clock
         code, payload = self.engine.handle("/snapshot", {})
         self.assertEqual(code, 500, payload)
+        self.assertIn("RuntimeError: clock failed", payload["error"])
+        self.assertIn("reject audit failed", payload["error"])
         self.assertEqual(self.engine.startup_integrity_halt, "RUNTIME_IO_FAILURE")
         self.assertTrue(self.engine.core.fault_halted)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.assertFalse(self.engine.core.fault_halted)
+        self.assertIsNone(self.engine.core.last_snapshot_ts)
 
     def assert_integrity_halt_blocks_mutations(self):
         code, health = self.engine.handle("/health", {}, now=1004.0)

@@ -464,8 +464,9 @@ class RiskCore:
         self._sync_total_equity()
 
     def record_capital_flow(
-        self, strategy_id: str, delta_amount: float, is_vault_sweep: bool,
-        producer: str, sequence: int, timestamp: float,
+        self, strategy_id: Optional[str] = None, delta_amount: Optional[float] = None,
+        is_vault_sweep: Optional[bool] = None, producer: Optional[str] = None,
+        sequence: Optional[int] = None, timestamp: Optional[float] = None,
     ) -> bool:
         try:
             strategy_id = _require_text(strategy_id, "strategy_id")
