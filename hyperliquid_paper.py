@@ -469,10 +469,31 @@ class HyperliquidPublicClient:
         )
         if not isinstance(data, list):
             raise ValueError("candleSnapshot returned a non-list")
-        closed = [candle for candle in data if isinstance(candle, dict) and int(candle["T"]) < now_ms]
-        closed.sort(key=lambda candle: int(candle["t"]))
+        day_ms = 86_400_000
+        for candle in data:
+            if not isinstance(candle, dict) or candle.get("s") != coin or candle.get("i") != "1d":
+                raise ValueError("candleSnapshot contains a malformed or mismatched candle")
+            start, end = candle.get("t"), candle.get("T")
+            if (
+                isinstance(start, bool) or not isinstance(start, int)
+                or isinstance(end, bool) or not isinstance(end, int)
+                or start < 0 or start > now_ms or start % day_ms != 0
+                or end != start + day_ms - 1
+            ):
+                raise ValueError("candleSnapshot contains invalid daily timestamps")
+            try:
+                close = candle["c"]
+                if isinstance(close, bool) or not math.isfinite(float(close)) or float(close) <= 0.0:
+                    raise ValueError("invalid close")
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("candleSnapshot contains an invalid close") from exc
+        closed = sorted((candle for candle in data if candle["T"] < now_ms), key=lambda candle: candle["t"])
         if len(closed) < 30:
             raise ValueError("fewer than 30 closed daily candles returned")
+        if closed[-1]["t"] != (now_ms // day_ms - 1) * day_ms:
+            raise ValueError("candleSnapshot is missing the most recently closed day")
+        if any(second["t"] - first["t"] != day_ms for first, second in zip(closed, closed[1:])):
+            raise ValueError("candleSnapshot contains duplicate or missing daily candles")
         return closed, latency_ms
 
 
