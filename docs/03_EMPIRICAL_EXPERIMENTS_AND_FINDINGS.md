@@ -80,9 +80,9 @@ Pairing heterogeneous forced-flow edges cut drawdown nearly in half and raised w
 
 ## Experiment 5 — Adverse Selection: Limit (Maker) vs. Market (Taker) Orders (200 Runs × 500 Trades)
 
-Same genuinely profitable 45% win-rate edge; `Market` pays `0.16%` round-trip (`100%` fill); `Limit` pays only `0.02%` (`8×` cheaper) but suffers realistic adverse selection (`55%` fill rate on winners running away, `98%` fill rate on losers crashing through).
+The reported synthetic edge had a 45% win rate; simulated `Market` pays `0.16%` round-trip (`100%` fill), while simulated `Limit` pays `0.02%` (`8×` cheaper) with assumed fill rates of `55%` on winners and `98%` on losers. These fill assumptions have not been validated against live execution.
 
-| Horizon | Backtest Illusion (0 Friction) | Live `Market` (Taker `0.16%`) | Live `Limit` (Maker `0.02%` + Adverse Selection) |
+| Horizon | Simulated 0 Friction | Simulated `Market` (Taker `0.16%`) | Simulated `Limit` (Maker `0.02%` + Assumed Selection) |
 | :--- | :---: | :---: | :---: |
 | **Fast Scalp (~0.4% avg move)** | `$11,513` | `$7,717` *(killed by fees)* | `$8,454` *(killed by adverse selection)* |
 | **Swing (~4.8% avg move)** | `$44,864` | **`$30,099`** | **`$1,804`** *(-82% loss!)* |
@@ -107,8 +107,8 @@ Healthy trading edge (`+0.35%` mean, `3.0%` std), starting at `$10,000`, varying
 | Annual Wipeout Risk | `0%` Sweep (100% Compound) | `30%` One-Way Sweep | `50%` One-Way Sweep |
 | :--- | :---: | :---: | :---: |
 | **0% / yr (Ideal World)** | `$216,437` (finish `<10k`: `0.1%`) | `$123,365` (`0.1%`) | `$87,436` (`0.1%`) |
-| **8% / yr (Realistic Crypto)** | `$99,353` (`p10=$0`, `<10k`: `35.0%`) | `$70,684` (`p10=$2.7k`, `21.2%`) | `$57,186` (`p10=$4.3k`, **`17.9%`**) |
-| **15% / yr (High-Risk / DeFi)** | **`$0`** (`<10k`: `57.0%`) | `$26,162` (`36.6%`) | **`$29,839`** (`31.4%`) |
+| **8% / yr (assumed)** | `$99,353` (`p10=$0`, `<10k`: `35.0%`) | `$70,684` (`p10=$2.7k`, `21.2%`) | `$57,186` (`p10=$4.3k`, **`17.9%`**) |
+| **15% / yr (assumed)** | **`$0`** (`<10k`: `57.0%`) | `$26,162` (`36.6%`) | **`$29,839`** (`31.4%`) |
 
 **Key Finding:** Under non-zero existential risk, 100% compounding experiences a phase transition to **`$0` median wealth**. One-way profit sweeping converts `$0` median into nearly `3×` initial capital.
 
@@ -120,7 +120,7 @@ Four calm-surface leverage buildups (`OI/Spot`, funding, spread, liquidation wal
 - **Price-Vol Only (`1.0x`):** `$22,308` median | `$11,947` p10 | `20.4%` MaxDD
 - **With Powder-Keg Stress (`1.0x–3.0x`):** `$21,959` median | **`$12,355` p10** | **`18.7%` MaxDD**
 
-**Key Finding:** Improves tail outcomes (`p10` and `MaxDD`) even at 50% false alarms, while confirming that `RiskCore`'s base invariants already carry ~85% of the protective load.
+**Historical claim:** The reported synthetic outcomes improved `p10` and MaxDD under the assumed 50% false-alarm rate. The original harness is unavailable, so the claimed attribution of roughly 85% of protection to base invariants cannot be independently checked.
 
 ---
 
@@ -144,11 +144,11 @@ Initial position: `10 ETH @ $1,000 = $10,000` collateral, `$7,000` debt (**`$3,0
 
 | Price Path | Hard Liquidation (`85%` LTV) | Symmetric Soft (`$920–$780`) | **Asymmetric Hysteresis Soft** (Fast-Down, Re-buy only `>$948`) |
 | :--- | :---: | :---: | :---: |
-| **1. Flash Crash (`-21%` -> `$1,050`)** | `$544` *(liquidated)* | `$2,622` | **`$1,781`** |
+| **1. Flash Crash (historically reported as `-21%` -> `$1,050`)** | `$544` *(liquidated)* | `$2,622` | **`$1,781`** |
 | **2. 6× Band Sawtooth (`$910 <-> $830`)** | `$3,000` | **`-$722`** *(LVR wipeout!)* | **`$1,802`** |
 | **3. True Deep Crash (`-45%` gap)** | **`-$1,606`** *(Bad Debt!)* | `$120` | **`$120`** |
 
-**Key Finding:** Applying our core principle (**Fail-Safe Asymmetry**) to soft liquidation eliminated *both* catastrophic failure modes (Hard Liquidation's `-$1,606` bad debt AND Symmetric Soft Liquidation's `-$722` sawtooth wipeout), achieving zero bad debt across all three regimes.
+**Historical claim and data inconsistency:** The reported asymmetric scenario had no bad debt in these three cases, not a general guarantee. A fall of 21% from the stated `$1,000` initial price is `$790`, not `$1,050`; the missing harness and data prevent identifying which historical figure was intended. Treat this table as unverified.
 
 ---
 
@@ -177,7 +177,7 @@ The probe was a 5-minute momentum signal entering when the move exceeded `2 * fe
 | Final equity / floor | $9,988.33 / $8,000.00 |
 | Forensics | SHA-256 chain verified; modified fill detected at line 200 |
 
-**Key Finding:** The live loop worked end to end, and the structural cap did the work: every entry was resized from roughly the full sleeve to about $3,000 because `S_struct` reached 30%. `S_price` was about 19.5 at the approved size, so it was not binding. All three round trips lost money after real spread and fees; the second trade had positive gross PnL and still lost after the round trip. This is a plumbing and friction observation, not evidence of an edge. The 15-minute window contained no crash, the stress multiplier was stable near 1.14, and `σ_eff` was dominated by the 3% volatility floor rather than the measured daily candles. The run cannot establish profitability, tail resilience, or fill realism beyond displayed depth.
+**Historical observation:** Every entry was reportedly resized from roughly the full sleeve to about $3,000 because `S_struct` reached 30%; `S_price` was about 19.5 at the approved size. All three simulated round trips lost money after observed spread and modeled fees; the second trade had positive gross PnL and still lost after the round trip. This is a plumbing and friction observation, not evidence of an edge. The 15-minute window contained no crash, the stress multiplier was stable near 1.14, and `σ_eff` was dominated by the 3% volatility floor rather than the measured daily candles. The run cannot establish profitability, tail resilience, or fill realism beyond displayed depth.
 
 
 ---

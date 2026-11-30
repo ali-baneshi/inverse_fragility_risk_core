@@ -39,7 +39,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 
 ## What Makes This Different
 
-1. **Two Dimensionless Invariants — Zero Covariance Matrices:**
+1. **Two Modeled Risk Factors — Zero Covariance Matrices:**
    - **`S_price = max(0, Equity_eff - Floor) / V_portfolio(1σ)`** — a modeled adverse-move cushion, not a liquidation prediction. For an observed asset, volatility uses Fast-Attack, Slow-Release estimates ($\sigma_{\text{eff}} = \max(\sigma_{\text{fast}}, \sigma_{\text{slow}}, \sigma_{\text{floor}}) \cdot M_{\text{stress}} \cdot \sqrt{\max(H, 10^{-4})}$), same-side aggregation, and partial hedge credit (`α = 0.25` by default). An unobserved asset uses `max(0.05, vol_floor)` as its daily base. Unrealized losses reduce the cushion; unrealized gains do not raise the realized-equity floor.
    - Volatility asset identities are stripped and uppercased, so return observations and position or order symbols use the same estimate even when their case or surrounding whitespace differs. Duplicate aliases in one snapshot are rejected.
    - **`S_struct = max(Fault_Domain_Exposure) / Total_Equity`** — caps single points of failure across asset, venue, collateral, **and Look-Through DeFi `risk_roots`** (catching hidden overlap such as `ETH_PERP` + `stETH` sharing `root:ETH`). Fault-key tokens are canonicalized (asset/collateral/root uppercased, venue lowercased, whitespace stripped), and every asset implicitly joins its own `root:ASSET` domain, so `asset="BTC"` and `risk_roots=("BTC",)` always collide in the same structural bulkhead.
@@ -47,7 +47,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
    - Sleeves track separate accounting and use a default 5% Canary exposure cap after a trigger; recovery depends on adapter-supplied trade returns and snapshot time. Global faults, total-equity limits, and shared venue failures can affect all sleeves.
 3. **Risk-Guard Mechanisms:**
    - Valid `reduce_only` intents bypass risk gates; the core cannot ensure an exchange accepts or fills an exit.
-   - `In-Flight` order reservation stops millisecond concurrency bursts.
+   - `In-Flight` reservations count approved but unsettled entry exposure. `SidecarEngine` serializes its requests; direct `RiskCore` and the example adapter require external synchronization.
    - `Dead-Man's Lease` (`Fail-Closed`) + `Reconciliation Mismatch Guard` + `NaN/Inf` input guards.
    - Atomic replacement for the sidecar's core checkpoint; it is not an atomic paper-broker ledger. New risk and closing-fill accounting require a fresh snapshot after restart; reduce-only intents remain allowed.
    - **Asymmetric Ulysses Timelock:** tightening applies immediately; the Python default loosening delay is configurable and is 24 hours.
@@ -141,4 +141,4 @@ Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md
 
 ## Disclaimer
 
-This codebase is provided for research and engineering purposes under the MIT License. `ExAnteRiskGuard.sol` is a conceptual reference blueprint and has **not** been audited for mainnet deployment with real funds.
+This codebase is provided for research and engineering purposes. No repository-wide license file is included; the Solidity source and test carry MIT SPDX identifiers. `ExAnteRiskGuard.sol` is a conceptual reference blueprint and has **not** been audited for mainnet deployment with real funds.
