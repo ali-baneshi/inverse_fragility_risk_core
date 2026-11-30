@@ -21,5 +21,5 @@ This chooses temporary unavailability over duplicate approvals and requires call
 - Before the fix, `python3 -m unittest -v test_sidecar_ownership` failed because the second engine started successfully. A separate direct reproduction approved $6,000 total and produced an invalid audit chain.
 - After the fix, the seven targeted tests passed, covering same-process and cross-process contention, state and audit ownership independently, partial lock-acquisition cleanup, process termination, initialization failure, symlink aliases, CLI access, closed engines, and cleanup protection. The surviving owner retained its reservation and valid audit chain.
 - `python3 run_all.py` passed all 11 suites, including the 5,000-step invariant fuzzer, hardening, fault injection, and offline research replay. The final additional partial-acquisition assertion passed in the targeted run.
-- `/home/manjaruhp/.foundry/bin/forge test` passed all 46 Solidity tests. The unrelated `forge` executable earlier on `PATH` is not Foundry.
+- The Foundry `forge test` command passed all 46 Solidity tests. An unrelated `forge` executable earlier on `PATH` is not Foundry.
 - `git diff --check` passed before staging.
