@@ -19,6 +19,7 @@ Historical 30-minute observations through run 0011 are indexed in `docs/audit_ru
 - Funding deduplication covers only the latest identical, sequenced cashflow per producer. Changing producer identity, pre-upgrade history, and general closing-fill replay remain outside this protection.
 - Displayed depth is not guaranteed executable. Post-approval movement, queue position, hidden liquidity, margin, liquidation, price/minimum-order rules, and finalized funding are omitted. Size precision can change between polls.
 - Tick, trade, equity, and audit retention are unbounded. Momentum retains its active window and anchor; tamper checks need disk.
+- Shutdown close/error ticks omit book and context diagnostics, leaving latency distributions and some funding reconstructions incomplete.
 - Unkeyed hashes cannot authenticate the writer or detect coordinated replacement or matching-pair rollback. A failed write can be invisible or follow publication; a failed close response is ambiguous.
 - The example adapter does not verify venue marks, quantities, PnL or positions.
 
@@ -30,3 +31,5 @@ Historical 30-minute observations through run 0011 are indexed in `docs/audit_ru
 - Stale funding and multi-hour exposure gaps fault without advancing the non-durable cursor. Feed faults, shutdown and cancellation depend on I/O succeeding; exposure can remain open. Size rounds down to polled `szDecimals`, not all venue rules.
 
 A historical ten-minute paper observation processed 301 ticks and three trades, net `-$9.39971377` including `$8.99883044` fees, and ended flat with no recorded ledger gap. Simulated results do not prove readiness or profitability.
+
+The 2026-11-30 30-minute run `artifacts/readiness-evidence-DsiMdtE3/analysis.md` records 901 ticks, 12 trades, net `-$27.95330038`, and one modeled funding event; it ended flat with internally reconciled cash. Its pre-boundary inputs and untested failure modes do not validate venue settlement or production readiness. Evidence is local and git-ignored.
