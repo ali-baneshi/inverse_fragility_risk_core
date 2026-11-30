@@ -31,7 +31,7 @@ The Python modules use the Python 3.10+ standard library. State-file ownership u
 | `sample_trades.csv` | Sample 250-trade return dataset for instant CLI testing | Data |
 | `MANIFESTO.md` | First-principles manifesto (Persian summary) | Documentation |
 | `docs/01..06_*.md` | Full English documentation suite | Documentation |
-| `docs/06_IMPLEMENTATION_LOG.md` | Append-only chronological implementation and audit log | Documentation |
+| `docs/06_IMPLEMENTATION_LOG.md` | Index to archived historical implementation and audit chronology | Documentation |
 | `LIVE_AUDIT_REPORT.md` | Dated audit, freeze, Path A, and live paper evidence report | Evidence |
 
 ---
@@ -52,7 +52,7 @@ The Python modules use the Python 3.10+ standard library. State-file ownership u
 
 ## 1b. Historical versions
 
-`v0.2.4` and earlier release notes describe historical versions, not the current core. Their dated audit history remains in `docs/06_IMPLEMENTATION_LOG.md`; current behavior and limitations are documented here and in `docs/PRODUCTION_READINESS_PLAN.md`.
+`v0.2.4` and earlier release notes describe historical versions, not the current core. `docs/06_IMPLEMENTATION_LOG.md` points to their archived dated history; current behavior and limitations are documented here and in `docs/PRODUCTION_READINESS_PLAN.md`.
 
 ---
 
