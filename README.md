@@ -133,7 +133,7 @@ Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md
 - [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Monte Carlo results across the design studies, the Path A real-data study, and the live paper sessions, with an explicit label on which have executable code in this repository and which are historical design-study summaries.
 - [**04 — Research, Execution & DeFi Playbook**](docs/04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) — Forced-flow structural edges, dark-forest microstructure survival, 5-stage anti-self-deception research loop, and DeFi systemic risk checklist.
 - [**05 — API, CLI & Operations Guide**](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md) — Full module map, `RiskConfig` parameters, Python API, Sidecar HTTP schema, CLI commands, operational runbook, and boundaries.
-- [**Live Public-API Audit Report**](LIVE_AUDIT_REPORT.md) — Dated Hyperliquid BTC paper sessions (v1–v4 against `v0.2.0`, v5 against `v0.2.1`, v6 against `v0.2.2`, v7 against `v0.2.3`, and v8 against `v0.2.4`), ranked audit findings and tradeoffs, live metrics, SHA-256 chain verification, and explicit non-claims.
+- [**Historical Live Public-API Audit**](LIVE_AUDIT_REPORT.md) — Index of dated BTC paper sessions through historical core `v0.2.4` and an immutable Git reference to the complete report; later runs are indexed in `docs/audit_runs/INDEX.md`.
 - [**MANIFESTO.md**](MANIFESTO.md) — Condensed first-principles manifesto in Persian.
 
 ---
