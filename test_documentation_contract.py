@@ -3,6 +3,8 @@
 import ast
 import json
 import re
+import subprocess
+import sys
 import unittest
 from collections import Counter
 from dataclasses import asdict
@@ -13,6 +15,16 @@ from sidecar import POST_ROUTES
 
 
 class DocumentationContractTests(unittest.TestCase):
+    def test_documented_synthetic_trend_matches_executable_demo(self):
+        output = subprocess.run([sys.executable, "pipeline_demo.py"], check=True,
+                                capture_output=True, text=True).stdout
+        match = re.search(r"PROTECTED\s*\|\s*med_final=\$\s*(\d+)\s*\|\s*p10_final=\$\s*(\d+)\s*\|\s*med_MaxDD=\s*([\d.]+)%", output)
+        self.assertIsNotNone(match)
+        median, percentile, drawdown = match.groups()
+        guide = Path("docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md").read_text(encoding="utf-8")
+        section = guide.split("## Experiment 3", 1)[1].split("## Experiment 4", 1)[0]
+        self.assertIn(f"`${int(median):,}` (`p10=${int(percentile):,}`) / `{drawdown}%`", section)
+
     def test_archived_trade_reason_counts_match_experiment(self):
         summary = json.loads(Path("reports/live_paper_summary.json").read_text(encoding="utf-8"))
         reasons = Counter(trade["exit_reason"] for trade in summary["trades"])

@@ -42,17 +42,17 @@ Starting equity: `$10,000`. Comparing a fair fixed exposure (`0.6x`), `Two-Numbe
 
 **Verified in code:** `pipeline_demo.py` generates 250 synthetic in-sample returns and 100 separately seeded synthetic out-of-sample paths of 250 returns per case. It derives a `RiskConfig` with a 25% ruin boundary, then models long-only entries and closes without actual exchange orders. Only the preceding completed return is supplied to the next risk snapshot. The trend case has a simulated volatility spike and a 3% entry-slippage shock. Tail-bomb losses occur randomly with 4% probability per step, not exactly twice.
 
-One observed `python3 pipeline_demo.py` run produced:
+One observed `python3 pipeline_demo.py` run at `0e12ecb` produced:
 
 | Synthetic case | X-Ray decision | Raw `1.0x` (median final / median max drawdown) | Protected (median final / median max drawdown) |
 | :--- | :--- | :---: | :---: |
-| Honest trend | `DEPLOY_ACTIVE` (`min_s_price=6.92`, `vol_floor=5.8%`) | `$134,729` / `38.1%` | `$72,187` (`p10=$25,001`) / `29.7%` |
+| Honest trend | `DEPLOY_ACTIVE` (`min_s_price≈6.91617`, `vol_floor≈5.8%`) | `$134,729` / `38.1%` | `$72,204` (`p10=$25,013`) / `29.7%` |
 | Tail bomb | `BLOCKED_PRE_FLIGHT` (`DANGEROUS`) | `$2,378` (`p10=$398`) / `89.3%` | `$10,000` / `0.0%` |
 | Negative-drift scalper | `DEPLOY_COLD_START_CANARY` (`0.15x` / 5% Canary) | `$5,954` / `44.5%` | `$9,744` / `2.9%` |
 
 **Modeling assumption:** The synthetic protected replay uses the supplied returns and a one-step 3% entry-slippage shock; completed-trade return divides net PnL by actual entry notional. It has no live feed, venue execution, funding, margin, liquidation, or crash recovery. The demonstration explicitly uses `max_s_struct=0.90`; the configuration default is `0.30`, not a validated safety recommendation.
 
-**Out of scope / not guaranteed:** These simulated outcomes do not demonstrate a real strategy edge or expected live loss. Earlier historical revisions reported `$27,872` and `$64,578` for protected trend; their inputs and implementation differed and should not be substituted for the observed current run.
+**Out of scope / not guaranteed:** These simulated outcomes do not demonstrate a real strategy edge or expected live loss. Earlier revisions reported `$27,872`, `$64,578`, and `$72,187` for protected trend; their inputs or implementation differed.
 
 ---
 
