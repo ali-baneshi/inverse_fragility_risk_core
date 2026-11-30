@@ -15,6 +15,48 @@ import sidecar
 
 
 class SidecarLoopbackTests(unittest.TestCase):
+    def test_accounting_framing_is_audited_after_authentication(self):
+        cases = (
+            ("/fill", "trader", (("Content-Length", "invalid"),), 400, True),
+            ("/snapshot", "trader", (("Content-Length", str(sidecar.MAX_BODY_BYTES + 1)),), 413, True),
+            ("/fill", "trader", (("Content-Length", "0"), ("Content-Length", "0")), 400, True),
+            ("/fill", "trader", (("Transfer-Encoding", "chunked"),), 400, True),
+            ("/fill", "wrong", (("Content-Length", "invalid"),), 401, False),
+            ("/fill", "operator", (("Content-Length", "invalid"),), 403, False),
+            ("/capital_flow", "operator", (("Content-Length", "invalid"),), 400, False),
+        )
+        for path, token, headers, expected, halted in cases:
+            with self.subTest(path=path, token=token, headers=headers), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                state, audit = root / "state.json", root / "audit.jsonl"
+                with sidecar.SidecarEngine(state, audit) as engine:
+                    auth = sidecar.AuthConfig(operator_token="operator", trader_token="trader")
+                    server = sidecar.BoundedThreadingHTTPServer(("127.0.0.1", 0), sidecar.make_handler(engine, auth))
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=2.0)
+                    try:
+                        connection.putrequest("POST", path)
+                        connection.putheader("Authorization", f"Bearer {token}")
+                        for name, value in headers:
+                            connection.putheader(name, value)
+                        connection.endheaders()
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, expected)
+                        response.read()
+                    finally:
+                        connection.close()
+                        server.shutdown()
+                        server.server_close()
+                        thread.join(timeout=2.0)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(engine.core.fault_halted, halted)
+                    if expected in (400, 413):
+                        self.assertIn(path.strip("/") + "_rejected", audit.read_text())
+                if halted:
+                    with sidecar.SidecarEngine(state, audit) as reopened:
+                        self.assertTrue(reopened.core.fault_halted)
+
     def test_non_ascii_bearer_is_rejected_without_terminating_handler(self):
         for token in ("é", " padded", "padded "):
             with self.subTest(token=token), self.assertRaises(ValueError):

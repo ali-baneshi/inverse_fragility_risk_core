@@ -916,18 +916,20 @@ def make_handler(engine: SidecarEngine, auth: Optional[AuthConfig] = None):
                 return
             if not self._require_scope(role, path):
                 return
-            raw_length = self.headers.get("Content-Length")
+            raw_lengths = self.headers.get_all("Content-Length", [])
             try:
-                if raw_length is None:
-                    raise ValueError("missing Content-Length")
-                length = int(raw_length)
-                if length < 0:
-                    raise ValueError("negative Content-Length")
+                if self.headers.get_all("Transfer-Encoding", []):
+                    raise ValueError("unsupported Transfer-Encoding")
+                if len(raw_lengths) != 1 or not raw_lengths[0].isascii() or not raw_lengths[0].isdigit():
+                    raise ValueError("expected one nonnegative decimal Content-Length")
+                length = int(raw_lengths[0])
             except (TypeError, ValueError) as exc:
-                self._send(400, {"error": f"invalid Content-Length: {exc}"})
+                code, res = engine.reject_malformed(path, f"invalid request framing: {exc}")
+                self._send(code, res)
                 return
             if length > MAX_BODY_BYTES:
-                self._send(413, {"error": f"request body exceeds {MAX_BODY_BYTES} bytes"})
+                code, res = engine.reject_malformed(path, f"request body exceeds {MAX_BODY_BYTES} bytes")
+                self._send(413 if code == 400 else code, res)
                 return
             try:
                 raw = self.rfile.read(length) if length > 0 else b"{}"
