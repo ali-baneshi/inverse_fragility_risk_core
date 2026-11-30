@@ -1,5 +1,7 @@
 # Live Public-API Audit Report
 
+**Historical evidence:** This report describes the dated runs and code versions named below, not the current working tree or production readiness. See `docs/PRODUCTION_READINESS_PLAN.md` for current blockers and verification status.
+
 **Date:** 2026-11-27 (Asia/Tehran, UTC+03:30)
 **Repository:** `inverse_fragility_risk_core`
 **Live runs:** v1 2026-11-27 12:32:03–12:47:05 local (09:02:03–09:17:05 UTC); v2 2026-11-27 15:16:16–15:31:18 local (11:46:16–12:01:18 UTC); v3 2026-11-27 16:46–17:01 local (13:16–13:31 UTC); v4 2026-11-27 19:08–19:39 local (15:38–16:09 UTC), 30 minutes against the frozen `v0.2.0` core; v5 (post-audit) 2026-11-28 against the frozen `v0.2.1` core; v6 (post-audit) 2026-11-28 08:18:51–08:33:52 local (04:48:51–05:03:52 UTC) against the frozen `v0.2.2` core. Raw logs for v1–v4 were purged under the retention policy; their compact metrics are retained in Sections 4–8 and `docs/06`. v5–v8 raw logs were verified and purged; the current compact summary is `reports/live_paper_summary.json`. v7 ran 2026-11-28 against the frozen `v0.2.3` core; v8 ran 2026-11-28 16:52:49–17:07:50 local (13:22:49–13:37:50 UTC) against the frozen `v0.2.4` core.

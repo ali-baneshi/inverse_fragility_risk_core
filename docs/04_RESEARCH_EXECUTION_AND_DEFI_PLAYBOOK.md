@@ -2,6 +2,8 @@
 
 Risk management alone cannot create positive expectation ($\mu > 0$). Profitability requires four interlocking pillars working together.
 
+This is a research playbook, not a verified trading strategy or deployment guarantee. Numeric rules and historical examples are hypotheses or heuristics, not claims that the current paper runner enforces them. Virtual sleeves do not isolate shared venues or global faults; see `docs/PRODUCTION_READINESS_PLAN.md` for current limitations.
+
 ---
 
 ## Pillar 1 — Non-Predictive Structural Edges ("Forced Flow")
@@ -18,7 +20,7 @@ In competitive markets without price forecasting, durable positive expectation c
    - *Risk Profile:* Execution latency, inventory lockup, bridge risk, and MEV.
 
 ### The Convex + Concave Pairing Principle
-Do not rely on a single strategy regime. Pair a **Concave** sleeve (earns during calm ranges) with a **Convex** sleeve (earns during violent trends and crashes) inside **isolated watertight sleeves** in `RiskCore`—and **do not blindly rebalance** profits from a thriving sleeve into a sleeve stuck in Canary probation.
+Diversifying strategy styles may reduce some exposures but cannot guarantee independent returns or prevent simultaneous losses. `RiskCore` tracks virtual sleeves rather than isolating venue custody.
 
 ---
 
@@ -26,8 +28,8 @@ Do not rely on a single strategy regime. Pair a **Concave** sleeve (earns during
 
 Covered in full in `docs/01_FIRST_PRINCIPLES_AND_PHILOSOPHY.md` and `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`:
 - **Pre-Flight (`xray.py`):** Expose tail bombs, lab overfitting, slippage fragility, lucky top-3 outlier dependence, and inverse-bootstrap `safe_left_f`.
-- **In-Flight (`risk_core.py` + `sidecar.py`):** Enforce `S_price` and `S_struct` (with Look-Through `risk_roots`) Ex-Ante across isolated sleeves, protected by `reduce_only` safety, `In-Flight` reservations, `Dead-Man's Lease`, `Reconciliation Guard`, `Reality-Gap` slippage brake, and `Ulysses Timelock`. The HTTP sidecar is split into an authenticated operator control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and a trader data plane (`/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`, `/health`), each gated by a distinct bearer token and bound to loopback by default.
-- **Cold Separation:** Sweep realized profits one-way into an off-exchange Cold Vault (`suggest_vault_sweep` + `record_capital_flow`).
+- **In-Flight (`risk_core.py` + `sidecar.py`):** Evaluate modeled `S_price` and `S_struct` limits with the guards described in `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`. The authenticated operator and trader roles have distinct tokens; either role can read `/health`. The HTTP server binds to loopback by default.
+- **Cold Separation:** `suggest_vault_sweep` advises an amount and `record_capital_flow` accounts for a transfer made externally. Neither controls custody or prevents later deposits.
 - **Post-Flight (`forensics.py`):** Verify the `SHA-256` hash-chained `audit.jsonl` and audit risk shaved, infra alerts, and operator discipline.
 
 ---

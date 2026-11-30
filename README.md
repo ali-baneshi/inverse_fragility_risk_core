@@ -4,7 +4,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 
 > **Current status:** Research and development only. The public-data paper runner has known crash-recovery, stale-feed, execution, funding, and risk-model gaps and is **not** suitable for unattended strict paper trading or live orders. See `docs/PRODUCTION_READINESS_PLAN.md` for the current findings and verification scope; historical version and run claims below do not certify the present working tree.
 
-> **Core Thesis:** In crypto and high-volatility markets, the time required to statistically prove whether an edge is alive or dead is often longer than the lifetime of the edge itself. Instead of trying to forecast market probabilities or micromanage open trades during liquidity vacuums, engineer **Inverse Fragility**: expose invisible risks before launch, enforce two dimensionless survival invariants *Ex-Ante* without distorting healthy strategies, isolate strategies in watertight compartments, and sweep realized profits one-way into Cold Storage.
+> **Core Thesis:** Strategy evidence is uncertain and edges can decay. This project explores modeled pre-trade risk limits, virtual strategy sleeves, and accounting for external withdrawals. These tools do not guarantee strategy performance, venue isolation, custody transfers, or survival.
 
 ---
 
@@ -20,19 +20,19 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
                     +---------------------+---------------------+
                                           | derives RiskConfig (explicit sizing formula)
                                           v
-+--------------------+   Ex-Ante    +-------------------------------------------+   Atomic JSONL
++--------------------+   Ex-Ante    +-------------------------------------------+   Hashed JSONL
 |  Your Bot / Agent  | --Intent---> | 2. IN-FLIGHT GATE (risk_core / sidecar)   | --(SHA-256)--> audit.jsonl
-|  (Any Language)    | <---Decision |  - Rule 0: reduce_only ALWAYS ALLOWED     |                    |
+|  (Any Language)    | <---Decision |  - Validated reduce_only bypasses gates   |                    |
 +--------------------+  ALLOW/RESIZE|  - S_price >= min_s_price (vs Floor)      |                    v
           ^             CANARY/REJ  |  - S_struct <= max_s_struct (Look-Through)|    +---------------------------+
-          |                         |  - Isolated per-strategy Sleeves + Canary |    | 3. POST-FLIGHT FORENSICS  |
+          |                         |  - Virtual strategy Sleeves + Canary     |    | 3. POST-FLIGHT FORENSICS  |
           +-- GuardedExchange       |  - Dead-Man's Lease + Recon Guard         |    |   (forensics.py / cli.py) |
               (adapter_example.py)  |  - In-Flight reserve + Ulysses Timelock   |    |  - Hash-chain tamper check|
                                     |  - Optional market_stress.py Powder-Keg   |    |  - Risk shaved & alerts   |
                                     +---------------------+---------------------+    |  - Operator discipline    |
-                                                          | One-Way Vault Sweep      +---------------------------+
+                                                          | External-flow accounting +---------------------------+
                                                           v
-                                                [ Cold Reserve Vault ]
+                                                [ Operator-managed reserve ]
 ```
 
 ---
@@ -40,18 +40,18 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 ## What Makes This Different
 
 1. **Two Dimensionless Invariants — Zero Covariance Matrices:**
-   - **`S_price = (Equity_eff - Floor) / V_portfolio(1σ)`** — measures exact sigmas of simultaneous adverse move until your survival floor, using a **Fast-Attack, Slow-Release** volatility estimator ($\sigma_{\text{eff}} = \max(\sigma_{\text{fast}}, \sigma_{\text{slow}}, \sigma_{\text{floor}}) \cdot M_{\text{stress}} \cdot \sqrt{H}$), worst-case same-side correlation (`= 1.0`), partial hedge credit (`α = 0.25`), and conservative mark-to-market (unrealized losses cut cushion immediately; unrealized gains never inflate `Floor`).
+   - **`S_price = max(0, Equity_eff - Floor) / V_portfolio(1σ)`** — a modeled adverse-move cushion, not a liquidation prediction. For an observed asset, volatility uses Fast-Attack, Slow-Release estimates ($\sigma_{\text{eff}} = \max(\sigma_{\text{fast}}, \sigma_{\text{slow}}, \sigma_{\text{floor}}) \cdot M_{\text{stress}} \cdot \sqrt{\max(H, 10^{-4})}$), same-side aggregation, and partial hedge credit (`α = 0.25` by default). An unobserved asset uses `max(0.05, vol_floor)` as its daily base. Unrealized losses reduce the cushion; unrealized gains do not raise the realized-equity floor.
    - Volatility asset identities are stripped and uppercased, so return observations and position or order symbols use the same estimate even when their case or surrounding whitespace differs. Duplicate aliases in one snapshot are rejected.
    - **`S_struct = max(Fault_Domain_Exposure) / Total_Equity`** — caps single points of failure across asset, venue, collateral, **and Look-Through DeFi `risk_roots`** (catching hidden overlap such as `ETH_PERP` + `stETH` sharing `root:ETH`). Fault-key tokens are canonicalized (asset/collateral/root uppercased, venue lowercased, whitespace stripped), and every asset implicitly joins its own `root:ASSET` domain, so `asset="BTC"` and `risk_roots=("BTC",)` always collide in the same structural bulkhead.
-2. **Fractal Strategy Isolation + Time-Gated Canary Probation:**
-   - Every strategy runs in its own watertight sleeve. A dying strategy drops automatically into **5% real micro-size Canary** and must earn trust back through live profit *plus* elapsed wall time—without dragging down healthy sleeves and without blind rebalancing draining winners into losers.
-3. **Production-Hardened Against Real Failure Traps:**
-   - Always allows `reduce_only` exits (never traps open positions inside a crash).
+2. **Virtual Strategy Sleeves + Time-Gated Canary Probation:**
+   - Sleeves track separate accounting and use a default 5% Canary exposure cap after a trigger; recovery depends on adapter-supplied trade returns and snapshot time. Global faults, total-equity limits, and shared venue failures can affect all sleeves.
+3. **Risk-Guard Mechanisms:**
+   - Valid `reduce_only` intents bypass risk gates; the core cannot ensure an exchange accepts or fills an exit.
    - `In-Flight` order reservation stops millisecond concurrency bursts.
    - `Dead-Man's Lease` (`Fail-Closed`) + `Reconciliation Mismatch Guard` + `NaN/Inf` input guards.
-   - Crash-safe atomic JSON state persistence (reboots strictly `Fail-Closed` until live snapshot).
-   - **Asymmetric Ulysses Timelock:** tightening safety rules applies in `0s`; loosening waits `24h–48h`.
-   - **One-Way Cold Vault Sweep** (`suggest_vault_sweep` / `record_capital_flow`) separates external withdrawals from trading PnL.
+   - Atomic replacement for the sidecar's core checkpoint; it is not an atomic paper-broker ledger. New risk requires a fresh snapshot after restart.
+   - **Asymmetric Ulysses Timelock:** tightening applies immediately; the Python default loosening delay is configurable and is 24 hours.
+   - **Vault Sweep Accounting** (`suggest_vault_sweep` / `record_capital_flow`) records external capital flows separately from trading PnL; it does not transfer assets.
 4. **Tamper-Evident Audit Trail & On-Chain Blueprint:**
    - `sidecar.py` writes a `SHA-256` hash-chained `audit.jsonl` verifiable by `forensics.py`.
    - `ExAnteRiskGuard.sol` provides a minimal Solidity blueprint for keeping strategy alpha private off-chain while demonstrating on-chain survival limits and a 48h Timelock. It currently checks venue and asset exposure only, uses operator-supplied equity and volatility, and does not transfer vault funds; see the production caveats in `docs/02`.
@@ -93,7 +93,7 @@ Exposes `GET /health` and `POST` routes `/register_sleeve`, `/start_canary`, `/s
 
 Each sidecar holds exclusive advisory locks for its state and audit files. Competing sidecars and CLI state operations fail while either file is owned. Persistent sibling `.lock` files must not be removed while processes are running; use reliable shared `flock` semantics and avoid hard-link aliases. In-process users should close `SidecarEngine` or use it as a context manager.
 
-**Authentication & role separation.** Every non-`/health` route requires an `Authorization: Bearer <token>` header, compared in constant time (`hmac.compare_digest`). Two distinct tokens are mandatory: the **operator token** gates the control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and the **trader token** gates the data plane (`/health`, `/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`). Authentication is checked *before* the body is parsed, so an unauthenticated or malformed request can never trip `fail_closed` or mutate core state. Tokens come from `--operator-token`/`--trader-token` or `RISK_OPERATOR_TOKEN`/`RISK_TRADER_TOKEN`. The server refuses to bind outside loopback (`127.0.0.1`, `::1`, `localhost`) without authentication and prints a TLS/reverse-proxy warning for any non-loopback bind. For throwaway local testing only, `--allow-insecure-local-dev` disables auth and is rejected on non-loopback hosts.
+**Authentication & role separation.** With authentication enabled, every route, including `/health`, requires an `Authorization: Bearer <token>` header, compared in constant time (`hmac.compare_digest`). Two distinct tokens are mandatory: the **operator token** gates the control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/start_canary`) and the **trader token** gates the data plane (`/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`); either token can read `/health`. Authentication is checked before the body is parsed. Tokens come from `--operator-token`/`--trader-token` or `RISK_OPERATOR_TOKEN`/`RISK_TRADER_TOKEN`. The server refuses to bind outside loopback (`127.0.0.1`, `::1`, `localhost`) without authentication and prints a TLS/reverse-proxy warning for any non-loopback bind. For throwaway local testing only, `--allow-insecure-local-dev` disables auth and is rejected on non-loopback hosts.
 
 ### 4. Wrap Any Existing Bot in 1 Line (`adapter_example.py`)
 ```python
@@ -112,15 +112,15 @@ python3 pipeline_demo.py
 python3 research/fetch_public_data.py --clean    # fresh public snapshot + SHA-256 manifest
 python3 research/strategy_research.py --clean    # 5-stage study on real Hyperliquid data
 ```
-`research/` is separate from the frozen core (`v0.2.4`) and consumes it only through the `SidecarEngine` contract. Raw datasets are git-ignored; only the compact, dated summary in `reports/path_a_summary.json` is tracked. The current honest outcome: no trend candidate passed the in-sample gates (the edge is entirely top-3-driven), and the carry candidate that passed IS produced zero holdout trades, so it is blocked for lack of out-of-sample evidence. `research/test_research.py` runs the full harness twice on a deterministic synthetic fixture, so `run_all.py` stays offline with no committed data files.
+`research/` consumes the core through the `SidecarEngine` contract. Raw datasets are git-ignored; the compact, dated summary in `reports/path_a_summary.json` describes a historical run against an earlier core, not the present working tree. In that run, no trend candidate passed the in-sample gates and the carry candidate that passed produced zero holdout trades. `research/test_research.py` runs the harness twice on a deterministic synthetic fixture, so `run_all.py` stays offline with no committed data files.
 
 ### 6. Live Public-Data Paper Session (Read-Only, No Keys)
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean
-python3 forensics.py artifacts/live_latest/audit.jsonl
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/paper_001
+python3 forensics.py artifacts/paper_001/audit.jsonl
 ```
-Raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, `run.log`) are git-ignored and purged after verification; the compact, dated summary is tracked in `reports/live_paper_summary.json`.
-`hyperliquid_paper.py` is a thin adapter edge for the public Hyperliquid `info` endpoint. It seeds volatility from recent daily candles, polls the live L2 book, computes the optional crypto stress multiplier from funding and open interest, and runs each decision through the real `SidecarEngine` / `RiskCore` / `Forensics` loop. Paper fills walk the displayed book, pay a taker fee on each side, and are executed on the next tick rather than at the decision mid. Normal exits measure slippage against the decision-tick mid; only exits delayed past `--stale-action-sec` refresh to the current book. Hourly funding is applied on each crossed UTC hour through both the paper broker and `/fill`, so the ledger gap stays meaningful. Volatility observations are sent only when a new UTC-day or symmetric intraday shock exists, so calm ticks never replay one return into `/snapshot`. An independent paper-broker cash ledger, updated only by fills, fees, funding, and injected drift, supplies reconciliation equity; it is never read back from `RiskCore.sleeves`. Entry and exit `levels_consumed` are persisted on trades. Earlier v1–v7 runs are retained only as compact metrics in `LIVE_AUDIT_REPORT.md`; the current live evidence is the fresh post-audit v8 session against the frozen `v0.2.4` core, summarised in `reports/live_paper_summary.json`. Receive time comes from a monotonic local clock so NTP step-backs cannot break a long session, and `exit_slippage_bps` is quantity-weighted across partial exits. No private keys, authenticated endpoints, or real orders are used. The included momentum probe exists to exercise the risk loop; it is not a claimed edge, and the run is not evidence of profitability or tail resilience.
+Raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, and any redirected console log) are git-ignored and remain in the selected output directory. The runner requires a fresh directory unless `--clean` explicitly deletes its prior raw artifacts; it cannot resume a run. The tracked `reports/live_paper_summary.json` is historical evidence, not an automatically updated report.
+`hyperliquid_paper.py` polls the public Hyperliquid `info` endpoint and passes simulated decisions through `SidecarEngine` and `RiskCore`. Simulated fills walk displayed depth on a later tick and charge a configured taker fee. Exit slippage uses the original decision-mid reference even after a stale delay; partial-exit retries reset their reference. The broker cash ledger is independent of the core, but is not atomically persisted with it. Funding is approximated using a polled rate, not a finalized exchange settlement. Frozen timestamps are detected, but an advancing stale book can still be accepted. Quantity precision, liquidation, and long-run resource bounds are not enforced. No private keys or real orders are used. The momentum probe exercises the plumbing, not a claimed edge; neither a short run nor a zero ledger gap demonstrates realistic execution or profitability.
 
 ---
 

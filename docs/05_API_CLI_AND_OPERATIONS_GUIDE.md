@@ -24,7 +24,7 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 | `test_invariants.py` | 5,000-step adversarial property-based invariant fuzzer with populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks | Verification |
 | `test_hardening.py` | Focused fail-closed, audit-chain, slippage, and paper-fill regressions | Verification |
 | `test_fault_injection.py` | Deterministic offline drills for cap binding, reconciliation drift, Canary probation, stale actions, frozen books, and tamper detection | Verification |
-| `test_hygiene.py` | Repo-bloat & doc-drift gate: no tracked file > 250 KB, no raw logs, no absolute paths, tracked tree < 1 MB, suite count matches docs | Verification |
+| `test_hygiene.py` | Repo-bloat & partial doc-drift gate: no tracked file > 250 KiB, no raw logs, no absolute paths, tracked tree < 1,200,000 bytes, suite count matches docs | Verification |
 | `research/` | Path A real-data research harness (`fetch_public_data.py`, `strategy_research.py`, `test_research.py`); raw data git-ignored | Research |
 | `reports/` | Compact, dated, verified run summaries (no raw logs/data) | Evidence |
 | `run_all.py` | Single-command CI runner executing all 11 verification suites | Verification |
@@ -109,21 +109,24 @@ The current working tree includes subsequent changes and is not the frozen `v0.2
 
 ## 2. `RiskConfig` Parameter Reference (`risk_core.py`)
 
-| Parameter | Default | Meaning |
-| :--- | :---: | :--- |
-| `min_s_price` | `10.0` | Minimum required sigmas of simultaneous adverse move to sleeve `Floor`. |
-| `max_s_struct` | `0.30` | Maximum fraction (`0.30` = 30%) of total equity in any single asset, venue, collateral, or `risk_roots` domain. |
-| `initial_floor_ratio` | `0.80` | Starting survival floor as fraction of initial sleeve equity (`0.80` = 20% initial cushion). |
-| `vol_floor` | `0.03` | Hard daily volatility floor (`3%`) preventing Minsky over-leveraging during calm periods. |
-| `hedge_alpha` | `0.25` | Residual risk weight on opposite-side exposure (`0.25` = at most 75% hedge credit). |
-| `lease_ttl_sec` | `30.0` | Dead-Man's Lease timeout (seconds). New entries are `REJECT`ed if snapshot is older. |
-| `max_recon_drift` | `0.02` | Maximum allowed mismatch (`2%`) between confirmed exchange equity and virtual sleeve ledger. |
-| `canary_ratio` | `0.05` | Micro-size notional ratio (`5%` of sleeve equity) during Canary probation. |
-| `canary_unlock_ret` | `0.12` | Cumulative raw return (`+12%`) required in Canary to earn back full sizing. |
-| `canary_unlock_trades` | `15` | Minimum number of live Canary trades before unlock. |
-| `canary_unlock_sec` | `86400.0` | Minimum elapsed wall time (`24h`) in Canary before unlock (prevents fast-scalp lucky unlocks). |
-| `max_slippage_vol_mult` | `0.5` | Realized fill slippage exceeding `0.5 * daily_sigma` trips the Reality-Gap Canary brake. |
-| `config_timelock_sec` | `86400.0` | Asymmetric Ulysses Timelock (`24h`) enforced whenever loosening safety parameters. |
+All numeric values must be finite numbers, not booleans; `canary_unlock_trades` must be an integer.
+
+| Parameter | Default | Valid range | Meaning |
+| :--- | :---: | :--- | :--- |
+| `min_s_price` | `10.0` | `> 0` | Minimum modeled adverse-move sigmas to the sleeve floor. |
+| `max_s_struct` | `0.30` | `(0, 1]` | Maximum modeled fault-domain notional divided by total equity. |
+| `initial_floor_ratio` | `0.80` | `(0, 1)` | Initial sleeve floor as a fraction of allocated equity. |
+| `canary_floor_ratio` | `0.85` | `(0, 1)` | Candidate floor ratio when exiting Canary. |
+| `vol_floor` | `0.03` | `> 0` | Minimum daily volatility input to the sizing model. |
+| `hedge_alpha` | `0.25` | `[0, 1]` | Residual risk weight applied to the smaller opposite-side dollar-vol bucket. |
+| `lease_ttl_sec` | `30.0` | `> 0` | Local snapshot lease; age equal to the limit remains valid. |
+| `max_recon_drift` | `0.02` | `[0, 1]` | Maximum relative mismatch for a positive marked ledger. |
+| `canary_ratio` | `0.05` | `(0, 1]` | Canary sleeve exposure cap before stress scaling. |
+| `canary_unlock_ret` | `0.12` | `>= 0` | Required compounded adapter-supplied completed-trade return. |
+| `canary_unlock_trades` | `15` | integer `>= 0` | Required completed trades in Canary. |
+| `canary_unlock_sec` | `86400.0` | `>= 0` | Required elapsed time measured by the latest accepted snapshot timestamp. |
+| `max_slippage_vol_mult` | `0.5` | `>= 0` | Adverse slippage threshold relative to the un-stressed daily volatility reference. |
+| `config_timelock_sec` | `86400.0` | `> 0` | Delay applied to configuration changes classified as loosening. |
 
 ---
 
@@ -197,7 +200,7 @@ Contract notes for the current core, including post-`v0.2.4` fixes:
 - `reduce_only` exits preserve sub-cent dust (`0.001` stays `0.001`) and never round above the requested notional.
 - `suggest_vault_sweep` rejects non-finite values, `sweep_ratio` outside `(0, 1]`, and negative `trigger_pct`.
 - `RiskCore.load_state` raises `ValueError` for any structural violation (non-object root, non-dict `cfg`/`sleeves`/`vols`, non-dict entries, malformed or unactivated `pending_cfg`).
-- Canary unlock raises the survival floor to `max(0.85, initial_floor_ratio) * equity` and resets the EMA to current equity, so a sleeve that earns its way out of probation cannot immediately risk its full pre-Canary cushion again.
+- Canary unlock sets the survival floor to `max(canary_floor_ratio, initial_floor_ratio) * equity` and resets the EMA to current positive realized equity.
 
 ---
 
@@ -205,8 +208,13 @@ Contract notes for the current core, including post-`v0.2.4` fixes:
 
 Start the isolated process:
 ```bash
+export RISK_OPERATOR_TOKEN="$(openssl rand -hex 32)"
+export RISK_TRADER_TOKEN="$(openssl rand -hex 32)"
 python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit.jsonl
+curl -H "Authorization: Bearer $RISK_TRADER_TOKEN" http://127.0.0.1:8765/health
 ```
+
+Both tokens are required and must differ unless `--allow-insecure-local-dev` is explicitly used on loopback. Both operator and trader tokens can read health; only the operator token can access control-plane routes and only the trader token can access trading routes. HTTP is unencrypted; do not expose it outside a protected local environment without an authenticated TLS proxy.
 
 | Method & Route | Request Body (JSON) | Response |
 | :--- | :--- | :--- |
@@ -264,7 +272,7 @@ python3 cli.py forensics audit.jsonl
 ## 6. Live Public-Data Paper Runner (`hyperliquid_paper.py`)
 
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/paper_001
 ```
 
 The runner uses only `POST https://api.hyperliquid.xyz/info` with public payloads: `exchangeStatus`, `l2Book`, `metaAndAssetCtxs`, and `candleSnapshot`. It never signs a request, never reads an API key, and never calls an order endpoint.
@@ -272,25 +280,25 @@ The runner uses only `POST https://api.hyperliquid.xyz/info` with public payload
 | Stage | Behavior |
 | :--- | :--- |
 | Volatility seed | 130 recent closed daily candles; close-to-close returns are sent through the audited `/seed_returns` route. Seeding updates volatility without renewing the Dead-Man's Lease. |
-| Live snapshot | Each poll builds a `Position` from the independent paper-broker position marked at mid, passes local receive time as the lease timestamp, and passes `market_stress_mult` to the core. `confirmed_total_equity` is `broker_cash + unrealized`, never read back from `RiskCore.sleeves`. `asset_daily_returns` is sent only when a *new* observation exists: a UTC-day rollover return, or an hourly-rate-limited symmetric peak-or-trough intraday shock that must exceed the un-stressed daily volatility. Calm ticks send no return, so one observation is never replayed into `/snapshot` every two seconds. |
-| Funding | One signed cashflow per crossed UTC hour: `funding_usd = -signed_notional * funding_hourly` (a long pays positive funding). It is booked to the paper broker and mirrored through `/fill` with `is_close=False, counts_for_canary=False`, so the broker/core ledger gap stays meaningful and Canary counters are untouched. |
+| Live snapshot | On an accepted book, a `Position` is built from the independent paper broker and marked at mid. The local receive time renews the core lease; confirmed equity is `broker_cash + unrealized`. After an executed fill the runner refreshes the snapshot before recording the tick. `asset_daily_returns` is sent only when a *new* observation exists: a UTC-day rollover return, or an hourly-rate-limited symmetric peak-or-trough intraday shock that must exceed the un-stressed daily volatility. |
+| Funding | If exactly one UTC hour has crossed while a position is open, a polled rate is applied as `funding_usd = -signed_notional * funding_hourly` (a long pays positive funding). The broker cashflow is mirrored through `/fill` with `is_close=False, counts_for_canary=False`. A multi-hour gap with exposure marks a fault and advances the cursor without reconstructing the missing cashflows. |
 | Stress multiplier | `compute_crypto_stress_mult` with `oi_to_spot_ratio = openInterest * markPx / dayNtlVlm`, `abs_funding_annual = abs(funding_hourly * 24 * 365)`, and neutral `spread_vs_normal` / `liq_wall_dist_pct` inputs. |
 | Decision | A 5-minute momentum probe triggers a `TradeIntent` when the move exceeds round-trip friction (`2 * fee_bps + spread_bps`); the next tick's book executes any approved entry or exit. The probe is a plumbing exercise, not a strategy claim. `--horizon-days` defaults to `1.0` as a conservative floor for the short probe horizon; it is passed explicitly to the core and telemetry. |
 | Paper fill | Walk displayed L2 levels for a VWAP; entries are sized by approved notional, exits by target quantity. Partial exits keep a pending exit active and retry on subsequent ticks. Long entry and short exit pay asks, short entry and long exit receive bids; 5 bps taker fee per side. Entry and exit `levels_consumed` are persisted on trades and tick actions. |
-| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time from `LocalMonotonicClock` (wall anchor + `time.monotonic`), so an NTP step-back cannot reject the session's own snapshots. A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops lease renewal. A pending entry older than `--stale-action-sec` expires; stale exits refresh their decision reference and still execute as `reduce_only`. |
+| Clock handling | Exchange book time, local receive time, clock skew, and request latency are recorded separately. The lease uses local receive time from `LocalMonotonicClock` (wall anchor + `time.monotonic`). A frozen `exchange_time_ms` beyond `--book-freshness-sec` stops normal tick processing, but advancing exchange timestamps are not checked against wall-clock age. A pending entry older than `--stale-action-sec` expires; a stale exit keeps its original decision-mid reference and still attempts a `reduce_only` execution. |
 | HTTP | `http.client` keeps the TLS connection alive between polls. HTTP 429, 5xx, malformed JSON, and transient network errors retry with exponential backoff (`--max-retries`, `--backoff-base-sec`, `--backoff-max-sec`). Request, retry, and reconnect counts are in the summary. |
 | Exit | Momentum flip, `--max-hold-sec` maximum hold, or end of run; exits are `reduce_only`. The end-of-run close retries transient book-fetch errors across three attempts, books any crossed funding hour first, records a frozen-book age when applicable, and preserves an already-pending exit's `decision_mid`. If the book still cannot be fetched or displayed depth is insufficient, the position stays open and the summary reports it. |
 
-Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, `run.log` if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `artifacts/live_latest` (git-ignored). Raw run files are verified with `forensics.py` and SHA-256, summarised into `reports/live_paper_summary.json`, then purged; `--clean` purges a prior raw run in the same directory before starting.
+Artifacts written to `--out-dir`: `state.json`, `audit.jsonl`, `ticks.jsonl`, a console log only if redirected by the caller, and `live_run_summary.json`. The summary includes entry and exit `S_price` statistics (reduce-only exits report `Infinity` and are filtered from the finite stats), `S_struct`, `sigma_eff`, spread and latency distributions, context age and errors, the independent broker ledger and its gap to the core sleeve, HTTP request/retry/reconnect counts, trades with levels consumed, drawdown, the forensics report, and a tamper-copy check. `exit_slippage_bps` is quantity-weighted across partial exits, and each trade keeps its per-fill `decision_mid`, `fill_price`, `filled_qty`, and `levels_consumed` records. The default `--out-dir` is `artifacts/live_latest` (git-ignored). Artifacts are retained, not automatically purged or copied into `reports/`. A fresh output directory is required; `--clean` deletes the runner's existing raw artifacts in that directory before starting and does not resume them.
 
-Limitations of this runner: funding uses the latest polled hourly rate applied once per crossed hour, so intra-hour rate changes are not modeled. It does not simulate queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot observe a tail crash and cannot validate an edge. The independent broker ledger makes `recon_mismatch` a genuine cross-check, but a zero gap only proves the paper fills, fees, and funding were recorded consistently; it does not prove exchange truth.
+Limitations of this runner: funding uses the latest polled rate for a single crossed hour even if the context is stale; that rate is not verified as the venue's finalized settlement. It does not simulate queue position, hidden liquidity, maker rebates, exchange cross-margin, liquidation, or real order management. Displayed depth is not guaranteed executable depth. A short session cannot validate an edge. The independent broker ledger makes `recon_mismatch` a useful cross-check, but a zero gap only shows agreement within its tolerance; it does not prove exchange truth or crash-safe recovery.
 
 ---
 
 ## 7. Operational Runbook & Known Boundaries
 
-- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` atomically with `last_snapshot_ts = None` (**Fail-Closed**). New entries remain rejected until your exchange poller posts a fresh `/snapshot`, while `reduce_only` exits remain allowed immediately. A persisted `fault_halted` survives restart and requires `POST /acknowledge_fault` with a reason; a fresh snapshot clears reconciliation drift but never the fault halt.
-- **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, inspect the exchange for unrecorded withdrawals, funding payments, or manual trades; resolve via `/capital_flow` or sleeve adjustment before posting the next `/snapshot`.
+- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` with `last_snapshot_ts = None`. New entries remain rejected until a fresh `/snapshot`, while validated `reduce_only` intents remain allowed. A persisted ordinary fault requires an audited acknowledgement; unresolved insolvency and unverified legacy equity cannot be acknowledged away. Startup-integrity halts block all mutations. The paper runner has no durable broker resume.
+- **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, preserve state and logs and independently inspect the source account for missed fills, funding, and capital movements. Record `/capital_flow` only for a genuine external deposit or withdrawal; do not invent a cashflow to force the ledgers to match. There is no automatic exchange-history reconciliation.
 - **Audit Integrity:** `SidecarEngine` verifies the existing `audit.jsonl` chain before appending. A tampered or structurally invalid log causes startup to fail closed. `forensics.py` requires `hash` and `prev_hash` on every non-empty record and reports missing hashes or malformed JSON as tampering.
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.
 - **State Loading:** `RiskCore.load_state` validates the JSON shape before restoring anything and raises `ValueError` on a non-object root, missing or non-dict `cfg`/`sleeves`/`vols`, non-dict entries, or a `pending_cfg` without a finite activation time.

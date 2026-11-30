@@ -8,7 +8,7 @@ The current paper runner is **not production-ready**. These milestones are seque
 | Durable state and fault tolerance | Pending | Atomic paper ledger, restart reconciliation, lifecycle, and failure injection. |
 | Strict live-market paper trading | Pending | Feed integrity, isolated margin, explicit funding uncertainty, bounded IOC simulation, and local strategy API. |
 | Fault injection and soak verification | Pending | Accelerated long-horizon test and 72-hour public-data run, including restart and reconciliation. |
-| Documentation and drift audit | Pending | Code-grounded operator documentation, assumption boundaries, and final drift checks. |
+| Documentation and drift audit | Pending | Current warnings, configuration defaults, selected formulas, authentication, and Persian/English claims were checked against code. A config-default contract test was added. The complete repository-wide interface, formula, and operational drift audit remains open. |
 
 Focused core-accounting, checkpoint, and health changes are tracked separately; no production milestone is complete. The legacy runner must not be treated as a strict, durable paper-trading system while this plan is incomplete.
 
