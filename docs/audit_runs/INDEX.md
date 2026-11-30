@@ -10,3 +10,4 @@
 | 0006 | 2026-11-30 | 30-minute-signal-aware-observation | Public feed, accounting, and telemetry | Reviewed; no signal sent, readiness blockers remain | `fix(paper): request orderly shutdown on termination signals` |
 | 0007 | 2026-11-30 | 30-minute-io-latch-observation | Public feed, sidecar writes, and accounting | Reviewed; no I/O failure injected, readiness blockers remain | `fix(sidecar): latch ambiguous audit and checkpoint failures` |
 | 0008 | 2026-11-30 | 30-minute-exit-count-observation | Public feed, fill telemetry, and accounting | Reviewed; single-fill exit counts match, readiness blockers remain | `fix(lifecycle): release simulation and test resources` |
+| 0009 | 2026-11-30 | 30-minute-risk-arithmetic-observation | Public feed, risk sizing, and accounting | Reviewed; no funding exposure or restart, readiness blockers remain | `fix(risk): reject nonfinite price-risk calculations` |
