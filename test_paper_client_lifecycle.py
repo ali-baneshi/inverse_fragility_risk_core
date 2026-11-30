@@ -1,0 +1,102 @@
+"""Paper sessions must close their public connection on every exit path."""
+
+import argparse
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import hyperliquid_paper
+from file_ownership import acquire_file_ownership
+from hyperliquid_paper import HyperliquidPublicClient
+from test_hardening import _SummaryClient
+
+
+class TrackingClient(_SummaryClient):
+    def __init__(self):
+        super().__init__()
+        self.closed = False
+        self.fail_status = False
+        self.fail_context = False
+
+    def close(self):
+        self.closed = True
+
+    def fetch_status(self):
+        if self.fail_status:
+            raise ConnectionError("scripted startup outage")
+        return super().fetch_status()
+
+    def fetch_context(self, coin):
+        if self.fail_context:
+            raise ConnectionError("scripted context outage")
+        return super().fetch_context(coin)
+
+
+class PaperClientLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / "run"
+        self.args = argparse.Namespace(
+            coin="BTC", strategy_id="A", equity=10000.0,
+            duration=0.1, poll_sec=0.05, context_sec=100.0,
+            lookback_sec=1.0, max_hold_sec=100.0, fee_bps=5.0,
+            horizon_days=1.0, seed_days=30, timeout_sec=1.0,
+            stale_action_sec=10.0, book_freshness_sec=5.0,
+            context_stale_sec=60.0, max_retries=0,
+            backoff_base_sec=0.01, backoff_max_sec=0.02,
+            out_dir=str(self.root), clean=False,
+        )
+
+    def run_with(self, client):
+        with patch.object(hyperliquid_paper, "HyperliquidPublicClient", return_value=client):
+            return hyperliquid_paper.run_paper_session(self.args)
+
+    def assert_locks_released(self):
+        with acquire_file_ownership([self.root / "state.json", self.root / "audit.jsonl"]):
+            pass
+
+    def test_successful_session_closes_client_and_releases_locks(self):
+        client = TrackingClient()
+        summary = self.run_with(client)
+        self.assertIsNone(summary["run"]["error"])
+        self.assertTrue(client.closed)
+        self.assert_locks_released()
+
+    def test_startup_failure_closes_client_and_releases_locks(self):
+        client = TrackingClient()
+        client.fail_status = True
+        with self.assertRaisesRegex(ConnectionError, "startup outage"):
+            self.run_with(client)
+        self.assertTrue(client.closed)
+        self.assert_locks_released()
+
+    def test_session_failure_closes_client_and_preserves_error(self):
+        client = TrackingClient()
+        client.fail_context = True
+        with self.assertRaisesRegex(RuntimeError, "initial market context failed"):
+            self.run_with(client)
+        self.assertTrue(client.closed)
+        self.assert_locks_released()
+
+    def test_public_close_releases_connection_without_counting_reconnect(self):
+        class Connection:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        client = HyperliquidPublicClient()
+        connection = Connection()
+        client._conn = connection
+        client.close()
+        self.assertTrue(connection.closed)
+        self.assertIsNone(client._conn)
+        self.assertEqual(client.reconnect_count, 0)
+        client.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

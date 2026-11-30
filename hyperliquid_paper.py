@@ -211,12 +211,17 @@ class HyperliquidPublicClient:
                 )
         return self._conn
 
+    def close(self) -> None:
+        if self._conn is not None:
+            connection = self._conn
+            self._conn = None
+            connection.close()
+
     def _close(self) -> None:
         if self._conn is not None:
             try:
-                self._conn.close()
+                self.close()
             finally:
-                self._conn = None
                 self.reconnect_count += 1
 
     def _backoff(self, attempt: int, retry_after: Optional[str]) -> float:
@@ -1886,6 +1891,23 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
         max_backoff_sec=args.backoff_max_sec,
         clock=clock,
     )
+    try:
+        return _run_paper_session_with_client(args, ownership, clock, client, out_dir)
+    finally:
+        client.close()
+
+
+def _run_paper_session_with_client(
+    args: argparse.Namespace,
+    ownership: Any,
+    clock: LocalMonotonicClock,
+    client: HyperliquidPublicClient,
+    out_dir: Path,
+) -> Dict[str, Any]:
+    state_path = out_dir / "state.json"
+    audit_path = out_dir / "audit.jsonl"
+    ticks_path = out_dir / "ticks.jsonl"
+    summary_path = out_dir / "live_run_summary.json"
     status = client.fetch_status()
     if status.get("specialStatuses"):
         raise RuntimeError(f"Hyperliquid reports a special exchange status: {status}")

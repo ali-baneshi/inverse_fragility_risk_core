@@ -3480,6 +3480,9 @@ class _SummaryClient:
         self.reconnect_count = 0
         self.last_latency_ms = 1.0
 
+    def close(self) -> None:
+        return None
+
     def fetch_status(self) -> dict:
         return {"status": "ok", "specialStatuses": []}
 
