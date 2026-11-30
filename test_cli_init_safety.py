@@ -53,6 +53,33 @@ class CliInitSafetyTests(unittest.TestCase):
             self.assertEqual(restored.sleeves["A"].equity, 10000.0)
             self.assertEqual(set(state.parent.iterdir()), {state, state.with_name(state.name + ".lock")})
 
+    def test_cli_entry_reservation_survives_process_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "state.json"
+            initialized = self.run_init(state)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            snapshot = json.dumps({"total_equity": 10000.0, "positions": []})
+            intent = json.dumps({
+                "strategy_id": "A", "asset": "BTC", "venue": "venue",
+                "collateral": "USDC", "side": "long", "desired_notional": 3000.0,
+            })
+
+            def evaluate(timestamp):
+                result = subprocess.run(
+                    [sys.executable, str(CLI), "eval", "--state", str(state), "--now", timestamp,
+                     "--snapshot", snapshot, "--intent", intent],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return json.loads(result.stdout)
+
+            approved = evaluate("1001")
+            self.assertEqual(approved["action"], "ALLOW")
+            self.assertIn(approved["order_id"], json.loads(state.read_text())["in_flight"])
+            rejected = evaluate("1002")
+            self.assertEqual(rejected["reason"], "STRUCTURAL_BULKHEAD_FULL")
+            self.assertIn(approved["order_id"], json.loads(state.read_text())["in_flight"])
+
     def test_existing_sidecar_state_and_audit_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             state, audit = Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"

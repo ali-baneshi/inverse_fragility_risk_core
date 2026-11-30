@@ -82,6 +82,7 @@ python3 cli.py eval --state state.json \
 # 4. Verify a Sidecar audit log (CLI eval updates state only; it does not write audit.jsonl)
 python3 cli.py forensics audit.jsonl
 ```
+`cli.py eval` persists approved entry reservations but has no fill or cancel command. Use disposable state for this diagnostic and the audited sidecar for an actual order lifecycle; do not reset a reservation while an order might still execute.
 
 ### 3. Run as an Isolated Local HTTP Sidecar
 ```bash

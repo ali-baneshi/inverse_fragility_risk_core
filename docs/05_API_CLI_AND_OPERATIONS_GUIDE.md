@@ -242,7 +242,7 @@ python3 cli.py forensics audit.jsonl
 
 `cli.py init` creates a new state file and refuses to replace any existing path. Choose a new path rather than initializing over existing risk state. Initialization and sidecar startup contend for the same state lock. Initialization requires a filesystem that supports same-directory hard links. A persistence error reported after publication can leave the new state file present; inspect it before retrying.
 
-`cli.py eval` is a one-shot state transition: it writes the updated state JSON atomically but does not create an `audit.jsonl`, and it cannot hold an in-flight reservation across separate CLI invocations. Use `sidecar.py` when concurrent callers need reservation semantics or a hash-chained audit trail. The `forensics` command analyzes a log produced by the sidecar or another writer that follows the same hash-chain format.
+`cli.py eval` is a one-shot state transition: it writes the updated state JSON atomically but does not create an `audit.jsonl`. Approved entry reservations remain in the state file across invocations and reduce later capacity, but this CLI provides no fill or cancellation command to settle them. Treat this command as a diagnostic, not a complete execution integration; use a fresh disposable state for experiments and the audited sidecar for an actual order lifecycle. Do not delete or reset a reservation if a corresponding order might still execute. The `forensics` command analyzes a log produced by the sidecar or another writer that follows the same hash-chain format.
 
 ---
 

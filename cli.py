@@ -173,9 +173,9 @@ def cmd_init(args: argparse.Namespace) -> None:
 def cmd_eval(args: argparse.Namespace) -> None:
     """Evaluate one intent against persisted state.
 
-    This is a one-shot process: it cannot hold an in-flight reservation across
-    separate CLI invocations.  Use ``sidecar.py`` when concurrent callers need
-    reservation semantics.
+    Approved entry reservations persist in the state file across invocations.
+    The CLI has no fill or cancellation command; use the audited sidecar for
+    an actual order lifecycle.
     """
     state_path = Path(args.state).resolve()
     now = _require_finite_now(args.now if args.now is not None else time.time())
