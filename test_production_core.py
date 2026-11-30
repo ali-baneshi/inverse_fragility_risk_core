@@ -1,8 +1,10 @@
 """Regressions for financial edge cases discovered in the production audit."""
 
 import json
+import math
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
@@ -10,6 +12,59 @@ from sidecar import SidecarEngine
 
 
 class FinancialBoundaryTests(unittest.TestCase):
+    def test_unrepresentable_timelock_deadlines_reject_without_mutation(self):
+        for timestamp, delay in ((1e308, 1e308), (1e20, 1.0)):
+            with self.subTest(timestamp=timestamp, delay=delay):
+                config = RiskConfig(lease_ttl_sec=1e308, config_timelock_sec=delay)
+                core = RiskCore(config)
+                core.register_sleeve("A", 10000.0)
+                core.on_snapshot(timestamp, 10000.0, [])
+                before = core.dump_state()
+                with self.assertRaisesRegex(ValueError, "timelock deadline"):
+                    core.request_config_update(replace(config, max_s_struct=0.4), timestamp)
+                self.assertEqual(core.dump_state(), before)
+                self.assertIsNone(core.pending_cfg)
+
+    def test_sidecar_audits_unrepresentable_timelock_rejection(self):
+        config = RiskConfig(lease_ttl_sec=1e308, config_timelock_sec=1e308)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, audit = root / "state.json", root / "audit.jsonl"
+            with SidecarEngine(state, audit, config=config, clock=lambda: 1e308) as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {
+                    "strategy_id": "A", "equity": 10000.0,
+                }, now=1e308)[0], 200)
+                self.assertEqual(engine.handle("/snapshot", {
+                    "total_equity": 10000.0, "positions": [],
+                }, now=1e308)[0], 200)
+                code, payload = engine.handle("/config", {
+                    "updates": {"max_s_struct": 0.4},
+                }, now=1e308)
+                self.assertEqual(code, 400, payload)
+                self.assertEqual(engine.core.cfg, config)
+                self.assertIsNone(engine.core.pending_cfg)
+            with SidecarEngine(state, audit, clock=lambda: 1e308) as restored:
+                self.assertIsNone(restored.startup_integrity_halt)
+                self.assertEqual(restored.core.cfg, config)
+                self.assertIsNone(restored.core.pending_cfg)
+            events = [json.loads(line) for line in audit.read_text().splitlines()]
+            self.assertEqual(events[-1]["event"], "config_rejected")
+
+    def test_fractional_timelock_never_rounds_down_the_wait_or_status(self):
+        config = RiskConfig(config_timelock_sec=0.3)
+        core = RiskCore(config)
+        core.register_sleeve("A", 10000.0)
+        now = 1000.1
+        core.on_snapshot(now, 10000.0, [])
+        status = core.request_config_update(replace(config, max_s_struct=0.4), now)
+        self.assertGreaterEqual(core.pending_cfg_activates_at - now, config.config_timelock_sec)
+        self.assertEqual(status, f"TIMELOCKED_UNTIL_{math.ceil(core.pending_cfg_activates_at)}")
+        just_before = math.nextafter(core.pending_cfg_activates_at, -math.inf)
+        core.on_snapshot(just_before, 10000.0, [])
+        self.assertEqual(core.cfg, config)
+        core.on_snapshot(core.pending_cfg_activates_at, 10000.0, [])
+        self.assertEqual(core.cfg.max_s_struct, 0.4)
+
     def test_hedged_dollar_volatility_overflow_rejects_new_risk(self):
         for alpha in (0.0, 0.25, 1.0):
             with self.subTest(alpha=alpha):

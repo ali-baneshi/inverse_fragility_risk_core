@@ -407,31 +407,45 @@ class RiskCore:
             raise ValueError("config update timestamp moved backwards")
         if now > self.last_snapshot_ts + self.cfg.lease_ttl_sec:
             raise ValueError("config update timestamp exceeds the telemetry lease")
-        self._maybe_activate_pending_config(self.last_snapshot_ts)
-        is_loosening = (
-            new_cfg.min_s_price < self.cfg.min_s_price
-            or new_cfg.max_s_struct > self.cfg.max_s_struct
-            or new_cfg.initial_floor_ratio < self.cfg.initial_floor_ratio
-            or new_cfg.canary_floor_ratio < self.cfg.canary_floor_ratio
-            or new_cfg.vol_floor < self.cfg.vol_floor
-            or new_cfg.hedge_alpha < self.cfg.hedge_alpha
-            or new_cfg.lease_ttl_sec > self.cfg.lease_ttl_sec
-            or new_cfg.max_recon_drift > self.cfg.max_recon_drift
-            or new_cfg.canary_ratio > self.cfg.canary_ratio
-            or new_cfg.canary_unlock_ret < self.cfg.canary_unlock_ret
-            or new_cfg.canary_unlock_trades < self.cfg.canary_unlock_trades
-            or new_cfg.canary_unlock_sec < self.cfg.canary_unlock_sec
-            or new_cfg.max_slippage_vol_mult > self.cfg.max_slippage_vol_mult
-            or new_cfg.config_timelock_sec < self.cfg.config_timelock_sec
+        active_cfg = (
+            self.pending_cfg
+            if self.pending_cfg is not None and self.last_snapshot_ts >= self.pending_cfg_activates_at
+            else self.cfg
         )
+        is_loosening = (
+            new_cfg.min_s_price < active_cfg.min_s_price
+            or new_cfg.max_s_struct > active_cfg.max_s_struct
+            or new_cfg.initial_floor_ratio < active_cfg.initial_floor_ratio
+            or new_cfg.canary_floor_ratio < active_cfg.canary_floor_ratio
+            or new_cfg.vol_floor < active_cfg.vol_floor
+            or new_cfg.hedge_alpha < active_cfg.hedge_alpha
+            or new_cfg.lease_ttl_sec > active_cfg.lease_ttl_sec
+            or new_cfg.max_recon_drift > active_cfg.max_recon_drift
+            or new_cfg.canary_ratio > active_cfg.canary_ratio
+            or new_cfg.canary_unlock_ret < active_cfg.canary_unlock_ret
+            or new_cfg.canary_unlock_trades < active_cfg.canary_unlock_trades
+            or new_cfg.canary_unlock_sec < active_cfg.canary_unlock_sec
+            or new_cfg.max_slippage_vol_mult > active_cfg.max_slippage_vol_mult
+            or new_cfg.config_timelock_sec < active_cfg.config_timelock_sec
+        )
+        deadline = None
+        if is_loosening:
+            deadline = now + active_cfg.config_timelock_sec
+            if not math.isfinite(deadline) or deadline <= now:
+                raise ValueError("timelock deadline is not representable")
+            if deadline - now < active_cfg.config_timelock_sec:
+                deadline = math.nextafter(deadline, math.inf)
+                if not math.isfinite(deadline):
+                    raise ValueError("timelock deadline is not representable")
+        self._maybe_activate_pending_config(self.last_snapshot_ts)
         self.clock_high_water = now
         if not is_loosening:
             self.cfg = new_cfg
             self.pending_cfg = None
             return "APPLIED_IMMEDIATELY"
         self.pending_cfg = new_cfg
-        self.pending_cfg_activates_at = now + self.cfg.config_timelock_sec
-        return f"TIMELOCKED_UNTIL_{int(self.pending_cfg_activates_at)}"
+        self.pending_cfg_activates_at = deadline
+        return f"TIMELOCKED_UNTIL_{math.ceil(deadline)}"
 
     def _maybe_activate_pending_config(self, now: float) -> None:
         if self.pending_cfg is not None and now >= self.pending_cfg_activates_at:
