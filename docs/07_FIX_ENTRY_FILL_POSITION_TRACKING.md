@@ -1,5 +1,8 @@
 # Fix: Filled Entries Were Not Counted Until the Next Snapshot
 
+This is a historical case study. Current checkpoint and close behavior is
+described in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md` and summarized below.
+
 ## The Problem
 
 `RiskCore` gates every new order against a live view of exposure:
@@ -54,27 +57,27 @@ record it immediately:
 
 ```python
 if not is_close and in_flight_position is not None:
-    self.positions.append(in_flight_position)
+    self.positions.append(replace(
+        in_flight_position,
+        notional=max(in_flight_position.notional, filled_notional),
+    ))
 ```
 
 The next authoritative `on_snapshot()` replaces `self.positions` wholesale, so
 there is no double counting. The in-flight reservation now bridges
 `evaluate -> fill`, and the fill bridges into the confirmed book.
 
-### Deliberate non-changes (avoiding over-engineering)
+### Subsequent changes
 
-- **Closes are not removed from the book.** The fill API does not carry the
-  closed notional, so a partial close cannot be applied exactly. Leaving the
-  position in place can only *increase* the measured dollar-vol
-  (`max(long, short) + alpha * min(long, short)` is monotone in both legs), so
-  it is conservative. The next snapshot reconciles it. Guessing a partial-close
-  size, or adding a position registry / signed exposure deltas, would be a
-  larger change for no safety gain.
-- **No schema, API, or persistence change.** `self.positions` is still not
-  persisted; a cold restart stays fail-closed until a fresh snapshot, as before.
-- **Equity / reconciliation accounting is untouched.** The fix only affects the
-  exposure book used for gating, not `sleeve.equity`, `confirmed_total_equity`,
-  or the recon guard.
+- A completed identified close removes that position, and a completed
+  unidentified single-position close removes the sole known position. A
+  partial close keeps the prior notional until the next snapshot because the
+  fill API does not provide a closed notional.
+- Schema 5 persists the last known position view. A cold restart still needs a
+  fresh snapshot before new risk; the saved view is not proof of venue state.
+  Paper-broker state is not committed atomically with the core.
+- Subsequent accounting changes preserve signed realized equity and validate
+  supplied leg marks; see the current API reference for their boundaries.
 
 ## Files Changed
 
@@ -100,7 +103,6 @@ there is no double counting. The in-flight reservation now bridges
 
 ## Residual Limitation
 
-Between a partial close and the next snapshot the book over-counts the remaining
-leg (conservative). Adapters that snapshot on their normal cadence (every tick
-in the paper runner, daily in the reference bot) reconcile this within one
-interval; the 30s dead-man's lease bounds the worst case.
+Between a partial close and the next snapshot the book retains the prior
+notional. An expired lease blocks new risk; it does not force a new snapshot or
+guarantee that an adapter or exchange position is reconciled.

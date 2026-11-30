@@ -869,6 +869,8 @@ class RiskCore:
                 self.positions[position_index] = replace(
                     target_position, unrealized_pnl=target_position.unrealized_pnl - release
                 )
+        elif is_close and counts_for_canary and open_positions == 1:
+            self.positions.remove(sleeve_positions[0])
 
         s = self.sleeves[strategy_id]
         s.unrealized_pnl = next_unrealized
@@ -1200,10 +1202,11 @@ class RiskCore:
     def dump_state(self) -> str:
         """Serialize core state to JSON (anti-amnesia across restarts; forces fresh snapshot on load)."""
         payload: Dict[str, Any] = {
-            "schema_version": 4,
+            "schema_version": 5,
             "cfg": asdict(self.cfg),
             "sleeves": {k: asdict(v) for k, v in self.sleeves.items()},
             "vols": {k: asdict(v) for k, v in self.vols.items()},
+            "positions": [asdict(position) for position in self.positions],
             "in_flight": {k: asdict(v) for k, v in self.in_flight.items()},
             "market_stress_mult": self.market_stress_mult,
             "confirmed_total_equity": self.confirmed_total_equity,
@@ -1230,9 +1233,9 @@ class RiskCore:
         if (
             isinstance(schema_version, bool)
             or not isinstance(schema_version, int)
-            or schema_version not in (1, 2, 3, 4)
+            or schema_version not in (1, 2, 3, 4, 5)
         ):
-            raise ValueError("state.schema_version must be 1, 2, 3, or 4")
+            raise ValueError("state.schema_version must be 1, 2, 3, 4, or 5")
         for key in ("cfg", "sleeves", "vols"):
             if not isinstance(data.get(key), dict):
                 raise ValueError(f"state.{key} must be a JSON object")
@@ -1322,6 +1325,44 @@ class RiskCore:
                     existing.sigma_slow = max(existing.sigma_slow, vol.sigma_slow)
             core.sleeves = sleeves
             core.vols = vols
+            raw_positions = data.get("positions") if schema_version >= 5 else []
+            if not isinstance(raw_positions, list):
+                raise ValueError("state.positions must be a list")
+            positions = []
+            for raw_position in raw_positions:
+                if not isinstance(raw_position, dict):
+                    raise ValueError("state positions must be JSON objects")
+                position_data = dict(raw_position)
+                roots = position_data.get("risk_roots", ())
+                if not isinstance(roots, (list, tuple)):
+                    raise ValueError("state position risk_roots must be a list")
+                position_data["risk_roots"] = tuple(roots)
+                position = Position(**position_data)
+                core._validate_position(position)
+                positions.append(position)
+            for strategy_id, sleeve in sleeves.items():
+                sleeve_positions = [
+                    position for position in positions if position.strategy_id == strategy_id
+                ]
+                identified = [
+                    position for position in sleeve_positions if position.position_id is not None
+                ]
+                position_ids = [position.position_id for position in identified]
+                if len(position_ids) != len(set(position_ids)):
+                    raise ValueError("state position IDs must be unique within a sleeve")
+                if identified and len(identified) == len(sleeve_positions):
+                    try:
+                        leg_total = _require_finite(
+                            math.fsum(position.unrealized_pnl for position in identified),
+                            "state sum of position marks",
+                        )
+                    except OverflowError as exc:
+                        raise ValueError("state sum of position marks must be finite") from exc
+                    if not math.isclose(
+                        leg_total, sleeve.unrealized_pnl, rel_tol=0.0, abs_tol=1e-8
+                    ):
+                        raise ValueError("state position marks do not sum to the sleeve mark")
+            core.positions = positions
             raw_in_flight = data.get("in_flight", {})
             if not isinstance(raw_in_flight, dict):
                 raise ValueError("state.in_flight must be a JSON object")

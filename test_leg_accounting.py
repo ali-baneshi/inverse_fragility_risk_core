@@ -1,10 +1,11 @@
 """Per-position mark validation for multi-leg sleeves."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from risk_core import Position, RiskCore
+from risk_core import Position, RiskCore, TradeIntent
 from sidecar import SidecarEngine
 
 
@@ -119,6 +120,116 @@ class LegAccountingTests(unittest.TestCase):
         self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
         self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 100.0)
         self.assertTrue(core.fault_halted)
+
+    def test_completed_unidentified_close_removes_known_position(self):
+        core = RiskCore()
+        core.register_sleeve("strategy", 10000.0)
+        position = Position("strategy", "BTC", "venue", "USDC", "long", 1000.0)
+        core.on_snapshot(1000.0, 10100.0, [position],
+                         sleeve_unrealized_pnl={"strategy": 100.0})
+        core.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+                     released_unrealized_pnl=100.0)
+        self.assertEqual(core.positions, [])
+        self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 0.0)
+
+    def test_identified_positions_and_marks_survive_checkpoint(self):
+        core = self.marked_core()
+        core.on_fill(None, "strategy", -100.0, -0.1, 1001.0,
+                     released_unrealized_pnl=-100.0, position_id="loss")
+        restored = RiskCore.load_state(core.dump_state())
+        self.assertIsNone(restored.last_snapshot_ts)
+        self.assertEqual(len(restored.positions), 1)
+        self.assertEqual(restored.positions[0].position_id, "gain")
+        self.assertEqual(restored.positions[0].unrealized_pnl, 100.0)
+        restored.on_fill(None, "strategy", 100.0, 0.1, 1002.0,
+                         released_unrealized_pnl=100.0, position_id="gain")
+        self.assertEqual(restored.sleeves["strategy"].equity, 10000.0)
+        self.assertEqual(restored.positions, [])
+
+    def test_current_checkpoint_rejects_missing_or_inconsistent_positions(self):
+        state = json.loads(self.marked_core().dump_state())
+        missing = dict(state)
+        missing.pop("positions", None)
+        with self.assertRaises(ValueError):
+            RiskCore.load_state(json.dumps(missing))
+        state["positions"][0]["unrealized_pnl"] = -99.0
+        with self.assertRaises(ValueError):
+            RiskCore.load_state(json.dumps(state))
+
+    def test_checkpoint_rejects_duplicate_ids_and_unknown_sleeves(self):
+        for failure in ("duplicate", "unknown_sleeve"):
+            with self.subTest(failure=failure):
+                state = json.loads(self.marked_core().dump_state())
+                if failure == "duplicate":
+                    state["positions"][1]["position_id"] = "loss"
+                else:
+                    state["positions"][1]["strategy_id"] = "missing"
+                with self.assertRaises(ValueError):
+                    RiskCore.load_state(json.dumps(state))
+
+    def test_legacy_version_four_requires_a_fresh_position_snapshot(self):
+        state = json.loads(self.marked_core().dump_state())
+        state["schema_version"] = 4
+        state.pop("positions")
+        restored = RiskCore.load_state(json.dumps(state))
+        self.assertEqual(restored.positions, [])
+        self.assertIsNone(restored.last_snapshot_ts)
+        decision = restored.evaluate(
+            TradeIntent("strategy", "BTC", "venue", "USDC", "long", 100.0), 1001.0
+        )
+        self.assertEqual(decision.reason, "STALE_TELEMETRY_LEASE_EXPIRED")
+
+    def test_mixed_identified_and_new_entry_state_can_restart(self):
+        core = self.marked_core()
+        decision = core.evaluate(
+            TradeIntent("strategy", "SOL", "venue", "USDC", "long", 100.0), 1001.0
+        )
+        self.assertIsNotNone(decision.order_id)
+        core.on_fill(decision.order_id, "strategy", 0.0, 0.0, 1001.0,
+                     is_close=False, counts_for_canary=False, filled_notional=100.0)
+        restored = RiskCore.load_state(core.dump_state())
+        self.assertEqual(len(restored.positions), 3)
+        self.assertEqual(sum(position.position_id is None for position in restored.positions), 1)
+        with self.assertRaises(ValueError):
+            restored.on_fill(None, "strategy", -100.0, -0.1, 1002.0,
+                             released_unrealized_pnl=-100.0, position_id="loss")
+
+    def test_sidecar_restores_identified_positions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, audit = root / "state.json", root / "audit.jsonl"
+            with SidecarEngine(state, audit, clock=lambda: 1002.0) as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {
+                    "strategy_id": "strategy", "equity": 10000.0,
+                }, now=999.0)[0], 200)
+                positions = [
+                    {"strategy_id": "strategy", "asset": asset, "venue": "venue",
+                     "collateral": "USDC", "side": side, "notional": 1000.0,
+                     "position_id": identity, "unrealized_pnl": mark}
+                    for asset, side, identity, mark in (
+                        ("BTC", "long", "loss", -100.0),
+                        ("ETH", "short", "gain", 100.0),
+                    )
+                ]
+                self.assertEqual(engine.handle("/snapshot", {
+                    "total_equity": 10000.0, "positions": positions,
+                    "sleeve_unrealized_pnl": {"strategy": 0.0},
+                }, now=1000.0)[0], 200)
+                self.assertEqual(engine.handle("/fill", {
+                    "strategy_id": "strategy", "position_id": "loss",
+                    "realized_pnl": -100.0, "raw_return": -0.1,
+                    "released_unrealized_pnl": -100.0,
+                }, now=1001.0)[0], 200)
+            with SidecarEngine(state, audit, clock=lambda: 1002.0) as restarted:
+                self.assertIsNone(restarted.core.last_snapshot_ts)
+                self.assertEqual(restarted.core.positions[0].position_id, "gain")
+                self.assertEqual(restarted.handle("/fill", {
+                    "strategy_id": "strategy", "position_id": "gain",
+                    "realized_pnl": 100.0, "raw_return": 0.1,
+                    "released_unrealized_pnl": 100.0,
+                }, now=1002.0)[0], 200)
+                self.assertEqual(restarted.core.sleeves["strategy"].equity, 10000.0)
+                self.assertEqual(restarted.core.positions, [])
 
     def test_snapshot_rejects_overflowing_marked_equity_before_mutation(self):
         core = RiskCore()

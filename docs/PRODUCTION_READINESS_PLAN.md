@@ -4,15 +4,15 @@ The current paper runner is **not production-ready**. These milestones are seque
 
 | Milestone | Status | Evidence / remaining work |
 | --- | --- | --- |
-| Core correctness and financial accounting | In progress | Signed cash, marked-equity insolvency, identified leg releases, finite aggregate equity, and Canary survival sizing have targeted regressions. Legacy positive balances are quarantined rather than assumed safe. Open-position identities are not persisted; closes may still be recorded before the first post-restart snapshot. Wider financial and restart verification remains necessary. |
+| Core correctness and financial accounting | In progress | Signed cash, marked-equity insolvency, identified leg releases, finite aggregate equity, and Canary survival sizing have targeted regressions. Legacy positive balances are quarantined rather than assumed safe. Schema 5 retains the last core position view, but closes may still be recorded before the first post-restart snapshot. Wider financial and restart verification remains necessary. |
 | Durable state and fault tolerance | Pending | Atomic paper ledger, restart reconciliation, lifecycle, and failure injection. |
 | Strict live-market paper trading | Pending | Feed integrity, isolated margin, explicit funding uncertainty, bounded IOC simulation, and local strategy API. |
 | Fault injection and soak verification | Pending | Accelerated long-horizon test and 72-hour public-data run, including restart and reconciliation. |
 | Documentation and drift audit | Pending | Code-grounded operator documentation, assumption boundaries, and final drift checks. |
 
-A focused core-accounting checkpoint is recorded; no production milestone is complete. The legacy runner must not be treated as a strict, durable paper-trading system while this plan is incomplete.
+Focused core-accounting, checkpoint, and health changes are tracked separately; no production milestone is complete. The legacy runner must not be treated as a strict, durable paper-trading system while this plan is incomplete.
 
-Current regression evidence: `python3 -m unittest -v test_economic_accounting test_leg_accounting test_production_core` passed 31 tests, `python3 run_all.py` passed 11 suites, and `~/.foundry/bin/forge test` passed 46 tests. The default `forge` on this machine is a different program. Earlier completed-trade tests emitted file-handle `ResourceWarning`s; these results are not evidence of a clean long-running lifecycle.
+Current regression evidence: `python3 -m unittest -v test_economic_accounting test_leg_accounting test_production_core` passed 38 tests, `python3 -m unittest -v test_operational_health` passed eight tests, `python3 run_all.py` passed 11 suites, and `~/.foundry/bin/forge test` passed 46 tests. The default `forge` on this machine is a different program. Earlier completed-trade tests emitted file-handle `ResourceWarning`s; these results are not evidence of a clean long-running lifecycle.
 
 ## Ten-minute review: 2026-11-30
 
