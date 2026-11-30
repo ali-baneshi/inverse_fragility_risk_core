@@ -1722,11 +1722,18 @@ class PaperSession:
                         "action": action_record,
                     },
                 )
-                self.error = None
                 if remaining is None:
+                    self.error = None
                     return
                 if attempt < 3:
                     self.sleep(self.cfg.poll_sec)
+                else:
+                    code, payload = self.engine.mark_fault(
+                        "PAPER_SHUTDOWN_OPEN_EXPOSURE", now=final_book.received_at
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"open-exposure fault could not be recorded: {payload}")
+                    self.error = f"end_of_run_unclosed_exposure: {remaining.qty}"
             except Exception as exc:
                 self.tick_index += 1
                 error_record: Dict[str, Any] = {
@@ -1744,6 +1751,12 @@ class PaperSession:
                 if attempt < 3:
                     self.sleep(self.cfg.poll_sec)
                     continue
+                if self.broker.position is not None and not self.engine.core.fault_halted:
+                    code, payload = self.engine.mark_fault(
+                        "PAPER_SHUTDOWN_CLOSE_FAILED", now=self.clock()
+                    )
+                    if code != 200:
+                        self.error += f"; shutdown fault could not be recorded: {payload}"
                 return
 
 

@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from forensics import analyze_audit_log
 from hyperliquid_paper import PaperSession
 from sidecar import SidecarEngine
 from test_fault_injection import _FakeClock, _paper_config
@@ -87,6 +88,8 @@ class PaperFreshnessTests(unittest.TestCase):
         self.assertIsNotNone(self.session.broker.position)
         self.assertEqual(self.session.trades, [])
         self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 3)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(analyze_audit_log(self.engine.audit_path).fault_halts, 1)
 
     def test_end_of_run_does_not_fill_against_future_books(self):
         self.session._tick(self.output)
