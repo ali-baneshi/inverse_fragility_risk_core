@@ -172,6 +172,8 @@ class SleeveState:
     canary_entered_at: float = 0.0
     vault_hwm: float = 0.0
     vault_swept_total: float = 0.0
+    cumulative_realized_pnl: float = 0.0
+    insolvency_unresolved: bool = False
 
 
 @dataclass
@@ -237,6 +239,8 @@ class RiskCore:
         _require_text(reason, "reason")
         if not self.fault_halted:
             raise ValueError("core is not fault-halted")
+        if any(s.insolvency_unresolved for s in self.sleeves.values()):
+            raise ValueError("unresolved insolvency requires retiring this state")
         self.fault_halted = False
         self.fault_reason = None
 
@@ -595,8 +599,6 @@ class RiskCore:
                 if not counts_for_canary or not is_close:
                     raise ValueError("trade_realized_pnl requires a completed closing fill")
             if counts_for_canary:
-                if raw_return <= -1.0:
-                    raise ValueError("raw_return must be greater than -1.0")
                 return_pnl = realized_pnl if trade_realized_pnl is None else trade_realized_pnl
                 if (
                     (return_pnl > 0.0 and raw_return <= 0.0)
@@ -655,6 +657,15 @@ class RiskCore:
                     raise ValueError("side is required for priced fills without an in-flight order")
 
             s = self.sleeves[strategy_id]
+            next_economic_equity = _require_finite(
+                s.equity + realized_pnl, "equity after realized_pnl"
+            )
+            next_cumulative_realized = _require_finite(
+                s.cumulative_realized_pnl + realized_pnl, "cumulative realized PnL"
+            )
+            open_positions = sum(
+                1 for position in self.positions if position.strategy_id == strategy_id
+            )
             if released_unrealized_pnl is not None:
                 released_unrealized_pnl = _require_finite(
                     released_unrealized_pnl, "released_unrealized_pnl"
@@ -663,9 +674,6 @@ class RiskCore:
                 if released_unrealized_pnl is not None:
                     release = released_unrealized_pnl
                 else:
-                    open_positions = sum(
-                        1 for position in self.positions if position.strategy_id == strategy_id
-                    )
                     if not counts_for_canary or open_positions > 1:
                         raise ValueError(
                             "released_unrealized_pnl is required for partial or "
@@ -688,6 +696,10 @@ class RiskCore:
                     raise ValueError(
                         "released_unrealized_pnl exceeds the positive sleeve mark"
                     )
+                if open_positions == 1 and mark > 0.0 and release < 0.0:
+                    raise ValueError(
+                        "released_unrealized_pnl has the opposite sign to the single-position mark"
+                    )
         except ValueError as exc:
             self._fail_closed(f"Invalid fill: {exc}", "INVALID_FILL")
 
@@ -702,7 +714,11 @@ class RiskCore:
         if abs(s.unrealized_pnl) < 1e-9:
             s.unrealized_pnl = 0.0
 
-        s.equity = max(0.0, s.equity + realized_pnl)
+        s.cumulative_realized_pnl = next_cumulative_realized
+        s.equity = max(0.0, next_economic_equity)
+        if next_economic_equity < 0.0:
+            s.insolvency_unresolved = True
+            self.mark_fault("Realized loss exceeds sleeve equity; settlement is unresolved")
         # Keep the authoritative confirmed total in sync with realized cash
         # events.  A fill converts ``release`` of marked unrealized PnL into
         # ``realized_pnl`` of settled equity, so the exchange-visible total
@@ -1009,7 +1025,7 @@ class RiskCore:
     def dump_state(self) -> str:
         """Serialize core state to JSON (anti-amnesia across restarts; forces fresh snapshot on load)."""
         payload: Dict[str, Any] = {
-            "schema_version": 2,
+            "schema_version": 3,
             "cfg": asdict(self.cfg),
             "sleeves": {k: asdict(v) for k, v in self.sleeves.items()},
             "vols": {k: asdict(v) for k, v in self.vols.items()},
@@ -1038,9 +1054,9 @@ class RiskCore:
         if (
             isinstance(schema_version, bool)
             or not isinstance(schema_version, int)
-            or schema_version not in (1, 2)
+            or schema_version not in (1, 2, 3)
         ):
-            raise ValueError("state.schema_version must be 1 or 2")
+            raise ValueError("state.schema_version must be 1, 2, or 3")
         for key in ("cfg", "sleeves", "vols"):
             if not isinstance(data.get(key), dict):
                 raise ValueError(f"state.{key} must be a JSON object")
@@ -1066,11 +1082,16 @@ class RiskCore:
                 _require_text(strategy_id, "state sleeve key")
                 if not isinstance(raw_sleeve, dict):
                     raise ValueError("state sleeve entries must be JSON objects")
+                if schema_version == 3 and not {
+                    "cumulative_realized_pnl", "insolvency_unresolved"
+                }.issubset(raw_sleeve):
+                    raise ValueError("version 3 sleeve is missing financial state")
                 sleeve = SleeveState(**raw_sleeve)
                 for name in (
                     "equity",
                     "ema_equity",
                     "floor",
+                    "cumulative_realized_pnl",
                     "unrealized_pnl",
                     "canary_cum_ret",
                     "canary_entered_at",
@@ -1084,6 +1105,10 @@ class RiskCore:
                     raise ValueError("sleeve.canary_trades must be non-negative")
                 if not isinstance(sleeve.in_canary, bool):
                     raise ValueError("sleeve.in_canary must be a boolean")
+                if not isinstance(sleeve.insolvency_unresolved, bool):
+                    raise ValueError("sleeve.insolvency_unresolved must be a boolean")
+                if sleeve.insolvency_unresolved and not fault_halted:
+                    raise ValueError("unresolved insolvency requires a fault halt")
                 if sleeve.equity < 0.0 or sleeve.ema_equity < 0.0 or sleeve.floor < 0.0:
                     raise ValueError("sleeve equity, EMA, and floor must be non-negative")
                 if sleeve.vault_hwm < 0.0 or sleeve.vault_swept_total < 0.0:

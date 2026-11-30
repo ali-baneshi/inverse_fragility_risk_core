@@ -36,6 +36,11 @@ All Python modules in this repository use **Python 3.10+ standard library only (
 
 ---
 
+## Current financial boundary changes
+
+- A release from exactly one confirmed position cannot have the opposite sign to a positive sleeve mark. With multiple positions, an explicitly supplied negative leg mark may coexist with a positive sleeve mark; the core does not independently verify that leg mark.
+- Completed-trade returns at or below -100% are accepted: for example, a short position can lose more than its entry notional. Canary probation resets on a negative compounded return. Sleeve equity remains floored at zero; a realized loss exceeding sleeve equity permanently halts that state because settlement is unresolved. A normal fault acknowledgement cannot clear it; preserve the state for investigation and retire it. `cumulative_realized_pnl` preserves subsequent realized cashflows, but starts at zero for states written before this field existed and is not a venue debt calculation. New checkpoints use schema version 3; versions 1 and 2 remain readable by this version, but older releases cannot read version 3.
+
 ## 1b. Frozen core `v0.2.1` notes
 
 `v0.2.1` (tag on top of `v0.2.0`) freezes the core after the post-audit remediation. Behavioural changes since `v0.2.0`:
