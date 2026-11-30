@@ -97,6 +97,25 @@ class PaperFundingGuardTests(unittest.TestCase):
         )
         self.assert_funding_failure(3600.0, "PAPER_CASHFLOW_UNREPRESENTABLE")
 
+    def test_overflowing_estimated_funding_faults_and_survives_restart(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=1e308,
+        )
+        self.assert_funding_failure(3600.0, "PAPER_CASHFLOW_UNREPRESENTABLE")
+        self.assertEqual(self.engine.core.fault_reason, "PAPER_CASHFLOW_UNREPRESENTABLE")
+        state_path = self.engine.state_path
+        self.engine.close()
+        with SidecarEngine(state_path, self.audit, clock=lambda: 3600.0) as restarted:
+            self.assertTrue(restarted.core.fault_halted)
+            self.assertEqual(restarted.core.fault_reason, "PAPER_CASHFLOW_UNREPRESENTABLE")
+            self.assertNotIn("paper-funding", restarted.core.cashflow_streams)
+
+    def test_negative_overflowing_estimated_funding_is_not_booked(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=-1e308,
+        )
+        self.assert_funding_failure(3600.0, "PAPER_CASHFLOW_UNREPRESENTABLE")
+
     def test_strict_mode_halts_without_estimated_settlement(self):
         self.session.cfg = replace(self.session.cfg, allow_estimated_funding=False)
         self.session.last_context = replace(

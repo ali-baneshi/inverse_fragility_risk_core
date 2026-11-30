@@ -1602,7 +1602,8 @@ class PaperSession:
             for _ in range(self.last_funding_hour + 1, hour + 1):
                 amount = -signed_notional * rate
                 if not math.isfinite(amount):
-                    raise ValueError("funding cashflow must be finite")
+                    _paper_fill_failure(self.engine, "PAPER_CASHFLOW_UNREPRESENTABLE",
+                                        book.received_at, ValueError("funding cashflow must be finite"))
                 if signed_notional != 0.0 and rate != 0.0 and amount == 0.0:
                     _paper_fill_failure(self.engine, "PAPER_CASHFLOW_UNREPRESENTABLE",
                                         book.received_at, ValueError("funding underflows"))
