@@ -189,7 +189,7 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 curl -H "Authorization: Bearer $RISK_TRADER_TOKEN" http://127.0.0.1:8765/health
 ```
 
-Both tokens are required and must differ unless `--allow-insecure-local-dev` is explicitly used on loopback. Both operator and trader tokens can read health; only the operator token can access control-plane routes and only the trader token can access trading routes. HTTP is unencrypted; do not expose it outside a protected local environment without an authenticated TLS proxy.
+Both tokens are required and must differ unless `--allow-insecure-local-dev` is explicitly used on loopback. Configured tokens must be nonempty ASCII without surrounding whitespace; a non-ASCII bearer is rejected. Both operator and trader tokens can read health; only the operator token can access control-plane routes and only the trader token can access trading routes. HTTP is unencrypted; do not expose it outside a protected local environment without an authenticated TLS proxy.
 
 ### Sidecar options
 

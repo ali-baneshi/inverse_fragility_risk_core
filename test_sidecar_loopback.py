@@ -15,6 +15,37 @@ import sidecar
 
 
 class SidecarLoopbackTests(unittest.TestCase):
+    def test_non_ascii_bearer_is_rejected_without_terminating_handler(self):
+        for token in ("é", " padded", "padded "):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                sidecar.AuthConfig(operator_token=token, trader_token="trader")
+        auth = sidecar.AuthConfig(operator_token="operator", trader_token="trader")
+        self.assertIsNone(auth.role_for_token("é"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with sidecar.SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                server = sidecar.BoundedThreadingHTTPServer(
+                    ("127.0.0.1", 0), sidecar.make_handler(engine, auth)
+                )
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=2.0)
+                try:
+                    connection.request("GET", "/health", headers={"Authorization": "Bearer é"})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 401)
+                    response.read()
+                    connection.request("GET", "/health", headers={"Authorization": "Bearer trader"})
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                finally:
+                    connection.close()
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=2.0)
+                self.assertFalse(thread.is_alive())
+
     def test_localhost_is_bound_to_numeric_ipv4_without_dns(self):
         seen = []
         original_bind = socket.socket.bind

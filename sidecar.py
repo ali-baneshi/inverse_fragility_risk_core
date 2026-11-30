@@ -66,16 +66,18 @@ class AuthConfig:
     def __post_init__(self) -> None:
         if not self.enabled:
             return
-        if not self.operator_token or not self.operator_token.strip():
-            raise ValueError("operator_token is required when authentication is enabled")
-        if not self.trader_token or not self.trader_token.strip():
-            raise ValueError("trader_token is required when authentication is enabled")
+        for name in ("operator_token", "trader_token"):
+            token = getattr(self, name)
+            if not isinstance(token, str) or not token or token != token.strip() or not token.isascii():
+                raise ValueError(f"{name} must be nonempty ASCII without surrounding whitespace")
         if hmac.compare_digest(self.operator_token, self.trader_token):
             raise ValueError("operator and trader tokens must be distinct")
 
     def role_for_token(self, token: str) -> Optional[str]:
         if not self.enabled:
             return "insecure"
+        if not isinstance(token, str) or not token.isascii():
+            return None
         if self.operator_token and hmac.compare_digest(token, self.operator_token):
             return "operator"
         if self.trader_token and hmac.compare_digest(token, self.trader_token):
