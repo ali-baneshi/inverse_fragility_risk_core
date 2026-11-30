@@ -52,6 +52,18 @@ class VolatilityIdentityTests(unittest.TestCase):
         self.assertAlmostEqual(core.get_vol_state(" BTC ").sigma_slow, 0.48)
         self.assertEqual(core.sigma_eff("ETH"), 0.05)
 
+    def test_direct_sigma_rejects_invalid_horizon_and_clamps_positive_dust(self):
+        core = self.make_core()
+        state = core.dump_state()
+        for horizon in (True, False, None, "1", float("nan"), float("inf"),
+                        -float("inf"), 0.0, -1.0, 10**400):
+            with self.subTest(horizon=horizon):
+                with self.assertRaises(ValueError):
+                    core.sigma_eff("BTC", horizon)
+                self.assertEqual(core.dump_state(), state)
+        self.assertEqual(core.sigma_eff("BTC", 5e-324), core.sigma_eff("BTC", 1e-4))
+        self.assertAlmostEqual(core.sigma_eff("BTC", 4.0), 0.1)
+
     def test_slippage_brake_uses_same_estimate(self):
         core = self.make_core()
         core.on_snapshot(1000, 10000, [], {"BTC": 0.5})

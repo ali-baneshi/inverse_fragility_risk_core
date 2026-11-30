@@ -1296,6 +1296,7 @@ class PaperSession:
         self.last_context_at = 0.0
         self.last_exchange_time_ms = 0
         self.last_exchange_advance_at = 0.0
+        self.consumed_depth_timestamp: Dict[str, int] = {}
         self.last_progress = 0.0
         self.error: Optional[str] = None
         self.tick_index = 0
@@ -1437,6 +1438,9 @@ class PaperSession:
         if age_sec < 0.0:
             return "future_book_timestamp"
         return None
+
+    def _depth_consumed(self, book: BookSnapshot, side: str) -> bool:
+        return self.consumed_depth_timestamp.get(side) == book.exchange_time_ms
 
     def _require_execution_data(
         self, book: BookSnapshot, *, order_id: Optional[str] = None,
@@ -1842,6 +1846,23 @@ class PaperSession:
                     "age_sec": round(age, 3),
                 }
                 self.pending_action = None
+            elif (
+                self.pending_action["kind"] == "entry"
+                and not context_stale
+                and self._depth_consumed(book, self.pending_action["side"])
+            ) or (
+                self.pending_action["kind"] == "exit"
+                and self.broker.position is not None
+                and self._depth_consumed(
+                    book, "short" if self.broker.position.side == "long" else "long"
+                )
+            ):
+                action_record = {
+                    "kind": self.pending_action["kind"],
+                    "action": "DEFERRED",
+                    "reason": "BOOK_DEPTH_ALREADY_CONSUMED",
+                    "age_sec": round(age, 3),
+                }
             elif self.pending_action["kind"] == "entry":
                 if context_stale:
                     # Stale market context means stress_mult / funding are
@@ -1943,6 +1964,8 @@ class PaperSession:
                                 ),
                             )
                             account_changed = position is not None
+                            if position is not None:
+                                self.consumed_depth_timestamp[self.pending_action["side"]] = book.exchange_time_ms
                             action_record["levels_consumed"] = (
                                 position.entry_levels_consumed if position is not None else None
                             )
@@ -2019,6 +2042,7 @@ class PaperSession:
                         execution_id=action_record["execution_attempt_id"],
                     )
                     if fill_info is not None:
+                        self.consumed_depth_timestamp[exit_side] = book.exchange_time_ms
                         self.close_sequence += 1
                         account_changed = True
                         action_record["size_decimals"] = (
@@ -2219,6 +2243,8 @@ class PaperSession:
                 self._check_paper_ledger(final_book)
                 retry_safe = True
                 exit_side = "short" if self.broker.position.side == "long" else "long"
+                if self._depth_consumed(final_book, exit_side):
+                    raise RuntimeError("BOOK_DEPTH_ALREADY_CONSUMED")
                 retry_safe = False
                 code, decision = self.engine.handle(
                     "/evaluate",
@@ -2289,6 +2315,7 @@ class PaperSession:
                 )
                 self._check_paper_ledger()
                 if fill_info is not None:
+                    self.consumed_depth_timestamp[exit_side] = final_book.exchange_time_ms
                     self.close_sequence += 1
                     action_record["levels_consumed"] = fill_info["levels_consumed"]
                     action_record["size_decimals"] = size_decimals

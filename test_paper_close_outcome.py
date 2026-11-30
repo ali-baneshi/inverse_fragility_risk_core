@@ -75,6 +75,41 @@ class PaperCloseOutcomeTests(unittest.TestCase):
             self.session.trades[0]["net_pnl"], places=7,
         )
 
+    def test_frozen_shutdown_book_cannot_fill_the_same_depth_twice(self):
+        self.client.bid_qty = self.initial_quantity * 0.6
+        frozen_timestamp = self.session.last_exchange_time_ms
+        fetch = self.client.fetch_book
+        with patch.object(self.client, "fetch_book", side_effect=lambda coin: replace(
+            fetch(coin), exchange_time_ms=frozen_timestamp
+        )):
+            self.session._close_at_end(io.StringIO())
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertAlmostEqual(self.session.broker.position.qty, self.initial_quantity * 0.4)
+        self.assertIn("BOOK_DEPTH_ALREADY_CONSUMED", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(self.session.close_sequence, 1)
+        self.assertEqual(len(self.session.trades), 0)
+
+    def test_shutdown_retries_after_frozen_book_advances(self):
+        self.client.bid_qty = self.initial_quantity * 0.6
+        frozen_timestamp = self.session.last_exchange_time_ms
+        fetch = self.client.fetch_book
+        calls = []
+
+        def fetch_with_advance(coin):
+            calls.append(coin)
+            book = fetch(coin)
+            return replace(book, exchange_time_ms=frozen_timestamp) if len(calls) < 3 else book
+
+        with patch.object(self.client, "fetch_book", side_effect=fetch_with_advance):
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(len(calls), 3)
+        self.assertIsNone(self.session.error)
+        self.assertIsNone(self.session.broker.position)
+        self.assertEqual(self.session.close_sequence, 2)
+        self.assertAlmostEqual(self.session.broker.cash - 10000.0,
+                               self.session.trades[0]["net_pnl"], places=7)
+
     def test_shutdown_partial_keeps_preexisting_decision_reference(self):
         self.session.pending_action = {
             "kind": "exit", "exit_reason": "TEST", "decision_mid": 100.0,

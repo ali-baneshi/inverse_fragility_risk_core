@@ -613,6 +613,9 @@ class RiskCore:
         return self.vols.get(_canonical_asset(asset))
 
     def sigma_eff(self, asset: str, horizon_days: float = 1.0) -> float:
+        horizon_days = _require_finite(horizon_days, "horizon_days")
+        if horizon_days <= 0.0:
+            raise ValueError("horizon_days must be positive")
         v = self.get_vol_state(asset)
         daily = max(v.sigma_fast, v.sigma_slow, self.cfg.vol_floor) if v else max(0.05, self.cfg.vol_floor)
         return daily * self.market_stress_mult * math.sqrt(max(horizon_days, 1e-4))

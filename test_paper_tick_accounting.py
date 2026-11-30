@@ -4,6 +4,7 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 from unittest.mock import patch
@@ -91,6 +92,65 @@ class PaperTickAccountingTests(unittest.TestCase):
         self.assertAlmostEqual(
             self.session.broker.cash - 10000.0, trade["net_pnl"], places=7,
         )
+
+    def test_partial_exit_waits_for_new_book_before_reusing_depth(self):
+        self.session._tick(self.output)
+        quantity = self.session.broker.position.qty
+        self.client.bid_qty = quantity * 0.6
+        self.session.pending_action = {
+            "kind": "exit", "exit_reason": "TEST", "decision_mid": 100.0,
+            "decision_ts": self.clock.now,
+        }
+        frozen_timestamp = self.session.last_exchange_time_ms
+        fetch = self.client.fetch_book
+        with patch.object(self.client, "fetch_book", side_effect=lambda coin: replace(
+            fetch(coin), exchange_time_ms=frozen_timestamp
+        )):
+            self.clock.now += 1.0
+            self.session._tick(self.output)
+            remaining = self.session.broker.position.qty
+            cash = self.session.broker.cash
+            self.assertTrue(self.session.ticks[-1]["action"]["partial"])
+            self.clock.now += 1.0
+            self.session._tick(self.output)
+            self.assertEqual(self.session.broker.position.qty, remaining)
+            self.assertEqual(self.session.broker.cash, cash)
+            self.assertEqual(self.session.ticks[-1]["action"]["reason"], "BOOK_DEPTH_ALREADY_CONSUMED")
+            self.assertEqual(self.session.pending_action["kind"], "exit")
+        self.clock.now += 1.0
+        self.session._tick(self.output)
+        self.assertIsNone(self.session.broker.position)
+        self.assertEqual(len(self.session.trades), 1)
+        self.assertAlmostEqual(self.session.broker.cash - 10000.0,
+                               self.session.trades[0]["net_pnl"], places=7)
+
+    def test_entry_waits_if_its_side_was_consumed_by_a_close(self):
+        self.session._tick(self.output)
+        frozen_timestamp = self.session.last_exchange_time_ms
+        fetch = self.client.fetch_book
+        with patch.object(self.client, "fetch_book", side_effect=lambda coin: replace(
+            fetch(coin), exchange_time_ms=frozen_timestamp
+        )):
+            self.clock.now += 1.0
+            self.session.pending_action = {
+                "kind": "exit", "exit_reason": "TEST", "decision_mid": 100.0,
+                "decision_ts": self.clock.now,
+            }
+            self.session._tick(self.output)
+            self.assertIsNone(self.session.broker.position)
+            self.clock.now += 1.0
+            self.session.pending_action = {
+                "kind": "entry", "side": "short", "decision_mid": 100.0,
+                "decision_ts": self.clock.now,
+            }
+            self.session._tick(self.output)
+            self.assertIsNone(self.session.broker.position)
+            self.assertEqual(self.engine.core.in_flight, {})
+            self.assertEqual(self.session.ticks[-1]["action"]["reason"], "BOOK_DEPTH_ALREADY_CONSUMED")
+            self.assertEqual(self.session.pending_action["kind"], "entry")
+        self.clock.now += 1.0
+        self.session._tick(self.output)
+        self.assertEqual(self.session.broker.position.side, "short")
 
     def test_partial_and_unfilled_retries_keep_original_exit_reference(self):
         self.session._tick(self.output)
