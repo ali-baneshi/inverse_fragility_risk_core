@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 from adapter_example import GuardedExchange, _MockExchange
@@ -22,9 +23,8 @@ class CompletedTradeTests(unittest.TestCase):
             (1.0, 0.0, False, False),
             (1.0, 0.0, True, False),
         ):
-            with self.subTest(aggregate=aggregate, is_close=is_close), tempfile.TemporaryDirectory() as tmp:
-                engine, _ = _paper_engine(tmp)
-                self.addCleanup(engine.close)
+            with self.subTest(aggregate=aggregate, is_close=is_close), tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+                engine, _ = _paper_engine(tmp, resources)
                 before = engine.core.sleeves["A"].equity
                 code, _ = engine.handle(
                     "/fill",
@@ -39,9 +39,8 @@ class CompletedTradeTests(unittest.TestCase):
                 self.assertTrue(engine.core.fault_halted)
 
     def test_missing_aggregate_keeps_legacy_sign_guard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            engine, _ = _paper_engine(tmp)
-            self.addCleanup(engine.close)
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+            engine, _ = _paper_engine(tmp, resources)
             code, _ = engine.handle(
                 "/fill",
                 {"strategy_id": "A", "realized_pnl": -1.0, "raw_return": 0.01},
@@ -58,9 +57,8 @@ class CompletedTradeTests(unittest.TestCase):
                         "raw_return": 0.01, "trade_realized_pnl": 2.0,
                         "released_unrealized_pnl": 0.0}
 
-        with tempfile.TemporaryDirectory() as tmp:
-            engine, _ = _paper_engine(tmp)
-            self.addCleanup(engine.close)
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+            engine, _ = _paper_engine(tmp, resources)
             self.assertEqual(engine.handle("/snapshot", {
                 "total_equity": 10000.0,
                 "positions": [{"strategy_id": "A", "asset": "BTC", "venue": "venue",
@@ -77,9 +75,8 @@ class CompletedTradeTests(unittest.TestCase):
             (95.0, 101.0, True),
             (105.0, 99.0, False),
         ):
-            with self.subTest(first_price=first_price), tempfile.TemporaryDirectory() as tmp:
-                engine, broker = _paper_engine(tmp)
-                self.addCleanup(engine.close)
+            with self.subTest(first_price=first_price), tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+                engine, broker = _paper_engine(tmp, resources)
                 entry = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
                 _open_short(engine, broker, entry)
                 engine.core.start_canary("A", 1001.0)
@@ -110,9 +107,8 @@ class CompletedTradeTests(unittest.TestCase):
                 self.assertTrue(analyze_audit_log(Path(tmp) / "audit.jsonl").chain_valid)
 
     def test_entry_fee_can_make_whole_trade_a_loss(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            engine, broker = _paper_engine(tmp)
-            self.addCleanup(engine.close)
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+            engine, broker = _paper_engine(tmp, resources)
             entry = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
             _open_short(engine, broker, entry)
             final = _paper_book(1002.0, 99.90, 99.95, ((99.90, 10.0),), ((99.95, 10.0),))

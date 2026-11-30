@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import List, Tuple
 
@@ -80,11 +81,12 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
 
     ``audit_out`` keeps the SHA-256 audit chain in a caller-chosen location so
     tests can verify fill semantics; by default it lives in a temp directory.
+    The returned engine is closed; its in-memory core is available for inspection.
     """
     feed = generate_multi_regime_feed(365, seed=2026)
     taker_fee_rt = 0.0016  # Honest round-trip taker cost (avoids Limit Adverse Selection)
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(audit_out) if audit_out is not None else Path(tmp) / "audit.jsonl"
         cfg = RiskConfig(
@@ -95,7 +97,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
             lease_ttl_sec=90000.0,
             canary_unlock_sec=86400.0 * 7,
         )
-        engine = SidecarEngine(state_path, audit_path, config=cfg)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path, config=cfg))
 
         # Isolated watertight sleeves: 50% Convex Trend + 50% Concave Carry
         engine.handle("/register_sleeve", {"strategy_id": "trend_convex", "equity": 5000.0}, now=0.0)

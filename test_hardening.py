@@ -11,6 +11,7 @@ import threading
 import tempfile
 import time
 import uuid
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -732,9 +733,9 @@ def test_adapter_rejects_invalid_expected_price_without_reservation() -> None:
 
 
 def test_forensics_rejects_unhashed_and_malformed_records() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
         with open(audit_path, "a", encoding="utf-8") as f:
             f.write('{"event":"fill","realized_pnl":999}\n')
@@ -742,9 +743,9 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
         assert report.chain_valid is False
         assert report.tamper_line == 2
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
         with open(audit_path, "a", encoding="utf-8") as f:
             f.write("not-json\n")
@@ -752,7 +753,7 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
         assert report.chain_valid is False
         assert report.tamper_line == 2
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
         records = [
             {
@@ -799,7 +800,7 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
         (Path(tmp) / "state.json").write_text(
             json.dumps(state_payload), encoding="utf-8"
         )
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         code, _ = engine.handle(
             "/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0
         )
@@ -807,9 +808,9 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
 
 
 def test_sidecar_stress_passthrough_and_fill_audit() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
         code, _ = engine.handle(
             "/snapshot",
@@ -872,10 +873,10 @@ def test_sidecar_stress_passthrough_and_fill_audit() -> None:
 
 
 def test_sidecar_refuses_tampered_audit_and_rejected_inputs() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
         code, _ = engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 9000.0})
         assert code == 400, "Sidecar accepted duplicate sleeve registration"
@@ -906,9 +907,9 @@ def test_sidecar_refuses_tampered_audit_and_rejected_inputs() -> None:
 
 
 def test_sidecar_clock_authority_ignores_body_time() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
 
@@ -934,9 +935,9 @@ def test_sidecar_clock_authority_ignores_body_time() -> None:
 
 
 def test_sidecar_malformed_routes_fail_closed_and_audit() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         equity_before = engine.core.sleeves["A"].equity
@@ -979,9 +980,9 @@ def test_sidecar_malformed_routes_fail_closed_and_audit() -> None:
 
 
 def test_sidecar_rejects_boolean_numeric_payloads() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         code, _ = engine.handle("/register_sleeve", {"strategy_id": "A", "equity": True}, now=999.0)
         assert code == 400
         code, _ = engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
@@ -1005,9 +1006,9 @@ def test_sidecar_rejects_boolean_numeric_payloads() -> None:
 
 
 def test_sidecar_config_requires_snapshot_and_seed_returns_is_audited() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
 
         code, _ = engine.handle("/config", {"updates": {"min_s_price": 5.0}}, now=1001.0)
@@ -1027,10 +1028,10 @@ def test_sidecar_config_requires_snapshot_and_seed_returns_is_audited() -> None:
 
 
 def test_sidecar_http_boundaries_fail_closed_without_bricking_forensics() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
@@ -1165,10 +1166,10 @@ def test_synthetic_book_fills_and_momentum() -> None:
 
 
 def test_paper_entry_exit_accounting() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
         engine.handle(
             "/snapshot",
@@ -1271,8 +1272,8 @@ def _paper_book(
     )
 
 
-def _paper_engine(tmp: str) -> tuple[SidecarEngine, PaperBroker]:
-    engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+def _paper_engine(tmp: str, resources: ExitStack) -> tuple[SidecarEngine, PaperBroker]:
+    engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
     engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
     engine.handle(
         "/snapshot",
@@ -1306,8 +1307,8 @@ def _open_short(engine: SidecarEngine, broker: PaperBroker, book: BookSnapshot) 
 
 
 def test_paper_short_exit_uses_target_quantity_without_dust() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, broker = _paper_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
 
@@ -1330,8 +1331,8 @@ def test_paper_short_exit_uses_target_quantity_without_dust() -> None:
 
 
 def test_paper_thin_book_partial_exit_retries_across_ticks() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, broker = _paper_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
 
@@ -1358,8 +1359,8 @@ def test_paper_thin_book_partial_exit_retries_across_ticks() -> None:
 
 
 def test_paper_independent_ledger_triggers_reconciliation_halt() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, broker = _paper_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, broker = _paper_engine(tmp, resources)
         book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         confirmed, _ = _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, book.received_at)
         assert abs(confirmed - engine.core.total_equity) < 1e-9
@@ -1485,12 +1486,12 @@ def _paper_config(tmp: str, **overrides: object) -> PaperConfig:
 
 
 def test_paper_stale_pending_entry_expires_after_outage() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(
             clock, [100.0, 101.0, 102.0, 103.0], fail_at=(1002.0, 1003.0, 1004.0)
         )
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
         session = PaperSession(
             engine,
@@ -1516,14 +1517,14 @@ def test_paper_stale_pending_entry_expires_after_outage() -> None:
 
 
 def test_paper_frozen_book_stops_lease_renewal() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [100.0, 101.0, 102.0, 103.0], frozen=True)
-        engine = SidecarEngine(
+        engine = resources.enter_context(SidecarEngine(
             Path(tmp) / "state.json",
             Path(tmp) / "audit.jsonl",
             config=RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04, lease_ttl_sec=1.0),
-        )
+        ))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
         session = PaperSession(
             engine,
@@ -1557,10 +1558,10 @@ def test_paper_frozen_book_stops_lease_renewal() -> None:
 
 
 def test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [110.0])
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle(
             "/snapshot",
@@ -1594,10 +1595,10 @@ def test_paper_normal_exit_uses_decision_mid_and_triggers_canary_on_gap() -> Non
 
 
 def test_paper_stale_exit_preserves_reference_and_exposes_outage_gap() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [110.0])
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle(
             "/snapshot",
@@ -1636,10 +1637,10 @@ def test_paper_stale_exit_preserves_reference_and_exposes_outage_gap() -> None:
 
 
 def test_paper_end_of_run_records_decision_and_last_mid_ignores_error_tick() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [100.0])
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle(
             "/snapshot",
@@ -1700,10 +1701,10 @@ def test_paper_end_of_run_retries_thin_book_partial() -> None:
                 self.clock(), 100.0, 100.1, ((100.0, 100.0),), asks
             )
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = ThinThenDeepClient(clock)
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle(
             "/snapshot",
@@ -1791,6 +1792,7 @@ def test_paper_http_client_retries_429_and_reuses_connection() -> None:
     server = _FlakyInfoServer(("127.0.0.1", 0), _FlakyInfoHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    client = None
     try:
         client = HyperliquidPublicClient(
             host="127.0.0.1",
@@ -1813,6 +1815,8 @@ def test_paper_http_client_retries_429_and_reuses_connection() -> None:
         assert client.request_count == 2
         assert server.connection_count == 2, "second request should reuse the connection"
     finally:
+        if client is not None:
+            client.close()
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
@@ -2005,10 +2009,10 @@ def test_cli_xray_negative_edge_writes_strict_json() -> None:
 
 
 def test_sidecar_creates_nested_audit_parent() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state" / "nested" / "state.json"
         audit_path = Path(tmp) / "audit" / "nested" / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         code, _ = engine.handle(
             "/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0
         )
@@ -2044,8 +2048,8 @@ def test_reference_bot_carry_exit_does_not_double_step_canary() -> None:
 
 
 def test_paper_quantity_weighted_exit_slippage() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, broker = _paper_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         decision_mid = 101.05
@@ -2081,8 +2085,8 @@ def test_paper_local_clock_survives_wall_clock_step_back() -> None:
 
 
 def test_paper_seed_volatility_rejects_non_finite() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         for candles in (
             [{"c": "100"}, {"c": "nan"}],
             [{"c": "inf"}, {"c": "100"}],
@@ -2169,13 +2173,13 @@ def test_entry_fill_is_counted_before_next_snapshot() -> None:
 
 
 def test_sidecar_monotonic_clock_and_audit_hash_order() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         wall = [1_000_000.0]
         mono = [500.0]
         clock = LocalMonotonicClock(wall=lambda: wall[0], monotonic=lambda: mono[0])
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path, clock=clock)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path, clock=clock))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []})
         first_snapshot = engine.core.last_snapshot_ts
@@ -2199,13 +2203,13 @@ def test_sidecar_monotonic_clock_and_audit_hash_order() -> None:
 
 
 def test_sidecar_http_clock_survives_wall_step_back() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         wall = [1_000_000.0]
         mono = [500.0]
         clock = LocalMonotonicClock(wall=lambda: wall[0], monotonic=lambda: mono[0])
-        engine = SidecarEngine(
+        engine = resources.enter_context(SidecarEngine(
             Path(tmp) / "state.json", Path(tmp) / "audit.jsonl", clock=clock
-        )
+        ))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0})
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -2242,9 +2246,9 @@ def test_sidecar_http_clock_survives_wall_step_back() -> None:
 
 
 def test_forensics_reports_clock_skew_rejects() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
         code, decision = engine.handle(
@@ -2404,10 +2408,10 @@ def test_paper_context_refresh_precedes_book() -> None:
                 self.clock(), 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),)
             )
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = ContextFirstClient(clock)
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=999.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1000.0)
         session = PaperSession(
@@ -2427,10 +2431,10 @@ def test_paper_context_refresh_precedes_book() -> None:
 
 def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> None:
     def run_case(decision_ts: float, final_mid: float, stale_action_sec: float) -> dict:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
             clock = _FakeClock(1000.0)
             client = _ScriptedBookClient(clock, [final_mid])
-            engine, broker = _paper_engine(tmp)
+            engine, broker = _paper_engine(tmp, resources)
             entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
             _open_short(engine, broker, entry_book)
             session = PaperSession(
@@ -2469,10 +2473,10 @@ def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> Non
 
 
 def test_paper_stale_context_blocks_entries_but_allows_exits() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         session = PaperSession(
@@ -2517,12 +2521,12 @@ def test_paper_stale_context_blocks_entries_but_allows_exits() -> None:
 
 
 def test_paper_end_of_run_retries_transient_fetch_errors() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(
             clock, [100.0, 100.0, 100.0], fail_at=(1000.0, 1001.0)
         )
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         session = PaperSession(
@@ -2585,10 +2589,10 @@ def test_order_ids_are_full_uuid_hex_and_never_overwrite() -> None:
 
 
 def test_sidecar_audit_failure_rolls_back_mutation() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         before = engine.core.sleeves["A"].equity
         with patch.object(engine, "_audit", side_effect=OSError("disk full")):
@@ -2603,9 +2607,9 @@ def test_sidecar_audit_failure_rolls_back_mutation() -> None:
 
 
 def test_sidecar_rejects_conflicting_config_on_load() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
-        engine = SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0))
+        engine = resources.enter_context(SidecarEngine(state_path, config=RiskConfig(min_s_price=10.0)))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0)
         engine.close()
         try:
@@ -2619,9 +2623,9 @@ def test_sidecar_rejects_conflicting_config_on_load() -> None:
 
 
 def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": [{
             "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
@@ -2662,13 +2666,13 @@ def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
         assert tampered.blank_lines == 1
         assert tampered.tamper_line is not None
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(
+        engine = resources.enter_context(SidecarEngine(
             Path(tmp) / "state.json",
             audit_path,
             config=RiskConfig(lease_ttl_sec=1.0),
-        )
+        ))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         engine.handle(
@@ -2708,10 +2712,10 @@ def test_paper_stats_quantiles_are_ordered_for_small_samples() -> None:
 
 
 def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(3500.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         session = PaperSession(
@@ -2765,10 +2769,10 @@ def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
 
 
 def test_paper_volatility_refreshes_on_day_rollover() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(86_400.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         session = PaperSession(
             engine,
             client,
@@ -2801,10 +2805,10 @@ def test_paper_volatility_refreshes_on_day_rollover() -> None:
 
 
 def test_paper_end_of_run_rejects_backwards_exchange_time() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(1000.0)
         client = _ScriptedBookClient(clock, [100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         session = PaperSession(
@@ -3079,10 +3083,10 @@ def test_seed_returns_is_atomic_and_sidecar_restores_pre_state() -> None:
             raise AssertionError(f"observe_returns accepted {bad!r}")
         assert asdict(core.vols["BTC"]) == before
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         code, _ = engine.handle(
             "/seed_returns", {"asset": "BTC", "returns": [0.05, 0.08]}, now=1000.5
@@ -3141,10 +3145,10 @@ def test_recon_mismatch_roundtrip_legacy_and_strict_state_json() -> None:
 
 
 def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         code, payload = engine.handle(
@@ -3154,7 +3158,7 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
         assert engine.core.recon_mismatch is True
 
         engine.close()
-        restarted = SidecarEngine(state_path, audit_path)
+        restarted = resources.enter_context(SidecarEngine(state_path, audit_path))
         assert restarted.core.recon_mismatch is True
         assert restarted.core.fault_halted is True
         code, payload = restarted.handle(
@@ -3166,10 +3170,10 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
         with SidecarEngine(state_path, audit_path) as checked:
             assert checked.core.recon_mismatch is False
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         code, _ = engine.handle(
@@ -3184,10 +3188,10 @@ def test_malformed_snapshot_fill_persists_halt_across_restart() -> None:
 
 
 def test_reject_malformed_audit_io_failure_returns_500() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         state_path = Path(tmp) / "state.json"
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         with patch.object(engine, "_audit", side_effect=OSError("disk full")):
@@ -3198,7 +3202,7 @@ def test_reject_malformed_audit_io_failure_returns_500() -> None:
         assert analyze_audit_log(audit_path).chain_valid is True
         assert engine.startup_integrity_halt == "RUNTIME_IO_FAILURE"
         engine.close()
-        engine = SidecarEngine(state_path, audit_path)
+        engine = resources.enter_context(SidecarEngine(state_path, audit_path))
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -3236,17 +3240,17 @@ def test_reject_malformed_audit_io_failure_returns_500() -> None:
             thread.join(timeout=2.0)
 
 
-def _canary_engine(tmp: str) -> tuple[SidecarEngine, Path]:
+def _canary_engine(tmp: str, resources: ExitStack) -> tuple[SidecarEngine, Path]:
     audit_path = Path(tmp) / "audit.jsonl"
-    engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+    engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
     engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
     engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
     return engine, audit_path
 
 
 def test_forensics_counts_first_fill_canary_entry() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, audit_path = _canary_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, audit_path = _canary_engine(tmp, resources)
         code, decision = engine.handle("/evaluate", {"intent": {
             "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
             "side": "long", "desired_notional": 100.0,
@@ -3291,8 +3295,8 @@ def test_forensics_counts_first_fill_canary_entry() -> None:
 
 
 def test_forensics_does_not_count_preexisting_canary_fill() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, audit_path = _canary_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, audit_path = _canary_engine(tmp, resources)
         engine.core.sleeves["A"].in_canary = True
         code, payload = engine.handle(
             "/evaluate",
@@ -3329,10 +3333,10 @@ def test_forensics_does_not_count_preexisting_canary_fill() -> None:
 
 
 def test_paper_volatility_returns_only_new_observation() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(86_400.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         session = PaperSession(
             engine,
             client,
@@ -3369,10 +3373,10 @@ def test_paper_volatility_returns_only_new_observation() -> None:
 
 
 def test_paper_volatility_detects_upside_shock_under_stress() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(86_400.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         engine.core.market_stress_mult = 2.5
         session = PaperSession(
             engine,
@@ -3389,10 +3393,10 @@ def test_paper_volatility_detects_upside_shock_under_stress() -> None:
         assert up_shock is not None
         assert abs(up_shock - (rally.mid / base.mid - 1.0)) < 1e-12
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(86_400.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         engine.core.market_stress_mult = 2.5
         session = PaperSession(
             engine,
@@ -3411,8 +3415,8 @@ def test_paper_volatility_detects_upside_shock_under_stress() -> None:
 
 
 def test_paper_partial_exit_final_fill_reports_full_trade_raw_return() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine, broker = _paper_engine(tmp)
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         code, _ = engine.handle(
@@ -3458,10 +3462,10 @@ def test_paper_partial_exit_final_fill_reports_full_trade_raw_return() -> None:
 
 
 def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         clock = _FakeClock(3500.0)
         client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0])
-        engine, broker = _paper_engine(tmp)
+        engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         _open_short(engine, broker, entry_book)
         session = PaperSession(
@@ -3708,8 +3712,8 @@ def test_cli_init_rejects_non_boolean_plan_flags() -> None:
 
 
 def test_sidecar_rejected_routes_preserve_runtime_state() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle(
             "/snapshot",
@@ -3772,8 +3776,8 @@ def test_sidecar_rejected_routes_preserve_runtime_state() -> None:
 
 
 def test_sidecar_concurrent_http_clock_is_lock_ordered() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
@@ -3881,8 +3885,8 @@ def test_sidecar_concurrent_http_clock_is_lock_ordered() -> None:
 
 
 def test_sticky_fault_halt_survives_snapshot_and_requires_ack() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         code, _ = engine.handle(
@@ -3984,9 +3988,9 @@ def test_pending_config_activates_before_loosening_decision() -> None:
 
 
 def test_forensics_cli_exit_codes() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
         valid = subprocess.run(
@@ -4102,9 +4106,9 @@ def test_adapter_forwards_horizon_and_risk_roots() -> None:
 
 
 def test_cli_forensics_exit_codes() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         cli = str(Path(__file__).resolve().parent / "cli.py")
         valid = subprocess.run(
@@ -4247,9 +4251,9 @@ def test_forensics_rejects_duplicate_keys_and_noncanonical_lines() -> None:
         assert report.chain_valid is False
         assert report.tamper_line == 1
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
-        engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", audit_path))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 1000.0}, now=1000.0)
         assert analyze_audit_log(audit_path).chain_valid is True
         text = audit_path.read_text(encoding="utf-8")
@@ -4265,8 +4269,8 @@ def test_forensics_rejects_duplicate_keys_and_noncanonical_lines() -> None:
 
 def test_sidecar_auth_role_separation_and_unauth_dos_immunity() -> None:
     auth = AuthConfig(operator_token="op-secret", trader_token="tr-secret")
-    with tempfile.TemporaryDirectory() as tmp:
-        engine = SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl")
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        engine = resources.enter_context(SidecarEngine(Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"))
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine, auth))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
