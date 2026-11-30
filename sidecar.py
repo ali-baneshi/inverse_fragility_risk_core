@@ -34,6 +34,8 @@ POST_ROUTES = {
     "/evaluate",
     "/cancel",
     "/register_sleeve",
+    "/register_close_producer",
+    "/confirm_close_history",
     "/capital_flow",
     "/config",
     "/seed_returns",
@@ -45,6 +47,8 @@ OPERATOR_ROUTES = {
     "/acknowledge_fault",
     "/capital_flow",
     "/register_sleeve",
+    "/register_close_producer",
+    "/confirm_close_history",
     "/start_canary",
 }
 TRADER_ROUTES = {
@@ -541,6 +545,23 @@ class SidecarEngine:
                     return code, error
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
+            if route in ("/register_close_producer", "/confirm_close_history"):
+                pre_state = self.core.snapshot_runtime_state()
+                try:
+                    reason = body["reason"]
+                    if route == "/register_close_producer":
+                        self.core.register_close_producer(body["producer"], reason)
+                    else:
+                        self.core.confirm_close_history(reason, now)
+                except (KeyError, TypeError, ValueError) as exc:
+                    return self._reject(
+                        route[1:] + "_rejected", {"error": str(exc)}, pre_state=pre_state
+                    )
+                code, error = self._commit(pre_state, route[1:], dict(body))
+                if code != 200:
+                    return code, error
+                return 200, {"ok": True}
+
             if route == "/seed_returns":
                 pre_state = None
                 try:
@@ -673,6 +694,9 @@ class SidecarEngine:
                     position_id = body.get("position_id")
                     cashflow_producer = body.get("cashflow_producer")
                     cashflow_sequence = body.get("cashflow_sequence")
+                    close_producer = body.get("close_producer")
+                    close_sequence = body.get("close_sequence")
+                    execution_id = body.get("execution_id")
                     pre_state = self.core.snapshot_runtime_state()
                     applied = self.core.on_fill(
                         order_id=order_id,
@@ -692,6 +716,9 @@ class SidecarEngine:
                         position_id=position_id,
                         cashflow_producer=cashflow_producer,
                         cashflow_sequence=cashflow_sequence,
+                        close_producer=close_producer,
+                        close_sequence=close_sequence,
+                        execution_id=execution_id,
                     )
                     if strategy_id in self.core.sleeves:
                         before_canary = False
@@ -739,6 +766,9 @@ class SidecarEngine:
                         "position_id": position_id,
                         "cashflow_producer": cashflow_producer,
                         "cashflow_sequence": cashflow_sequence,
+                        "close_producer": close_producer,
+                        "close_sequence": close_sequence,
+                        "execution_id": execution_id,
                         "in_canary": self.core.sleeves[strategy_id].in_canary
                         if strategy_id in self.core.sleeves else None,
                         "canary_entered_by": canary_entered_by,

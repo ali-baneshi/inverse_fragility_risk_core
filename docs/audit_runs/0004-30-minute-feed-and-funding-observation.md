@@ -1,16 +1,8 @@
 # 0004 — Thirty-minute feed and funding observation
 
-## Scope and provenance
+Runtime `631d90bd0a14409c852de6e117f4c5507cc8df7b`, 2026-11-30 07:47:59–08:18:00 UTC; local evidence `artifacts/readiness-review-BWucu6Pd`, exit 0. 901 ticks, 964 audit events, ten trades, net −$21.56586701, flat with reported cash gap zero. One exposed boundary produced a modeled +$0.01695047 funding cashflow, not verified settlement. Quantities exceeded precision observed later; that observation does not establish the rule throughout the run.
 
-The BTC public-data runner loaded commit `631d90bd0a14409c852de6e117f4c5507cc8df7b` and ran from 2026-11-30 07:47:59.646931 to 08:18:00.321469 UTC, a reported 1,800.675 seconds. The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-review-BWucu6Pd`; console output was redirected to that directory. The wrapper independently captured exit code `0`. No keys or real orders were used.
-
-Subsequent cashflow-sequencing and memory changes were committed while this process was running; it did not load or exercise them. Raw artifacts remain locally under the git-ignored output directory and are not portable with the repository. This is a diagnostic, not the planned restart/72-hour soak or a production acceptance test.
-
-## Findings and limits
-
-901 ticks, 964 audit events, ten trades, net −$21.56586701, and a flat final position with reported cash gap zero. One exposed hourly boundary produced an internally reconstructed +$0.01695047 modeled funding cashflow; it did not establish finalized settlement. A later metadata observation reported five quantity decimals, while recorded quantities exceeded that precision; it does not establish the rule throughout the run.
-
-The observation does not establish venue execution, unattended durability, or profitability. Hashes below describe locally retained, git-ignored evidence; an unkeyed hash does not authenticate its writer. The complete historical analysis, commands, and measurements remain in `git show 866b92b:docs/audit_runs/0004-30-minute-feed-and-funding-observation.md`.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0004-30-minute-feed-and-funding-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

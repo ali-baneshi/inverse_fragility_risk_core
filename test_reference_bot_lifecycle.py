@@ -33,6 +33,31 @@ class ReferenceBotLifecycleTests(unittest.TestCase):
             with acquire_file_ownership([audit]):
                 self.assertFalse(audit.exists())
 
+    def test_close_identities_are_sequenced_and_duplicates_fail_closed(self):
+        calls = []
+        original = SidecarEngine.handle
+
+        def observe(engine, route, body, **kwargs):
+            if route == "/fill" and body.get("is_close"):
+                calls.append(dict(body))
+            return original(engine, route, body, **kwargs)
+
+        with patch.object(SidecarEngine, "handle", new=observe), contextlib.redirect_stdout(io.StringIO()):
+            run_reference_bot()
+        self.assertTrue(calls)
+        self.assertEqual([call["close_sequence"] for call in calls], list(range(1, len(calls) + 1)))
+        self.assertEqual(len({call["execution_id"] for call in calls}), len(calls))
+        self.assertEqual({call["close_producer"] for call in calls}, {"reference-close"})
+
+        def duplicate(engine, route, body, **kwargs):
+            if route == "/fill" and body.get("is_close"):
+                return 200, {"ok": True, "duplicate": True}
+            return original(engine, route, body, **kwargs)
+
+        with patch.object(SidecarEngine, "handle", new=duplicate), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+                run_reference_bot()
+
 
 if __name__ == "__main__":
     unittest.main()

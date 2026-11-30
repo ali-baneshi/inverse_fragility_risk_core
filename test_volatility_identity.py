@@ -122,8 +122,9 @@ class VolatilityIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with SidecarEngine(root / "state.json", root / "audit.jsonl") as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000})[0], 200)
                 engine.core.observe_returns("BTC", [0.5])
-                session = PaperSession(engine, None, SimpleNamespace(coin="btc", equity=10000), root / "ticks")
+                session = PaperSession(engine, None, SimpleNamespace(coin="btc", strategy_id="A", equity=10000), root / "ticks")
                 def book(timestamp, mid):
                     return BookSnapshot("btc", int(timestamp * 1000), timestamp, mid, mid, mid,
                                         0.0, ((mid, 1.0),), ((mid, 1.0),), 0.0)

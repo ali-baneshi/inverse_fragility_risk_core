@@ -1,16 +1,8 @@
 # 0002 — Thirty-minute public-data baseline
 
-## Scope and provenance
+Runtime `afa9ecd`, 2026-11-30 05:16:46–05:46:46 UTC; local evidence `artifacts/readiness-baseline-HxRAWU`. 900 ticks, 930 audit events, seven trades, net −$18.48464515, flat with reported cash gap zero. Fourteen fill ticks mixed pre/post-fill accounting; `ded98ed` changed subsequent snapshots. Quantity precision was not checked; no funding boundary, partial fill, disconnection or restart was observed.
 
-On 2026-11-30 the public BTC paper runner loaded at commit `afa9ecd` ran from 05:16:46.201766 UTC to 05:46:46.371309 UTC, for 1,800.17 seconds. It used public read-only market data, no API keys, and no real orders. Code was subsequently changed during the run; this is a pre-remediation baseline, not a run of the final working tree or a production-readiness certification.
-
-The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-baseline-HxRAWU`, with console output redirected to that directory. A separate process sampled process status, counts, and the latest tick approximately once per minute beginning at 05:20:30 UTC. The complete raw files remain locally in the git-ignored directory; they are not automatically retained or portable with the repository.
-
-## Findings and limits
-
-900 ticks, 930 audit events, seven completed trades, net −$18.48464515, and a flat final position with reported cash gap zero. Fourteen fill ticks mixed pre-fill and post-fill accounting; `ded98ed` changed subsequent snapshots. Recorded quantities were not checked against instrument precision. No funding boundary, partial fill, disconnection, or restart was observed.
-
-The observation does not establish venue execution, unattended durability, or profitability. Hashes below describe locally retained, git-ignored evidence; an unkeyed hash does not authenticate its writer. The complete historical analysis, commands, and measurements remain in `git show 866b92b:docs/audit_runs/0002-30-minute-live-baseline.md`.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0002-30-minute-live-baseline.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | File | SHA-256 |
 | --- | --- |

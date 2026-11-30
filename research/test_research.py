@@ -133,7 +133,13 @@ def test_same_day_collision_is_clock_clean() -> None:
     days = [bar.day for bar in bars]
     trend_trade = research.Trade(2, 6, days[2], days[6], 0.01)
     carry_trade = research.Trade(2, 6, days[2], days[6], 0.005)
-    with tempfile.TemporaryDirectory() as tmp:
+    closes = []
+    original_handle = SidecarEngine.handle
+    def observe(engine, route, body, **kwargs):
+        if route == "/fill" and body.get("is_close"):
+            closes.append(dict(body))
+        return original_handle(engine, route, body, **kwargs)
+    with tempfile.TemporaryDirectory() as tmp, patch.object(SidecarEngine, "handle", new=observe):
         out = research._run_dual(
             Path(tmp), [trend_trade], bars, [carry_trade],
             # A wide structural cap lets both sleeves hold a same-day position
@@ -147,6 +153,10 @@ def test_same_day_collision_is_clock_clean() -> None:
         assert f["clock_skew_rejects"] == 0, f
         assert f["recon_halts"] == 0, f
         assert f["evaluations"] >= 4
+        assert closes
+        assert [item["close_sequence"] for item in closes] == list(range(1, len(closes) + 1))
+        assert len({item["execution_id"] for item in closes}) == len(closes)
+        assert {item["close_producer"] for item in closes} == {"research-close"}
 
 
 def test_snapshot_never_uses_current_close_return() -> None:
@@ -472,6 +482,36 @@ def test_same_day_exit_entry_observes_return_once() -> None:
     assert [ret for index, ret in seen if index == 2].count(None) >= 1
 
 
+def test_duplicate_close_does_not_change_research_cash() -> None:
+    bars = [research.DailyBar(f"2024-06-0{day}", 100.0, 101.0, 99.0, 100.0, 1000.0, 0.0001)
+            for day in range(1, 5)]
+    trade = research.Trade(0, 2, bars[0].day, bars[2].day, 0.0)
+    actions, _ = research._plans_on_timeline([trade], [bar.day for bar in bars], "trend")
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = SidecarEngine(Path(tmp) / "s.json", Path(tmp) / "a.jsonl")
+        engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1.0)
+        book = research._Book(strategy_id="A", cash=10000.0)
+        cash_before_close = []
+        handle = engine.handle
+        def duplicate(route, body, **kwargs):
+            if route == "/fill" and body.get("is_close"):
+                cash_before_close.append(book.cash)
+                return 200, {"ok": True, "duplicate": True}
+            return handle(route, body, **kwargs)
+        try:
+            with patch.object(engine, "handle", side_effect=duplicate):
+                research._replay(engine, bars, "BTC", {"A": book}, {"A": actions}, 0.0007,
+                                 1_700_000_000.0, [0.0] * len(bars))
+        except RuntimeError as exc:
+            assert "ambiguous" in str(exc)
+        else:
+            raise AssertionError("duplicate close was accepted")
+        finally:
+            engine.close()
+        assert cash_before_close and book.cash == cash_before_close[0]
+        assert book.position is not None
+
+
 def run_research_tests() -> None:
     test_last_bar_exit_no_indexerror()
     test_t_stat_matches_xray_formula()
@@ -487,6 +527,7 @@ def run_research_tests() -> None:
     test_stage4_plan_ignores_out_of_sample_returns()
     test_day0_stress_proxy_has_no_lookahead()
     test_same_day_exit_entry_observes_return_once()
+    test_duplicate_close_does_not_change_research_cash()
     if (research.DATA_DIR / "manifest.json").exists():
         manifest = fetch_public_data.verify_snapshot()
         assert len(manifest["datasets"]) == 6

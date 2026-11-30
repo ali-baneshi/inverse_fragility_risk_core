@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from risk_core import Decision, Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import LocalMonotonicClock
@@ -42,6 +42,8 @@ class GuardedExchange:
     fill_price, realized_pnl and raw_return. PnL must include relevant fees.
     Unknown, incomplete or partial outcomes halt with the reservation retained.
     Only a definitively unexecuted rejection may raise ExchangeOrderRejectedError.
+    Closing orders require a registered producer and an independently durable
+    mapping from the venue execution ID to its contiguous producer sequence.
     """
 
     def __init__(
@@ -51,12 +53,16 @@ class GuardedExchange:
         strategy_id: str,
         venue: str,
         collateral: str = "USDT",
+        close_producer: Optional[str] = None,
+        close_sequence_for_execution: Optional[Callable[[str], int]] = None,
     ) -> None:
         self.exchange = exchange
         self.core = risk_core
         self.strategy_id = strategy_id
         self.venue = venue
         self.collateral = collateral
+        self.close_producer = close_producer
+        self.close_sequence_for_execution = close_sequence_for_execution
         self.clock = LocalMonotonicClock()
 
     def sync_snapshot(self, asset_daily_returns: Optional[Dict[str, float]] = None, now: Optional[float] = None) -> None:
@@ -118,6 +124,12 @@ class GuardedExchange:
             raise ValueError("is_final_close must be a boolean")
         if is_final_close and not reduce_only:
             raise ValueError("is_final_close requires reduce_only")
+        if reduce_only and (
+            self.close_producer not in self.core.close_streams
+            or not callable(self.close_sequence_for_execution)
+            or self.core.unverified_close_history
+        ):
+            raise ValueError("closing requires a registered producer and durable execution identity mapping")
         if (
             isinstance(expected_price, bool)
             or not isinstance(expected_price, (int, float))
@@ -179,7 +191,15 @@ class GuardedExchange:
                 post_fill_ts = max(post_fill_ts, self.clock())
             if self.core.clock_high_water is not None:
                 post_fill_ts = max(post_fill_ts, self.core.clock_high_water)
-            self.core.on_fill(
+            execution_id = fill.get("execution_id") if reduce_only else None
+            if reduce_only and (
+                not isinstance(execution_id, str) or not execution_id or len(execution_id) > 128
+                or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+                       for character in execution_id)
+            ):
+                raise ValueError("close fill requires a valid immutable execution_id")
+            close_sequence = self.close_sequence_for_execution(execution_id) if reduce_only else None
+            booked = self.core.on_fill(
                 order_id=decision.order_id,
                 strategy_id=self.strategy_id,
                 realized_pnl=realized_pnl,
@@ -196,7 +216,12 @@ class GuardedExchange:
                 ),
                 trade_realized_pnl=fill.get("trade_realized_pnl"),
                 filled_notional=filled_qty * fill_price if not reduce_only else None,
+                close_producer=self.close_producer if reduce_only else None,
+                close_sequence=close_sequence,
+                execution_id=execution_id,
             )
+            if booked is False:
+                raise ValueError("dispatched close matched a previously booked execution")
         except Exception as exc:
             # The exchange already filled but the core could not record it.
             # Never leak a silent in-flight reservation: halt and surface it.
@@ -218,6 +243,7 @@ class _MockExchange:
     fail_next: bool = False
     slippage_pct: float = 0.001
     open_positions: List[Dict[str, Any]] = None
+    execution_sequence: int = 0
 
     def __post_init__(self) -> None:
         if self.open_positions is None:
@@ -237,7 +263,9 @@ class _MockExchange:
             fill_price = expected_price * (1.0 + self.slippage_pct)
         else:
             fill_price = expected_price * (1.0 - self.slippage_pct)
+        self.execution_sequence += 1
         return {"asset": asset, "side": side, "status": "filled", "filled_qty": qty,
+                "execution_id": f"mock-{self.execution_sequence}",
                 "fill_price": fill_price, "realized_pnl": 0.0, "raw_return": 0.0}
 
 
@@ -245,9 +273,18 @@ def _demo() -> None:
     def fresh(equity: float = 10000.0):
         core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
         core.register_sleeve("trend_A", equity)
+        core.register_close_producer("mock-exchange", "demo execution IDs")
         raw = _MockExchange(equity=equity)
+        execution_sequences: Dict[str, int] = {}
+
+        def sequence_for_execution(execution_id: str) -> int:
+            if execution_id not in execution_sequences:
+                execution_sequences[execution_id] = len(execution_sequences) + 1
+            return execution_sequences[execution_id]
+
         safe = GuardedExchange(
-            raw, core, strategy_id="trend_A", venue="binance", collateral="USDT"
+            raw, core, strategy_id="trend_A", venue="binance", collateral="USDT",
+            close_producer="mock-exchange", close_sequence_for_execution=sequence_for_execution,
         )
         safe.sync_snapshot({"BTC": 0.04}, now=5000.0)
         return core, raw, safe

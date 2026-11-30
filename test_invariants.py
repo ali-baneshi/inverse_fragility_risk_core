@@ -100,6 +100,7 @@ def _check_ulysses_all_fields() -> None:
 def _check_clock_attacks() -> None:
     core = RiskCore()
     core.register_sleeve("A", 10000.0)
+    core.register_close_producer("clock-test", "clock attack test")
     core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
 
     dec = core.evaluate(TradeIntent("A", "BTC", "v", "USDC", "long", 100.0), now=999.0)
@@ -113,7 +114,8 @@ def _check_clock_attacks() -> None:
     core.on_snapshot(1001.0, 10000.0, [], {"BTC": 0.04})
     assert core.recon_mismatch is False
 
-    _expect_value_error(core.on_fill, None, "A", 0.0, 0.0, 1000.5)
+    _expect_value_error(core.on_fill, None, "A", 0.0, 0.0, 1000.5,
+                        close_producer="clock-test", close_sequence=1, execution_id="close-1")
     assert core.recon_mismatch is True
 
 
@@ -169,6 +171,7 @@ class _Fuzzer:
         )
         for sid in self.sleeves:
             self.core.register_sleeve(sid, 5000.0)
+        self.core.register_close_producer("fuzzer", "synthetic executions")
         # Seed a hedged book with a shared look-through root so hedge credit and
         # structural bucketing are exercised from the first step.
         self.confirmed = [
@@ -324,6 +327,9 @@ class _Fuzzer:
         self._snapshot()
         if any(sleeve.insolvency_unresolved for sleeve in self.core.sleeves.values()):
             return
+        sequence = self.core.close_streams["fuzzer"]["sequence"] + 1
+        identity = {"close_producer": "fuzzer", "close_sequence": sequence,
+                    "execution_id": f"synthetic-{sequence}"}
         idx = rng.randrange(len(self.confirmed))
         pos = self.confirmed[idx]
         raw_r = rng.gauss(0.0, 0.08)
@@ -352,6 +358,7 @@ class _Fuzzer:
                 counts_for_canary=False,
                 released_unrealized_pnl=mark * frac,
                 position_id=pos.position_id,
+                **identity,
             )
             self.counts["fill_partial"] += 1
         else:
@@ -369,6 +376,7 @@ class _Fuzzer:
                 counts_for_canary=True,
                 released_unrealized_pnl=released,
                 position_id=pos.position_id,
+                **identity,
             )
             self.counts["fill_close"] += 1
 
@@ -480,7 +488,10 @@ class _Fuzzer:
             )
             assert self.core.recon_mismatch is True
         elif kind == "fill":
-            _expect_value_error(self.core.on_fill, None, "strat_A", 0.0, 0.0, back)
+            sequence = self.core.close_streams["fuzzer"]["sequence"] + 1
+            _expect_value_error(self.core.on_fill, None, "strat_A", 0.0, 0.0, back,
+                                close_producer="fuzzer", close_sequence=sequence,
+                                execution_id=f"synthetic-{sequence}")
             assert self.core.recon_mismatch is True
         else:
             _expect_value_error(

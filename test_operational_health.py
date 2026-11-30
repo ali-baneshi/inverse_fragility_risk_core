@@ -23,6 +23,9 @@ class OperationalHealthTests(unittest.TestCase):
         self.assertEqual(self.engine.handle("/register_sleeve", {
             "strategy_id": "A", "equity": 10000.0,
         }, now=999.0)[0], 200)
+        self.assertEqual(self.engine.handle("/register_close_producer", {
+            "producer": "fixture", "reason": "test fixture",
+        }, now=999.0)[0], 200)
         self.assertEqual(self.engine.handle("/snapshot", {
             "total_equity": 10000.0, "positions": positions or [],
             "sleeve_unrealized_pnl": {"A": 0.0},
@@ -74,10 +77,14 @@ class OperationalHealthTests(unittest.TestCase):
             for asset, side, identity in (("BTC", "short", "loss"), ("ETH", "long", "gain"))
         ]
         self.register_and_snapshot(positions)
-        for timestamp, pnl, identity in ((1001.0, -15000.0, "loss"), (1002.0, 1000.0, "gain")):
+        for sequence, (timestamp, pnl, identity) in enumerate(
+            ((1001.0, -15000.0, "loss"), (1002.0, 1000.0, "gain")), start=1
+        ):
             self.assertEqual(self.engine.handle("/fill", {
                 "strategy_id": "A", "realized_pnl": pnl, "raw_return": pnl / 10000.0,
                 "position_id": identity, "released_unrealized_pnl": 0.0,
+                "close_producer": "fixture", "close_sequence": sequence,
+                "execution_id": f"fill-{sequence}",
             }, now=timestamp)[0], 200)
         _, health = self.engine.handle("/health", {}, now=1002.0)
         self.assertEqual(health["status"], "halted")
@@ -148,6 +155,7 @@ class OperationalHealthTests(unittest.TestCase):
         }])
         self.assertEqual(self.engine.handle("/fill", {
             "strategy_id": "A", "realized_pnl": -15000.0, "raw_return": -1.5,
+            "close_producer": "fixture", "close_sequence": 1, "execution_id": "fill-1",
         }, now=1001.0)[0], 200)
         self.engine.close()
         with SidecarEngine(self.state, self.audit) as restarted:

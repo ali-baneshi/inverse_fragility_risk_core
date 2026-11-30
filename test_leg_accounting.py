@@ -8,6 +8,15 @@ from pathlib import Path
 from risk_core import Position, RiskCore, TradeIntent
 from sidecar import SidecarEngine
 
+def _fixture_fill(core, *args, **kwargs):
+    if kwargs.get("is_close", True):
+        if "fixture" not in core.close_streams:
+            core.register_close_producer("fixture", "test fixture")
+        sequence = core.close_streams["fixture"]["sequence"] + 1
+        kwargs.update(close_producer="fixture", close_sequence=sequence,
+                      execution_id=f"fill-{sequence}")
+    return core.on_fill(*args, **kwargs)
+
 
 class LegAccountingTests(unittest.TestCase):
     def marked_core(self):
@@ -31,7 +40,7 @@ class LegAccountingTests(unittest.TestCase):
             TradeIntent("strategy", "BTC", "venue", "USDC", "long", 1000.0), 1001.0
         )
         with self.assertRaisesRegex(ValueError, "opening reservation"):
-            core.on_fill(decision.order_id, "strategy", 150.0, 0.05, 1002.0)
+            _fixture_fill(core, decision.order_id, "strategy", 150.0, 0.05, 1002.0)
         self.assertTrue(core.fault_halted)
         self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
         self.assertIn(decision.order_id, core.in_flight)
@@ -42,7 +51,7 @@ class LegAccountingTests(unittest.TestCase):
         core.register_sleeve("strategy", 10000.0)
         core.on_snapshot(1000.0, 10000.0, [])
         with self.assertRaisesRegex(ValueError, "recorded position"):
-            core.on_fill(None, "strategy", 150.0, 0.05, 1001.0)
+            _fixture_fill(core, None, "strategy", 150.0, 0.05, 1001.0)
         self.assertTrue(core.fault_halted)
         self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
 
@@ -59,7 +68,7 @@ class LegAccountingTests(unittest.TestCase):
                 self.assertEqual(core.positions, [])
                 self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
                 with self.assertRaisesRegex(ValueError, "snapshot accepted since startup"):
-                    core.on_fill(None, "strategy", 1000000.0, 0.1, 1001.0,
+                    _fixture_fill(core, None, "strategy", 1000000.0, 0.1, 1001.0,
                                  asset="BTC", side="short", released_unrealized_pnl=0.0)
                 self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
 
@@ -113,7 +122,7 @@ class LegAccountingTests(unittest.TestCase):
     def test_restored_close_requires_new_snapshot(self):
         restored = RiskCore.load_state(self.marked_core().dump_state())
         with self.assertRaisesRegex(ValueError, "snapshot accepted since startup"):
-            restored.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+            _fixture_fill(restored, None, "strategy", 100.0, 0.1, 1001.0,
                              released_unrealized_pnl=100.0, position_id="gain")
         self.assertTrue(restored.fault_halted)
         self.assertEqual(restored.sleeves["strategy"].equity, 10000.0)
@@ -131,7 +140,7 @@ class LegAccountingTests(unittest.TestCase):
                 core.on_snapshot(1000.0, 10000.0, [position],
                                  sleeve_unrealized_pnl={"strategy": 0.0})
                 with self.assertRaises(ValueError):
-                    core.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+                    _fixture_fill(core, None, "strategy", 100.0, 0.1, 1001.0,
                                  asset=asset, side=side)
                 self.assertTrue(core.fault_halted)
                 self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
@@ -145,6 +154,9 @@ class LegAccountingTests(unittest.TestCase):
                 self.assertEqual(engine.handle("/register_sleeve", {
                     "strategy_id": "strategy", "equity": 10000.0,
                 }, now=999.0)[0], 200)
+                self.assertEqual(engine.handle("/register_close_producer", {
+                    "producer": "fixture", "reason": "test fixture",
+                }, now=999.0)[0], 200)
                 self.assertEqual(engine.handle("/snapshot", {
                     "total_equity": 10000.0, "positions": [],
                 }, now=1000.0)[0], 200)
@@ -156,6 +168,7 @@ class LegAccountingTests(unittest.TestCase):
                 code, _ = engine.handle("/fill", {
                     "order_id": decision["order_id"], "strategy_id": "strategy",
                     "realized_pnl": 150.0, "raw_return": 0.05,
+                    "close_producer": "fixture", "close_sequence": 1, "execution_id": "fill-1",
                 }, now=1002.0)
                 self.assertEqual(code, 400)
                 self.assertTrue(engine.core.fault_halted)
@@ -168,7 +181,7 @@ class LegAccountingTests(unittest.TestCase):
 
     def test_zero_net_mark_allows_valid_identified_leg_release(self):
         core = self.marked_core()
-        core.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+        _fixture_fill(core, None, "strategy", 100.0, 0.1, 1001.0,
                      released_unrealized_pnl=100.0, position_id="gain")
         self.assertEqual(core.sleeves["strategy"].equity, 10100.0)
         self.assertEqual(core.sleeves["strategy"].unrealized_pnl, -100.0)
@@ -177,13 +190,13 @@ class LegAccountingTests(unittest.TestCase):
 
     def test_partial_release_cannot_exceed_remaining_leg_mark(self):
         core = self.marked_core()
-        core.on_fill(None, "strategy", -60.0, -0.06, 1001.0,
+        _fixture_fill(core, None, "strategy", -60.0, -0.06, 1001.0,
                      counts_for_canary=False, released_unrealized_pnl=-60.0,
                      position_id="loss")
         self.assertEqual(core.sleeves["strategy"].equity, 9940.0)
         self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 60.0)
         with self.assertRaises(ValueError):
-            core.on_fill(None, "strategy", -50.0, -0.05, 1002.0,
+            _fixture_fill(core, None, "strategy", -50.0, -0.05, 1002.0,
                          counts_for_canary=False, released_unrealized_pnl=-50.0,
                          position_id="loss")
         self.assertEqual(core.sleeves["strategy"].equity, 9940.0)
@@ -196,7 +209,7 @@ class LegAccountingTests(unittest.TestCase):
             with self.subTest(position_id=position_id):
                 core = self.marked_core()
                 with self.assertRaises(ValueError):
-                    core.on_fill(None, "strategy", -10.0, -0.01, 1001.0,
+                    _fixture_fill(core, None, "strategy", -10.0, -0.01, 1001.0,
                                  released_unrealized_pnl=release,
                                  position_id=position_id)
                 self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
@@ -228,10 +241,10 @@ class LegAccountingTests(unittest.TestCase):
                             position_id="only", unrealized_pnl=100.0)
         core.on_snapshot(1000.0, 10100.0, [position],
                          sleeve_unrealized_pnl={"strategy": 100.0})
-        core.on_fill(None, "strategy", 60.0, 0.06, 1001.0,
+        _fixture_fill(core, None, "strategy", 60.0, 0.06, 1001.0,
                      counts_for_canary=False, released_unrealized_pnl=60.0)
         with self.assertRaises(ValueError):
-            core.on_fill(None, "strategy", 50.0, 0.05, 1002.0,
+            _fixture_fill(core, None, "strategy", 50.0, 0.05, 1002.0,
                          counts_for_canary=False, released_unrealized_pnl=50.0,
                          position_id="only")
         self.assertEqual(core.sleeves["strategy"].equity, 10060.0)
@@ -258,7 +271,7 @@ class LegAccountingTests(unittest.TestCase):
         core.on_snapshot(1000.0, 10100.0, [position],
                          sleeve_unrealized_pnl={"strategy": 100.0})
         with self.assertRaises(ValueError):
-            core.on_fill(None, "strategy", 0.0, 0.0, 1001.0,
+            _fixture_fill(core, None, "strategy", 0.0, 0.0, 1001.0,
                          released_unrealized_pnl=0.0)
         self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
         self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 100.0)
@@ -270,14 +283,14 @@ class LegAccountingTests(unittest.TestCase):
         position = Position("strategy", "BTC", "venue", "USDC", "long", 1000.0)
         core.on_snapshot(1000.0, 10100.0, [position],
                          sleeve_unrealized_pnl={"strategy": 100.0})
-        core.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+        _fixture_fill(core, None, "strategy", 100.0, 0.1, 1001.0,
                      released_unrealized_pnl=100.0)
         self.assertEqual(core.positions, [])
         self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 0.0)
 
     def test_identified_positions_and_marks_survive_checkpoint(self):
         core = self.marked_core()
-        core.on_fill(None, "strategy", -100.0, -0.1, 1001.0,
+        _fixture_fill(core, None, "strategy", -100.0, -0.1, 1001.0,
                      released_unrealized_pnl=-100.0, position_id="loss")
         restored = RiskCore.load_state(core.dump_state())
         self.assertIsNone(restored.last_snapshot_ts)
@@ -286,7 +299,7 @@ class LegAccountingTests(unittest.TestCase):
         self.assertEqual(restored.positions[0].unrealized_pnl, 100.0)
         restored.on_snapshot(1002.0, 10000.0, restored.positions,
                              sleeve_unrealized_pnl={"strategy": 100.0})
-        restored.on_fill(None, "strategy", 100.0, 0.1, 1002.0,
+        _fixture_fill(restored, None, "strategy", 100.0, 0.1, 1002.0,
                          released_unrealized_pnl=100.0, position_id="gain")
         self.assertEqual(restored.sleeves["strategy"].equity, 10000.0)
         self.assertEqual(restored.positions, [])
@@ -330,7 +343,7 @@ class LegAccountingTests(unittest.TestCase):
             TradeIntent("strategy", "SOL", "venue", "USDC", "long", 100.0), 1001.0
         )
         self.assertIsNotNone(decision.order_id)
-        core.on_fill(decision.order_id, "strategy", 0.0, 0.0, 1001.0,
+        _fixture_fill(core, decision.order_id, "strategy", 0.0, 0.0, 1001.0,
                      is_close=False, counts_for_canary=False, filled_notional=100.0)
         restored = RiskCore.load_state(core.dump_state())
         self.assertEqual(len(restored.positions), 3)
@@ -339,7 +352,7 @@ class LegAccountingTests(unittest.TestCase):
             restored.on_snapshot(1002.0, 10000.0, restored.positions,
                                  sleeve_unrealized_pnl={"strategy": 0.0})
         with self.assertRaises(ValueError):
-            restored.on_fill(None, "strategy", -100.0, -0.1, 1002.0,
+            _fixture_fill(restored, None, "strategy", -100.0, -0.1, 1002.0,
                              released_unrealized_pnl=-100.0, position_id="loss")
 
     def test_sidecar_restores_identified_positions(self):
@@ -349,6 +362,9 @@ class LegAccountingTests(unittest.TestCase):
             with SidecarEngine(state, audit, clock=lambda: 1002.0) as engine:
                 self.assertEqual(engine.handle("/register_sleeve", {
                     "strategy_id": "strategy", "equity": 10000.0,
+                }, now=999.0)[0], 200)
+                self.assertEqual(engine.handle("/register_close_producer", {
+                    "producer": "fixture", "reason": "test fixture",
                 }, now=999.0)[0], 200)
                 positions = [
                     {"strategy_id": "strategy", "asset": asset, "venue": "venue",
@@ -367,6 +383,7 @@ class LegAccountingTests(unittest.TestCase):
                     "strategy_id": "strategy", "position_id": "loss",
                     "realized_pnl": -100.0, "raw_return": -0.1,
                     "released_unrealized_pnl": -100.0,
+                    "close_producer": "fixture", "close_sequence": 1, "execution_id": "fill-1",
                 }, now=1001.0)[0], 200)
             with SidecarEngine(state, audit, clock=lambda: 1002.0) as restarted:
                 self.assertIsNone(restarted.core.last_snapshot_ts)
@@ -380,6 +397,7 @@ class LegAccountingTests(unittest.TestCase):
                     "strategy_id": "strategy", "position_id": "gain",
                     "realized_pnl": 100.0, "raw_return": 0.1,
                     "released_unrealized_pnl": 100.0,
+                    "close_producer": "fixture", "close_sequence": 2, "execution_id": "fill-2",
                 }, now=1002.0)[0], 200)
                 self.assertEqual(restarted.core.sleeves["strategy"].equity, 10000.0)
                 self.assertEqual(restarted.core.positions, [])
@@ -405,6 +423,9 @@ class LegAccountingTests(unittest.TestCase):
                     "strategy_id": "strategy", "equity": 10000.0,
                 }, now=999.0)
                 self.assertEqual(code, 200, payload)
+                self.assertEqual(engine.handle("/register_close_producer", {
+                    "producer": "fixture", "reason": "test fixture",
+                }, now=999.0)[0], 200)
                 positions = [
                     {"strategy_id": "strategy", "asset": asset, "venue": "venue",
                      "collateral": "USDC", "side": side, "notional": 1000.0,
@@ -423,6 +444,7 @@ class LegAccountingTests(unittest.TestCase):
                     "strategy_id": "strategy", "position_id": "gain",
                     "realized_pnl": 100.0, "raw_return": 0.1,
                     "released_unrealized_pnl": 100.0,
+                    "close_producer": "fixture", "close_sequence": 1, "execution_id": "fill-1",
                 }, now=1001.0)
                 self.assertEqual(code, 200, payload)
                 self.assertEqual(engine.core.sleeves["strategy"].equity, 10100.0)

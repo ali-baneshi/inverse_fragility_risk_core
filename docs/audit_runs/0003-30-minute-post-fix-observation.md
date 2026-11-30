@@ -1,16 +1,8 @@
 # 0003 — Thirty-minute post-fix observation
 
-## Scope and provenance
+Runtime `e3273d4`, 2026-11-30 06:06:20–06:36:21 UTC; local evidence `artifacts/readiness-candidate-8kYgVW`. Exit status was not independently captured. 901 ticks, 939 audit events, six trades, net −$20.82637808, flat with reported cash gap zero. Stress exceeded one on 18 ticks. Quantities exceeded precision observed later; that observation does not establish the rule throughout the run.
 
-The BTC public-data paper runner loaded code at commit `e3273d4`; later commits were made while its already-running process continued. It reported 2026-11-30 06:06:20.407006–06:36:21.508950 UTC, 1,801.102 seconds, with no session error. The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-candidate-8kYgVW`, with console output redirected there. No keys or real orders were used. The surrounding zsh wrapper attempted to assign its read-only `status` variable after Python finished, so the Python process exit status was **not independently captured**; the summary, logs, and final state are the evidence, not an observed zero exit code.
-
-This is not a test of later rate-limit, client-lifecycle, candle, rounding, or spread-history changes, nor an acceptance test of the incomplete production plan. Raw artifacts remain locally in the git-ignored directory and are not portable with the repository.
-
-## Findings and limits
-
-901 ticks, 939 audit events, six trades, net −$20.82637808, and a flat final position with reported cash gap zero. Post-fill telemetry matched the broker ledger within serialized rounding. Stress exceeded one on 18 ticks despite sampled console values of one. A later metadata observation reported five quantity decimals, while recorded quantities exceeded that precision; the nearby observation does not establish the rule throughout the run.
-
-The observation does not establish venue execution, unattended durability, or profitability. Hashes below describe locally retained, git-ignored evidence; an unkeyed hash does not authenticate its writer. The complete historical analysis, commands, and measurements remain in `git show 866b92b:docs/audit_runs/0003-30-minute-post-fix-observation.md`.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0003-30-minute-post-fix-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

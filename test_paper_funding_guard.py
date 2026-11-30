@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from forensics import analyze_audit_log
 from hyperliquid_paper import PaperSession
@@ -130,6 +131,31 @@ class PaperFundingGuardTests(unittest.TestCase):
         self.assertAlmostEqual(self.session.broker.funding_total, expected, places=12)
         self.assertFalse(self.engine.core.fault_halted)
 
+    def test_error_response_after_committed_funding_faults_without_broker_booking(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=0.0002,
+        )
+        self.clock.now = 3600.0
+        cash_before = self.session.broker.cash
+        core_before = self.engine.core.sleeves["A"].equity
+        actual_handle = self.engine.handle
+
+        def fail_after_commit(route, payload, **kwargs):
+            result = actual_handle(route, payload, **kwargs)
+            if route == "/fill" and payload.get("cashflow_producer"):
+                self.assertEqual(result[0], 200)
+                return 500, {"error": "injected post-commit failure"}
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=fail_after_commit):
+            with self.assertRaisesRegex(RuntimeError, "PAPER_FUNDING_FILL_AMBIGUOUS.*funding fill rejected"):
+                self.session._apply_hourly_funding(self.boundary_book(3600.0))
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(self.session.broker.cash, cash_before)
+        self.assertNotEqual(self.engine.core.sleeves["A"].equity, core_before)
+        self.assertEqual(self.session.funding_fills, 0)
+        self.assertEqual(self.session.last_funding_hour, 0)
+
     def test_replayed_funding_never_books_broker_twice(self):
         self.session.last_context = replace(
             self.session.last_context, received_at=3599.0, funding_hourly=0.0002,
@@ -150,6 +176,26 @@ class PaperFundingGuardTests(unittest.TestCase):
         self.assertEqual(self.session.last_funding_hour, 0)
         self.assertEqual(self.session.funding_fills, 0)
         self.assertTrue(self.engine.core.fault_halted)
+
+    def test_malformed_funding_response_faults_after_committed_cashflow(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=0.0002,
+        )
+        self.clock.now = 3600.0
+        actual_handle = self.engine.handle
+
+        def malformed_response(route, body, **kwargs):
+            result = actual_handle(route, body, **kwargs)
+            return (200, None) if route == "/fill" else result
+
+        cash_before = self.session.broker.cash
+        with patch.object(self.engine, "handle", side_effect=malformed_response):
+            with self.assertRaisesRegex(RuntimeError, "PAPER_FUNDING_FILL_AMBIGUOUS"):
+                self.session._apply_hourly_funding(self.boundary_book(3600.0))
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(self.session.broker.cash, cash_before)
+        self.assertNotEqual(self.engine.core.sleeves["A"].equity, cash_before)
+        self.assertEqual(self.session.last_funding_hour, 0)
 
 
 if __name__ == "__main__":

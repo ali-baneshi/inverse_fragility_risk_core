@@ -25,8 +25,36 @@ class UncertainExchange:
 
 
 class AdapterOrderFailureTests(unittest.TestCase):
+    def test_close_without_durable_identity_mapping_rejects_before_dispatch(self):
+        core, exchange, guarded = self.make_guarded(TimeoutError("must not dispatch"), executes=False)
+        with self.assertRaisesRegex(ValueError, "durable execution identity mapping"):
+            guarded.create_order("BTC", "short", 100.0, 100.0, reduce_only=True, now=1001.0)
+        self.assertEqual(exchange.executed_notional, 0.0)
+        self.assertFalse(core.fault_halted)
+
     def test_adapter_demo(self):
         _demo()
+
+    def test_repeated_execution_after_dispatch_requires_reconciliation(self):
+        core, exchange, guarded = self.make_guarded(TimeoutError(), executes=False)
+        core.register_close_producer("venue", "test stable execution identity")
+        guarded.close_producer = "venue"
+        guarded.close_sequence_for_execution = lambda execution_id: 1
+        exchange.fetch_positions = lambda: [{"asset": "BTC", "side": "long",
+                                              "notional": 1000.0, "unrealized_pnl": 0.0}]
+        guarded.sync_snapshot(now=1001.0)
+        exchange.create_order = lambda asset, side, qty, expected_price, reduce_only: {
+            "status": "filled", "asset": asset, "side": side, "filled_qty": qty,
+            "fill_price": expected_price, "realized_pnl": 0.0, "raw_return": 0.0,
+            "released_unrealized_pnl": 0.0, "execution_id": "venue-fill-1",
+        }
+        guarded.create_order("BTC", "short", 100.0, 100.0, reduce_only=True,
+                             is_final_close=False, now=1002.0)
+        with self.assertRaisesRegex(RuntimeError, "reconciliation"):
+            guarded.create_order("BTC", "short", 100.0, 100.0, reduce_only=True,
+                                 is_final_close=False, now=1003.0)
+        self.assertTrue(core.fault_halted)
+        self.assertEqual(core.close_streams["venue"]["sequence"], 1)
 
     def make_guarded(self, error, executes=True):
         core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))

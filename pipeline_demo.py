@@ -107,6 +107,8 @@ def replay_oos(
 
     core = RiskCore(plan.config)
     core.register_sleeve("strat", 10000.0)
+    core.register_close_producer("pipeline-demo", "synthetic replay")
+    close_sequence = 0
     if plan.start_in_canary:
         core.start_canary("strat", 0.0)
 
@@ -150,6 +152,7 @@ def replay_oos(
             counts_for_canary=False,
             filled_notional=entry_notional,
         )
+        close_sequence += 1
         core.on_fill(
             order_id=None,
             strategy_id="strat",
@@ -158,6 +161,9 @@ def replay_oos(
             timestamp=now + 2.0,
             asset="ASSET",
             side="short",
+            close_producer="pipeline-demo",
+            close_sequence=close_sequence,
+            execution_id=f"synthetic-{close_sequence}",
         )
         new_eq = core.sleeves["strat"].equity
         prot_peak = max(prot_peak, new_eq)

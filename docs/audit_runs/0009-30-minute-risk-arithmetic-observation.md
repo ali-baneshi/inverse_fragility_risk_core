@@ -1,16 +1,8 @@
 # 0009 — Thirty-minute risk-arithmetic observation
 
-## Scope and provenance
+Runtime `9a626af462bef1d258632aa610d2c6f9c879d978`, 2026-11-30 09:43:27–10:13:28 UTC; local evidence `artifacts/readiness-riskfix-xTL6KHAj`, exit 0. 901 ticks, 951 audit events, eight trades, gross +$8.36105000, fees $23.97813201, net −$15.61708203, flat with reported cash gap zero. All exits were single fills; the funding boundary was crossed while flat.
 
-The BTC public-data runner loaded commit `9a626af462bef1d258632aa610d2c6f9c879d978` and reported 2026-11-30 09:43:27.844302–10:13:28.559184 UTC, or 1,800.715 seconds. It ran `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-riskfix-xTL6KHAj`; the wrapper recorded exit `0`. Other paper processes overlapped on the same public IP but used independent state and output directories. No keys or real orders were used.
-
-This process loaded the zero-notional and non-finite price-risk fixes, but not the later timelock, unrounded survival, stricter feed parsing, or checkpoint-content binding changes. Raw artifacts remain locally in the git-ignored directory. This is not the planned restart/72-hour soak or evidence of production readiness.
-
-## Observation
-
-901 ticks and 951 audit records, no book/context errors or retries, flat ending. Eight simulated round trips: gross `+8.36105000`, fees `23.97813201`, funding `0`, net `-15.61708203` USD; cash approximately `9984.38291798`, reported ledger gap zero. Independent chain verification matched checkpoint; modified-fill tampering was detected. All exits were single fills; the UTC-hour boundary was crossed while flat.
-
-No crash, live restart, partial fill or open-position funding settlement was exercised. Simulated displayed-depth fills are not venue execution; this is not a production-readiness or profitability certificate. The original detailed analysis, including verification methods and all individual observations, is retained at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0009-30-minute-risk-arithmetic-observation.md`. Raw artifacts remain local and git-ignored, not guaranteed retained.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0009-30-minute-risk-arithmetic-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

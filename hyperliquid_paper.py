@@ -16,7 +16,9 @@ import os
 import signal
 import statistics
 import tempfile
+import threading
 import time
+import uuid
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -32,12 +34,13 @@ from json_utils import json_safe as _json_safe
 from json_utils import reject_duplicate_keys
 from json_utils import reject_nonfinite_constant as _reject_nonfinite_json
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
-from risk_core import Position
+from risk_core import Position, RiskCore
 from sidecar import LocalMonotonicClock, SidecarEngine
 
 
 INFO_URL = "https://api.hyperliquid.xyz/info"
 _INFO_PARTS = urlsplit(INFO_URL)
+_PAPER_SESSION_INIT_LOCK = threading.Lock()
 
 
 def _local_iso(ts: float) -> str:
@@ -283,9 +286,9 @@ class HyperliquidPublicClient:
             "User-Agent": "inverse-fragility-paper-audit/2.0",
         }
         last_error: Optional[Exception] = None
+        started = time.perf_counter()
         for attempt in range(self.max_retries + 1):
             attempt_started_at = self._check_retry_cooldown()
-            started = time.perf_counter()
             try:
                 conn = self._connection()
                 self.request_attempt_count += 1
@@ -811,6 +814,35 @@ def _snapshot(
     return confirmed_equity, unrealized
 
 
+def _paper_fill_failure(engine: SidecarEngine, reason: str, now: float, exc: Exception) -> None:
+    message = f"{reason}: {exc}"
+    try:
+        code, payload = engine.mark_fault(reason, now=now)
+        if code != 200:
+            message += f"; fault could not be recorded: {payload}"
+    except Exception as fault_error:
+        message += f"; fault could not be recorded: {fault_error}"
+    raise RuntimeError(message) from exc
+
+
+def _dispatch_paper_fill(
+    engine: SidecarEngine, body: Dict[str, Any], now: float, reason: str
+) -> Dict[str, Any]:
+    try:
+        code, payload = engine.handle("/fill", body, now=now)
+    except Exception as exc:
+        _paper_fill_failure(engine, reason, now, exc)
+    if type(code) is not int or code != 200:
+        _paper_fill_failure(engine, reason, now, RuntimeError(str(payload)))
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        _paper_fill_failure(engine, reason, now, RuntimeError("malformed fill response; broker state is ambiguous"))
+    if payload.get("duplicate"):
+        _paper_fill_failure(engine, reason, now, RuntimeError("duplicate fill response; broker state is ambiguous"))
+    if "duplicate" in payload and payload["duplicate"] is not False:
+        _paper_fill_failure(engine, reason, now, RuntimeError("malformed fill response; broker state is ambiguous"))
+    return payload
+
+
 def _apply_entry(
     engine: SidecarEngine,
     broker: PaperBroker,
@@ -838,8 +870,8 @@ def _apply_entry(
     entry_fee = fill.notional * fee_rate
     if before_fill is not None:
         before_fill()
-    code, payload = engine.handle(
-        "/fill",
+    _dispatch_paper_fill(
+        engine,
         {
             "order_id": decision["order_id"],
             "strategy_id": strategy_id,
@@ -853,10 +885,9 @@ def _apply_entry(
             "is_close": False,
             "counts_for_canary": False,
         },
-        now=book.received_at,
+        book.received_at,
+        "PAPER_ENTRY_FILL_AMBIGUOUS",
     )
-    if code != 200:
-        raise RuntimeError(f"entry fill rejected: {payload}")
     slippage_bps = (
         (fill.price / decision_mid - 1.0) * 10_000.0
         if side == "long"
@@ -876,7 +907,10 @@ def _apply_entry(
         entry_levels_consumed=fill.levels_consumed,
         entry_partial=fill.partial,
     )
-    broker.apply_entry(position, entry_fee)
+    try:
+        broker.apply_entry(position, entry_fee)
+    except Exception as exc:
+        _paper_fill_failure(engine, "PAPER_ENTRY_FILL_AMBIGUOUS", book.received_at, exc)
     return position
 
 
@@ -891,6 +925,9 @@ def _apply_exit(
     reason: str,
     horizon_days: float,
     before_fill: Optional[Callable[[], None]] = None,
+    close_producer: Optional[str] = None,
+    close_sequence: Optional[int] = None,
+    execution_id: Optional[str] = None,
 ) -> Tuple[Optional[PaperPosition], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     position = broker.position
     if position is None:
@@ -950,8 +987,8 @@ def _apply_exit(
     )
     if before_fill is not None:
         before_fill()
-    code, payload = engine.handle(
-        "/fill",
+    _dispatch_paper_fill(
+        engine,
         {
             "strategy_id": strategy_id,
             "realized_pnl": net_pnl,
@@ -964,11 +1001,13 @@ def _apply_exit(
             "counts_for_canary": is_final,
             "released_unrealized_pnl": released,
             "trade_realized_pnl": prospective_total_net if is_final else None,
+            "close_producer": close_producer,
+            "close_sequence": close_sequence,
+            "execution_id": execution_id,
         },
-        now=book.received_at,
+        book.received_at,
+        "PAPER_EXIT_FILL_AMBIGUOUS",
     )
-    if code != 200:
-        raise RuntimeError(f"exit fill rejected: {payload}")
     exit_slippage_bps = (
         (decision_mid - fill.price) / decision_mid * 10_000.0
         if position.side == "long"
@@ -994,7 +1033,10 @@ def _apply_exit(
     )
 
     remaining = position if position.qty > 0.0 else None
-    broker.apply_exit(remaining, gross_pnl, exit_fee)
+    try:
+        broker.apply_exit(remaining, gross_pnl, exit_fee)
+    except Exception as exc:
+        _paper_fill_failure(engine, "PAPER_EXIT_FILL_AMBIGUOUS", book.received_at, exc)
     fill_info = {
         "levels_consumed": fill.levels_consumed,
         "filled_qty": filled_qty,
@@ -1175,6 +1217,30 @@ class PaperSession:
         self.clock = clock
         self.sleep = sleep
         self.stop_request = stop_request
+        if self.ticks_path.exists():
+            raise FileExistsError(f"paper ticks already exist: {self.ticks_path}")
+        with _PAPER_SESSION_INIT_LOCK:
+            core = self.engine.core
+            expected = RiskCore(core.cfg)
+            expected.register_sleeve(cfg.strategy_id, cfg.equity)
+            if (
+                self.engine.startup_integrity_halt is not None
+                or core.fault_halted or core.recon_mismatch
+                or core.positions or core.in_flight or core.cashflow_streams or core.close_streams
+                or core.pending_cfg is not None
+                or (core.confirmed_total_equity is not None and core.confirmed_total_equity != cfg.equity)
+                or core.sleeves != expected.sleeves or core.total_equity != cfg.equity
+            ):
+                raise ValueError("paper session requires a fresh, dedicated flat core")
+            self.close_producer = "paper-" + uuid.uuid4().hex
+            self.close_sequence = 0
+            code, payload = self.engine.handle(
+                "/register_close_producer",
+                {"producer": self.close_producer, "reason": "new paper session"},
+                now=self.clock(),
+            )
+            if code != 200:
+                raise RuntimeError(f"paper close producer registration rejected: {payload}")
         self.broker = PaperBroker(cash=cfg.equity)
         self.history: Deque[Tuple[float, float]] = deque()
         self.ticks: List[Dict[str, Any]] = []
@@ -1494,21 +1560,30 @@ class PaperSession:
                     raise ValueError("funding cashflow must be finite")
                 # Core first: a rejected /fill must leave the broker ledger
                 # untouched so the two ledgers cannot diverge.
-                code, payload = self.engine.handle(
-                    "/fill",
-                    {
-                        "strategy_id": self.cfg.strategy_id,
-                        "realized_pnl": amount,
-                        "raw_return": 0.0,
-                        "is_close": False,
-                        "counts_for_canary": False,
-                        "cashflow_producer": "paper-funding",
-                        "cashflow_sequence": self.funding_fills + 1,
-                    },
-                    now=book.received_at,
-                )
-                if code != 200:
-                    raise RuntimeError(f"funding fill rejected: {payload}")
+                try:
+                    code, payload = self.engine.handle(
+                        "/fill",
+                        {
+                            "strategy_id": self.cfg.strategy_id,
+                            "realized_pnl": amount,
+                            "raw_return": 0.0,
+                            "is_close": False,
+                            "counts_for_canary": False,
+                            "cashflow_producer": "paper-funding",
+                            "cashflow_sequence": self.funding_fills + 1,
+                        },
+                        now=book.received_at,
+                    )
+                except Exception as exc:
+                    _paper_fill_failure(self.engine, "PAPER_FUNDING_FILL_AMBIGUOUS", book.received_at, exc)
+                if type(code) is not int or code != 200:
+                    _paper_fill_failure(
+                        self.engine, "PAPER_FUNDING_FILL_AMBIGUOUS", book.received_at,
+                        RuntimeError(f"funding fill rejected: {payload}"),
+                    )
+                if not isinstance(payload, dict) or payload.get("ok") is not True:
+                    _paper_fill_failure(self.engine, "PAPER_FUNDING_FILL_AMBIGUOUS", book.received_at,
+                                        RuntimeError("malformed funding fill response"))
                 if payload.get("duplicate"):
                     code, fault = self.engine.mark_fault(
                         "PAPER_FUNDING_REPLAY_AMBIGUOUS", now=book.received_at
@@ -1516,7 +1591,13 @@ class PaperSession:
                     if code != 200:
                         raise RuntimeError(f"funding replay fault could not be recorded: {fault}")
                     raise RuntimeError("PAPER_FUNDING_REPLAY_AMBIGUOUS")
-                self.broker.apply_funding(amount)
+                if "duplicate" in payload and payload["duplicate"] is not False:
+                    _paper_fill_failure(self.engine, "PAPER_FUNDING_FILL_AMBIGUOUS", book.received_at,
+                                        RuntimeError("malformed funding fill response"))
+                try:
+                    self.broker.apply_funding(amount)
+                except Exception as exc:
+                    _paper_fill_failure(self.engine, "PAPER_FUNDING_FILL_AMBIGUOUS", book.received_at, exc)
                 total += amount
                 self.funding_cashflow += amount
                 self.funding_fills += 1
@@ -1529,7 +1610,7 @@ class PaperSession:
             self.feed_reference_at = self.started_at
         self.last_progress = self.started_at
         deadline = self.started_at + self.cfg.duration
-        with open(self.ticks_path, "w", encoding="utf-8") as ticks_file:
+        with open(self.ticks_path, "x", encoding="utf-8") as ticks_file:
             try:
                 while self.clock() < deadline and not self._stop_requested():
                     tick_started = self.clock()
@@ -1882,8 +1963,12 @@ class PaperSession:
                         self.pending_action["exit_reason"],
                         self.cfg.horizon_days,
                         before_fill=lambda: self._require_execution_data(book),
+                        close_producer=self.close_producer,
+                        close_sequence=self.close_sequence + 1,
+                        execution_id=action_record["execution_attempt_id"],
                     )
                     if fill_info is not None:
+                        self.close_sequence += 1
                         account_changed = True
                         action_record["size_decimals"] = (
                             remaining.size_decimals if remaining is not None
@@ -2147,9 +2232,13 @@ class PaperSession:
                     "END_OF_RUN",
                     self.cfg.horizon_days,
                     before_fill=before_shutdown_fill,
+                    close_producer=self.close_producer,
+                    close_sequence=self.close_sequence + 1,
+                    execution_id=action_record["execution_attempt_id"],
                 )
                 self._check_paper_ledger()
                 if fill_info is not None:
+                    self.close_sequence += 1
                     action_record["levels_consumed"] = fill_info["levels_consumed"]
                     action_record["size_decimals"] = size_decimals
                     action_record["filled_qty"] = fill_info["filled_qty"]
@@ -2232,7 +2321,7 @@ class PaperSession:
                     except Exception as fault_error:
                         self.error += f"; shutdown fault could not be recorded: {fault_error}"
                 self._record(ticks_file, error_record)
-                if retry_safe and attempt < 3:
+                if retry_safe and attempt < 3 and not self.engine.core.fault_halted:
                     self.sleep(self.cfg.poll_sec)
                     continue
                 return

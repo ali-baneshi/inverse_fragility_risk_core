@@ -122,8 +122,13 @@ def drill_reconciliation_drift(tmp: str) -> None:
     )[1]
     assert exit_decision["action"] == "ALLOW"
     exit_book = _book(1003.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+    code, payload = engine.handle(
+        "/register_close_producer", {"producer": "drill-close", "reason": "synthetic drill"}, now=1003.0
+    )
+    assert code == 200, payload
     remaining, trade, _ = _apply_exit(
-        engine, broker, exit_book, exit_book.mid, "BTC", "A", 0.0005, "RECON_DRILL", 1.0
+        engine, broker, exit_book, exit_book.mid, "BTC", "A", 0.0005, "RECON_DRILL", 1.0,
+        close_producer="drill-close", close_sequence=1, execution_id="drill-1"
     )
     assert remaining is None and trade is not None
     assert engine.core.recon_mismatch is True, "a successful exit must not hide the ledger gap"
@@ -186,6 +191,10 @@ def drill_canary_probation(tmp: str) -> None:
 
     returns = [0.05, 0.05, -0.20, 0.05, 0.05, 0.05]
     now = 1000.0
+    code, payload = engine.handle(
+        "/register_close_producer", {"producer": "canary-drill", "reason": "synthetic drill"}, now=now
+    )
+    assert code == 200, payload
     for index, raw_return in enumerate(returns):
         now += 40.0
         positions = [asdict(engine.core.positions[0])] if index == 0 else []
@@ -215,6 +224,8 @@ def drill_canary_probation(tmp: str) -> None:
                 "realized_pnl": notional * raw_return,
                 "raw_return": raw_return,
                 "is_close": True,
+                "close_producer": "canary-drill", "close_sequence": index + 1,
+                "execution_id": f"canary-{index + 1}",
                 "counts_for_canary": True,
                 "asset": "BTC", "side": "short",
             },
@@ -451,17 +462,6 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
     """An hourly funding cashflow must move broker and core ledgers together."""
     engine = _engine(tmp)
     broker = PaperBroker(cash=10000.0)
-    book = _book(1001.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
-    entry = engine.handle(
-        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1001.0
-    )[1]
-    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
-    position = _apply_entry(
-        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0, 5
-    )
-    assert position is not None
-    _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
-
     class _NoClient:
         def fetch_book(self, coin: str) -> BookSnapshot:
             raise AssertionError("funding drill must not fetch a live book")
@@ -493,6 +493,16 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
         clock=lambda: 3700.0,
     )
     session.broker = broker
+    book = _book(1001.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+    entry = engine.handle(
+        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1001.0
+    )[1]
+    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
+    position = _apply_entry(
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0, 5
+    )
+    assert position is not None
+    _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
     session.last_context = MarketContext(
         coin="BTC",
         received_at=3500.0,
@@ -525,17 +535,6 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
     """A rejected funding /fill must not move broker cash or funding totals."""
     engine = _engine(tmp)
     broker = PaperBroker(cash=10000.0)
-    book = _book(1001.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
-    entry = engine.handle(
-        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1001.0
-    )[1]
-    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
-    position = _apply_entry(
-        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0, 5
-    )
-    assert position is not None
-    _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
-
     class _NoClient:
         def fetch_book(self, coin: str) -> BookSnapshot:
             raise AssertionError("funding drill must not fetch a live book")
@@ -567,6 +566,16 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
         clock=lambda: 3700.0,
     )
     session.broker = broker
+    book = _book(1001.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
+    entry = engine.handle(
+        "/evaluate", {"intent": _intent(desired_notional=1000.0)}, now=1001.0
+    )[1]
+    assert entry["action"] in ("ALLOW", "RESIZE", "CANARY"), entry
+    position = _apply_entry(
+        engine, broker, book, entry, "long", book.mid, "BTC", "A", 0.0, 1.0, 5
+    )
+    assert position is not None
+    _snapshot(engine, broker, book, "BTC", "A", 1.0, 1.0, 1001.0)
     session.last_context = MarketContext(
         coin="BTC",
         received_at=3500.0,

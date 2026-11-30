@@ -1,16 +1,8 @@
 # 0008 — Thirty-minute exit-count observation
 
-## Scope and provenance
+Runtime `aaa9abe94428a89296cc15ecd89153e749c05f4d`, 2026-11-30 09:24:47–09:54:47 UTC; local evidence `artifacts/readiness-finalfix-MRZtyoVj`, exit 0. 900 ticks, 950 audit events, eight trades, gross −$6.81416000, fees $23.96785132, net −$30.78201130, flat with reported cash gap zero. No partial exit or funding boundary occurred; eight exits were single fills. Verified audit head: `4b5a3bd11ab1d0543bf72036712d258f1262be0fbaf4ec22821756bb7908c948`.
 
-The BTC public-data runner loaded commit `aaa9abe94428a89296cc15ecd89153e749c05f4d` and reported a session from 2026-11-30 09:24:47.198707 to 09:54:47.410986 UTC, lasting 1,800.212 seconds. The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-finalfix-MRZtyoVj`; its wrapper recorded exit code `0`. No keys or real orders were used. Separate paper processes shared the public IP until 09:39:39 UTC and from 09:43:26 UTC; their state and output directories were independent.
-
-This process loaded the exit-count correction but not the later zero-notional, numerical-risk, or timelock fixes. Raw artifacts remain locally in the git-ignored output directory, not in the repository. This diagnostic is not the planned crash/restart/72-hour soak or a production acceptance test.
-
-## Observation
-
-900 ticks, 950 audit records, no book/context errors, no retries, flat ending. Eight simulated round trips: gross `-6.81416000`, fees `23.96785132`, funding `0`, net `-30.78201130` USD; cash `9969.21798870`, reported ledger gap zero. Independent chain verification matched checkpoint head `4b5a3bd11ab1d0543bf72036712d258f1262be0fbaf4ec22821756bb7908c948`; modified-fill tampering was detected. Eight exits were single fills; no funding boundary or partial exit occurred.
-
-No crash, live restart, partial fill or open-position funding settlement was exercised. Simulated displayed-depth fills are not venue execution; this is not a production-readiness or profitability certificate. The original detailed analysis, including verification methods and all individual observations, is retained at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0008-30-minute-exit-count-observation.md`. Raw artifacts remain local and git-ignored, not guaranteed retained.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0008-30-minute-exit-count-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

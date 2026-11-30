@@ -156,6 +156,24 @@ class PaperCloseOutcomeTests(unittest.TestCase):
     def test_lost_response_after_partial_close_is_not_retried(self):
         self._assert_lost_close_response_stops(mid=101.0, depth_fraction=0.6)
 
+    def test_malformed_committed_close_response_faults_without_retry(self):
+        actual_handle = self.engine.handle
+        closes = []
+
+        def malformed_response(route, body, **kwargs):
+            result = actual_handle(route, body, **kwargs)
+            if route == "/fill" and body.get("is_close"):
+                closes.append(body)
+                return 200, None
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=malformed_response):
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(len(closes), 1)
+        self.assertIn("malformed fill response", self.session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertIsNotNone(self.session.broker.position)
+
     def test_ambiguous_close_with_fault_write_failure_still_stops(self):
         actual_handle = self.engine.handle
         closes = []
@@ -216,6 +234,18 @@ class PaperCloseOutcomeTests(unittest.TestCase):
         self.assertTrue(self.engine.core.fault_halted)
         self.assertIsNotNone(self.session.broker.position)
         self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 1)
+
+    def test_shutdown_does_not_retry_after_concurrent_fault(self):
+        def fault_then_fail(coin):
+            self.engine.mark_fault("injected fault", now=self.clock())
+            raise ConnectionError("book unavailable")
+
+        with patch.object(self.client, "fetch_book", side_effect=fault_then_fail) as fetch:
+            self.session._close_at_end(io.StringIO())
+        self.assertEqual(fetch.call_count, 1)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertIn("book unavailable", self.session.error)
 
     def test_signal_finishes_current_tick_and_closes_exposure(self):
         request = StopRequest()

@@ -53,6 +53,15 @@ def _fresh_core() -> RiskCore:
     return core
 
 
+def _test_close(core: RiskCore, *args: object, **kwargs: object):
+    producer = "test-close"
+    if producer not in core.close_streams:
+        core.register_close_producer(producer, "synthetic test")
+    sequence = core.close_streams[producer]["sequence"] + 1
+    return core.on_fill(*args, **kwargs, close_producer=producer,
+                        close_sequence=sequence, execution_id=f"test-{sequence}")
+
+
 def test_invalid_snapshots_fail_closed() -> None:
     for position in (
         Position("A", "BTC", "venue", "USDC", "long", float("nan")),
@@ -132,11 +141,14 @@ def test_slippage_is_side_aware() -> None:
     for label, side, is_close, actual, expect_canary in cases:
         core = _fresh_core()
         if is_close:
+            core.register_close_producer("test-close", "synthetic test")
+            close_identity = {"close_producer": "test-close", "close_sequence": 1, "execution_id": "test-1"}
             position_side = "short" if side == "long" else "long"
             position = Position("A", "BTC", "venue", "USDC", position_side, 100.0)
             core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
             order_id = None
         else:
+            close_identity = {}
             decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", side, 100.0), 1000.0)
             order_id = decision.order_id
             assert order_id is not None
@@ -154,6 +166,7 @@ def test_slippage_is_side_aware() -> None:
             counts_for_canary=False,
             released_unrealized_pnl=0.0 if is_close else None,
             filled_notional=100.0 * actual / 100.0 if not is_close else None,
+            **close_identity,
         )
         assert core.sleeves["A"].in_canary is expect_canary, (label, actual)
 
@@ -226,7 +239,7 @@ def test_clock_spoof_cannot_backdate_or_fast_forward_gates() -> None:
     assert core.cfg.min_s_price == base.min_s_price
 
     try:
-        core.on_fill(None, "A", 0.0, 0.0, 500.0)
+        _test_close(core, None, "A", 0.0, 0.0, 500.0)
     except ValueError:
         pass
     else:
@@ -257,7 +270,7 @@ def test_clock_spoof_cannot_backdate_or_fast_forward_gates() -> None:
     sleeve.canary_entered_at = 1000.0
     sleeve.canary_trades = 15
     sleeve.canary_cum_ret = 0.0
-    core.on_fill(None, "A", 1.0, 1.0, 10**9)
+    _test_close(core, None, "A", 1.0, 1.0, 10**9)
     assert sleeve.in_canary is True
 
 
@@ -268,7 +281,7 @@ def test_closing_fill_releases_mark_without_double_count() -> None:
     assert core.sleeves["A"].unrealized_pnl == -1500.0
     assert core.sleeves["A"].in_canary is False
 
-    core.on_fill(None, "A", realized_pnl=-1500.0, raw_return=-0.15, timestamp=1002.0)
+    _test_close(core, None, "A", realized_pnl=-1500.0, raw_return=-0.15, timestamp=1002.0)
     assert core.sleeves["A"].equity == 8500.0
     assert core.sleeves["A"].unrealized_pnl == 0.0
     assert core.sleeves["A"].in_canary is False
@@ -290,7 +303,7 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
         {"BTC": 0.04, "ETH": 0.04},
         sleeve_unrealized_pnl={"A": 100.0},
     )
-    core.on_fill(
+    _test_close(core,
         None,
         "A",
         realized_pnl=-50.0,
@@ -313,7 +326,7 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
         sleeve_unrealized_pnl={"A": 0.0},
     )
     try:
-        core.on_fill(
+        _test_close(core,
             None,
             "A",
             realized_pnl=-50.0,
@@ -338,7 +351,7 @@ def test_multi_position_release_uses_explicit_leg_mark() -> None:
         sleeve_unrealized_pnl={"A": 100.0},
     )
     try:
-        core.on_fill(None, "A", -50.0, -0.01, 1002.0)
+        _test_close(core, None, "A", -50.0, -0.01, 1002.0)
     except ValueError:
         pass
     else:
@@ -402,7 +415,7 @@ def test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks() -> 
     sleeve = core.sleeves["A"]
     sleeve.equity = 8100.0
     sleeve.floor = 8000.0
-    core.on_fill(
+    _test_close(core,
         None,
         "A",
         realized_pnl=-50.0,
@@ -440,7 +453,7 @@ def test_canary_unlock_respects_stricter_initial_floor() -> None:
     sleeve = core.sleeves["A"]
     sleeve.in_canary = True
     sleeve.canary_entered_at = 1000.0
-    core.on_fill(None, "A", 0.0, 0.0, 1001.0)
+    _test_close(core, None, "A", 0.0, 0.0, 1001.0)
     assert sleeve.in_canary is False
     assert abs(sleeve.floor - 9200.0) < 1e-9
 
@@ -562,7 +575,7 @@ def test_opening_fill_does_not_count_for_canary() -> None:
     assert sleeve.ema_equity == 10000.0
     assert sleeve.equity == 9995.0
 
-    core.on_fill(
+    _test_close(core,
         None, "A", realized_pnl=1.0, raw_return=0.01, timestamp=1002.0,
         is_close=True, counts_for_canary=True,
     )
@@ -1237,7 +1250,7 @@ def test_paper_entry_exit_accounting() -> None:
             asks=((101.1, 100.0),),
             latency_ms=1.0,
         )
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, exit_book, 101.05, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None
@@ -1289,6 +1302,18 @@ def _paper_engine(tmp: str, resources: ExitStack) -> tuple[SidecarEngine, PaperB
     return engine, PaperBroker(cash=10000.0)
 
 
+def _apply_test_exit(engine: SidecarEngine, broker: PaperBroker, book: BookSnapshot, *args: object):
+    producer = "test-close"
+    if producer not in engine.core.close_streams:
+        code, payload = engine.handle(
+            "/register_close_producer", {"producer": producer, "reason": "synthetic test"}, now=book.received_at
+        )
+        assert code == 200, payload
+    sequence = engine.core.close_streams[producer]["sequence"] + 1
+    return _apply_exit(engine, broker, book, *args, close_producer=producer,
+                       close_sequence=sequence, execution_id=f"test-{sequence}")
+
+
 def _open_short(engine: SidecarEngine, broker: PaperBroker, book: BookSnapshot) -> None:
     decision = engine.handle(
         "/evaluate",
@@ -1323,7 +1348,7 @@ def test_paper_short_exit_uses_target_quantity_without_dust() -> None:
         exit_book = _paper_book(
             1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 4.0), (102.0, 10.0))
         )
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, exit_book, exit_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None
@@ -1343,7 +1368,7 @@ def test_paper_thin_book_partial_exit_retries_across_ticks() -> None:
         _open_short(engine, broker, entry_book)
 
         thin_book = _paper_book(1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 3.0),))
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, thin_book, thin_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is not None and trade is None
@@ -1352,7 +1377,7 @@ def test_paper_thin_book_partial_exit_retries_across_ticks() -> None:
         assert abs(broker.cash - engine.core.sleeves["A"].equity) < 1e-9
 
         deep_book = _paper_book(1003.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 10.0),))
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, deep_book, deep_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None and broker.position is None
@@ -1854,7 +1879,7 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 20
     core.on_snapshot(100_001.0, 10_000.0, core.positions, sleeve_unrealized_pnl={"A": 0.0})
-    core.on_fill(None, "A", 1.0, 0.01, 100_002.0)
+    _test_close(core, None, "A", 1.0, 0.01, 100_002.0)
     assert sleeve.in_canary is True, "stale snapshot backdated the Canary wall-time gate"
 
     # Floor breach: same rule via the heartbeat path.
@@ -1864,7 +1889,7 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     sleeve = core.sleeves["A"]
     sleeve.equity = 8100.0
     sleeve.floor = 8000.0
-    core.on_fill(
+    _test_close(core,
         None,
         "A",
         realized_pnl=-50.0,
@@ -1879,7 +1904,7 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 20
     core.on_snapshot(100_001.0, 8050.0, [position], sleeve_unrealized_pnl={"A": 0.0})
-    core.on_fill(None, "A", 1.0, 0.01, 100_002.0)
+    _test_close(core, None, "A", 1.0, 0.01, 100_002.0)
     assert sleeve.in_canary is True, "floor-breach Canary was backdated by a stale snapshot"
 
 
@@ -1888,7 +1913,7 @@ def test_conservative_total_equity_blocks_unconfirmed_gain_inflation() -> None:
     position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
     core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     try:
-        core.on_fill(
+        _test_close(core,
             None,
             "A",
             0.0,
@@ -2061,12 +2086,12 @@ def test_paper_quantity_weighted_exit_slippage() -> None:
         _open_short(engine, broker, entry_book)
         decision_mid = 101.05
         thin_book = _paper_book(1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 3.0),))
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, thin_book, decision_mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is not None and trade is None
         deep_book = _paper_book(1003.0, 103.0, 103.1, ((103.0, 10.0),), ((103.0, 10.0),))
-        remaining, trade, _ = _apply_exit(
+        remaining, trade, _ = _apply_test_exit(
             engine, broker, deep_book, decision_mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None and trade is not None
@@ -2320,13 +2345,16 @@ def test_adapter_multistrategy_upnl_and_reduce_only_release() -> None:
                 "realized_pnl": 0.0,
                 "raw_return": 0.0,
                 "released_unrealized_pnl": -100.0,
+                "execution_id": "synthetic-1",
             }
 
     core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
     core.register_sleeve("A", 6000.0)
     core.register_sleeve("B", 4000.0)
+    core.register_close_producer("test-exchange", "synthetic test")
     exchange = MultiStrategyExchange()
-    guarded = GuardedExchange(exchange, core, strategy_id="A", venue="venue", collateral="USDC")
+    guarded = GuardedExchange(exchange, core, strategy_id="A", venue="venue", collateral="USDC",
+                              close_producer="test-exchange", close_sequence_for_execution=lambda execution_id: 1)
     guarded.sync_snapshot({"BTC": 0.04, "ETH": 0.04}, now=1000.0)
     assert core.sleeves["A"].unrealized_pnl == -100.0
     assert core.sleeves["B"].unrealized_pnl == 40.0
@@ -2443,7 +2471,6 @@ def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> Non
             client = _ScriptedBookClient(clock, [final_mid])
             engine, broker = _paper_engine(tmp, resources)
             entry_book = _paper_book(1000.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
-            _open_short(engine, broker, entry_book)
             session = PaperSession(
                 engine,
                 client,
@@ -2452,6 +2479,7 @@ def test_paper_end_of_run_preserves_pending_decision_mid_and_outage_gap() -> Non
                 clock=clock,
                 sleep=clock.sleep,
             )
+            _open_short(engine, broker, entry_book)
             session.broker = broker
             session.pending_action = {
                 "kind": "exit",
@@ -2485,7 +2513,6 @@ def test_paper_stale_context_blocks_entries_but_allows_exits() -> None:
         client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0, 100.0])
         engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
-        _open_short(engine, broker, entry_book)
         session = PaperSession(
             engine,
             client,
@@ -2494,6 +2521,7 @@ def test_paper_stale_context_blocks_entries_but_allows_exits() -> None:
             clock=clock,
             sleep=clock.sleep,
         )
+        _open_short(engine, broker, entry_book)
         session.broker = broker
         session.last_context = client.fetch_context("BTC")
         session.last_context_at = 900.0  # > context_stale_sec behind the book
@@ -2535,7 +2563,6 @@ def test_paper_end_of_run_retries_transient_fetch_errors() -> None:
         )
         engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
-        _open_short(engine, broker, entry_book)
         session = PaperSession(
             engine,
             client,
@@ -2544,6 +2571,7 @@ def test_paper_end_of_run_retries_transient_fetch_errors() -> None:
             clock=clock,
             sleep=clock.sleep,
         )
+        _open_short(engine, broker, entry_book)
         session.broker = broker
         clock.now = 1000.0
         with open(Path(tmp) / "ticks.jsonl", "w", encoding="utf-8") as ticks_file:
@@ -2559,7 +2587,7 @@ def test_partial_close_requires_explicit_released_upnl() -> None:
     position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
     core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     try:
-        core.on_fill(
+        _test_close(core,
             None,
             "A",
             realized_pnl=-10.0,
@@ -2651,6 +2679,10 @@ def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
             now=1001.5,
         )
         engine.core.sleeves["A"].in_canary = True
+        code, payload = engine.handle(
+            "/register_close_producer", {"producer": "test-close", "reason": "synthetic test"}, now=1001.5
+        )
+        assert code == 200, payload
         engine.handle(
             "/fill",
             {
@@ -2658,6 +2690,7 @@ def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
                 "realized_pnl": 1.0,
                 "raw_return": 0.01,
                 "is_close": True,
+                "close_producer": "test-close", "close_sequence": 1, "execution_id": "test-1",
                 "counts_for_canary": True,
                 "released_unrealized_pnl": 0.0,
             },
@@ -2724,7 +2757,6 @@ def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
         client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0])
         engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
-        _open_short(engine, broker, entry_book)
         session = PaperSession(
             engine,
             client,
@@ -2733,6 +2765,7 @@ def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
             clock=clock,
             sleep=clock.sleep,
         )
+        _open_short(engine, broker, entry_book)
         session.broker = broker
         session.last_context = MarketContext(
             coin="BTC",
@@ -2817,7 +2850,6 @@ def test_paper_end_of_run_rejects_backwards_exchange_time() -> None:
         client = _ScriptedBookClient(clock, [100.0])
         engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
-        _open_short(engine, broker, entry_book)
         session = PaperSession(
             engine,
             client,
@@ -2826,6 +2858,7 @@ def test_paper_end_of_run_rejects_backwards_exchange_time() -> None:
             clock=clock,
             sleep=clock.sleep,
         )
+        _open_short(engine, broker, entry_book)
         session.broker = broker
         session.last_exchange_time_ms = int(1_000_000_000.0)
         clock.now = 1002.0
@@ -2947,12 +2980,15 @@ def test_adapter_partial_close_does_not_count_for_canary() -> None:
                 "realized_pnl": 0.0,
                 "raw_return": 0.0,
                 "released_unrealized_pnl": 0.0,
+                "execution_id": "synthetic-1",
             }
 
     core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=1.0, vol_floor=0.04))
     core.register_sleeve("A", 10000.0)
+    core.register_close_producer("test-exchange", "synthetic test")
     guarded = GuardedExchange(
-        PartialExchange(), core, strategy_id="A", venue="venue", collateral="USDC"
+        PartialExchange(), core, strategy_id="A", venue="venue", collateral="USDC",
+        close_producer="test-exchange", close_sequence_for_execution=lambda execution_id: 1,
     )
     guarded.sync_snapshot({"BTC": 0.04}, now=1000.0)
     guarded.create_order("BTC", "long", 100.0, 100.0, now=1001.0)
@@ -3446,12 +3482,12 @@ def test_paper_partial_exit_final_fill_reports_full_trade_raw_return() -> None:
         initial_notional = position.initial_notional
 
         thin_book = _paper_book(1002.0, 101.0, 101.1, ((101.0, 10.0),), ((101.0, 3.0),))
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, thin_book, thin_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is not None and trade is None and fill_info["partial"] is True
         deep_book = _paper_book(1003.0, 99.0, 99.1, ((99.0, 10.0),), ((99.0, 10.0),))
-        remaining, trade, fill_info = _apply_exit(
+        remaining, trade, fill_info = _apply_test_exit(
             engine, broker, deep_book, deep_book.mid, "BTC", "A", 0.0005, "TEST", 1.0
         )
         assert remaining is None and trade is not None
@@ -3474,7 +3510,6 @@ def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
         client = _ScriptedBookClient(clock, [100.0, 100.0, 100.0])
         engine, broker = _paper_engine(tmp, resources)
         entry_book = _paper_book(1001.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
-        _open_short(engine, broker, entry_book)
         session = PaperSession(
             engine,
             client,
@@ -3483,6 +3518,7 @@ def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
             clock=clock,
             sleep=clock.sleep,
         )
+        _open_short(engine, broker, entry_book)
         session.broker = broker
         session.last_context = MarketContext(
             coin="BTC",
@@ -4222,7 +4258,7 @@ def test_canary_geometric_compounding_and_sign_guard() -> None:
     sleeve.in_canary = True
     sleeve.canary_entered_at = 1000.0
     try:
-        core.on_fill(
+        _test_close(core,
             None, "A", realized_pnl=-5.0, raw_return=0.01, timestamp=1001.0,
             is_close=True, counts_for_canary=True,
         )
@@ -4240,7 +4276,7 @@ def test_canary_geometric_compounding_and_sign_guard() -> None:
     for ts in (1001.0, 1002.0):
         position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
         core.on_snapshot(ts, core.total_equity, [position], sleeve_unrealized_pnl={"A": 0.0})
-        core.on_fill(
+        _test_close(core,
             None, "A", realized_pnl=10.0, raw_return=0.10, timestamp=ts,
             is_close=True, counts_for_canary=True,
         )

@@ -1,16 +1,8 @@
 # 0010 — Thirty-minute survival-boundary observation
 
-## Scope and provenance
+Runtime `8443bd7f2456f26129f634e573501addc00080ec`, 2026-11-30 09:55:12–10:25:13 UTC; local evidence `artifacts/readiness-current-M3OBMXoy`, exit 0. 901 ticks, 957 audit events, nine trades, gross +$12.56110000, fees $26.99575607, net −$14.43465608, flat with reported cash gap zero. All exits were single fills; the funding boundary was crossed while flat.
 
-The BTC public-data runner loaded commit `8443bd7f2456f26129f634e573501addc00080ec` and reported 2026-11-30 09:55:12.261436–10:25:13.629119 UTC, or 1,801.368 seconds. It ran `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-current-M3OBMXoy`; the wrapper recorded exit `0`. Other paper processes overlapped on the same public IP with independent state and output directories. No keys or real orders were used.
-
-This process loaded the unrounded survival check but predates stricter book parsing, checkpoint-content binding, and offline calibration changes. Its artifacts remain locally in the git-ignored directory. It is not a crash/restart/72-hour soak or a production acceptance test.
-
-## Observation
-
-901 ticks and 957 audit records, no book/context errors or retries, flat ending. Nine simulated round trips: gross `+12.56110000`, fees `26.99575607`, funding `0`, net `-14.43465608` USD; cash approximately `9985.56534393`, reported ledger gap zero. Independent chain verification matched checkpoint; modified-fill tampering was detected. All exits were single fills; the UTC-hour boundary was crossed while flat.
-
-No crash, live restart, partial fill or open-position funding settlement was exercised. Simulated displayed-depth fills are not venue execution; this is not a production-readiness or profitability certificate. The original detailed analysis, including verification methods and all individual observations, is retained at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0010-30-minute-survival-boundary-observation.md`. Raw artifacts remain local and git-ignored, not guaranteed retained.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0010-30-minute-survival-boundary-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

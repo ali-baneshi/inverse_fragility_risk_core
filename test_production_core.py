@@ -10,6 +10,15 @@ from pathlib import Path
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from sidecar import SidecarEngine
 
+def _fixture_fill(core, *args, **kwargs):
+    if kwargs.get("is_close", True):
+        if "fixture" not in core.close_streams:
+            core.register_close_producer("fixture", "test fixture")
+        sequence = core.close_streams["fixture"]["sequence"] + 1
+        kwargs.update(close_producer="fixture", close_sequence=sequence,
+                      execution_id=f"fill-{sequence}")
+    return core.on_fill(*args, **kwargs)
+
 
 class FinancialBoundaryTests(unittest.TestCase):
     def test_price_capacity_floating_roundoff_does_not_violate_floor(self):
@@ -192,7 +201,7 @@ class FinancialBoundaryTests(unittest.TestCase):
                 position = Position("A", "BTC", "venue", "USDC", "short", 1000.0)
                 core = self.core_with_mark([position], 0.0)
                 core.start_canary("A", 1000.0)
-                core.on_fill(None, "A", raw_return * 1000.0, raw_return, 1001.0)
+                _fixture_fill(core, None, "A", raw_return * 1000.0, raw_return, 1001.0)
                 self.assertEqual(core.sleeves["A"].equity, 10000.0 + raw_return * 1000.0)
                 self.assertEqual(core.sleeves["A"].canary_cum_ret, 0.0)
                 self.assertEqual(core.sleeves["A"].canary_trades, 0)
@@ -202,7 +211,7 @@ class FinancialBoundaryTests(unittest.TestCase):
         position = Position("A", "BTC", "venue", "USDC", "long", 1000.0)
         core = self.core_with_mark([position], 10.0)
         with self.assertRaises(ValueError):
-            core.on_fill(None, "A", -5.0, -0.005, 1001.0,
+            _fixture_fill(core, None, "A", -5.0, -0.005, 1001.0,
                          released_unrealized_pnl=-5.0)
         self.assertEqual(core.sleeves["A"].equity, 10000.0)
         self.assertEqual(core.sleeves["A"].unrealized_pnl, 10.0)
@@ -216,7 +225,7 @@ class FinancialBoundaryTests(unittest.TestCase):
                      position_id="gain", unrealized_pnl=15.0),
         ]
         core = self.core_with_mark(positions, 10.0)
-        core.on_fill(None, "A", -5.0, -0.005, 1001.0,
+        _fixture_fill(core, None, "A", -5.0, -0.005, 1001.0,
                      released_unrealized_pnl=-5.0, position_id="loss")
         self.assertEqual(core.sleeves["A"].unrealized_pnl, 15.0)
         self.assertFalse(core.fault_halted)
@@ -224,7 +233,7 @@ class FinancialBoundaryTests(unittest.TestCase):
     def test_insolvency_preserves_realized_loss_and_halts_across_restart(self):
         position = Position("A", "BTC", "venue", "USDC", "short", 10000.0)
         core = self.core_with_mark([position], 0.0)
-        core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
+        _fixture_fill(core, None, "A", -15000.0, -1.5, 1001.0)
         self.assertEqual(core.sleeves["A"].equity, -5000.0)
         self.assertEqual(core.sleeves["A"].cumulative_realized_pnl, -15000.0)
         self.assertTrue(core.fault_halted)
@@ -247,7 +256,7 @@ class FinancialBoundaryTests(unittest.TestCase):
     def test_unhalted_insolvency_checkpoint_is_rejected(self):
         position = Position("A", "BTC", "venue", "USDC", "short", 10000.0)
         core = self.core_with_mark([position], 0.0)
-        core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
+        _fixture_fill(core, None, "A", -15000.0, -1.5, 1001.0)
         state = json.loads(core.dump_state())
         state["fault_halted"] = False
         with self.assertRaises(ValueError):
@@ -270,6 +279,9 @@ class FinancialBoundaryTests(unittest.TestCase):
             try:
                 self.assertEqual(engine.handle("/register_sleeve", {
                     "strategy_id": "A", "equity": 10000.0}, now=999.0)[0], 200)
+                self.assertEqual(engine.handle("/register_close_producer", {
+                    "producer": "fixture", "reason": "test fixture",
+                }, now=999.0)[0], 200)
                 self.assertEqual(engine.handle("/snapshot", {
                     "total_equity": 10000.0,
                     "positions": [{"strategy_id": "A", "asset": "BTC", "venue": "venue",
@@ -277,7 +289,8 @@ class FinancialBoundaryTests(unittest.TestCase):
                     "sleeve_unrealized_pnl": {"A": 0.0}}, now=1000.0)[0], 200)
                 code, _ = engine.handle("/fill", {
                     "strategy_id": "A", "realized_pnl": -15000.0,
-                    "raw_return": -1.5}, now=1001.0)
+                    "raw_return": -1.5, "close_producer": "fixture",
+                    "close_sequence": 1, "execution_id": "fill-1"}, now=1001.0)
                 self.assertEqual(code, 200)
             finally:
                 engine.close()

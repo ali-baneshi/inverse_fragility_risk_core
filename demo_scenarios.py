@@ -10,6 +10,7 @@ def run_demos() -> None:
     core = RiskCore(cfg)
     core.register_sleeve("trend_A", 5000.0)
     core.register_sleeve("meanrev_B", 5000.0)
+    core.register_close_producer("demo", "synthetic scenario executions")
 
     t = 1000.0
     core.on_snapshot(t, 10000.0, [], {"BTC": 0.04, "SOL": 0.08})
@@ -65,7 +66,8 @@ def run_demos() -> None:
     b_position = Position("meanrev_B", "SOL", "venue_B", "USDT", "long", 5000.0)
     core.on_snapshot(t + 80, 10000.0, [b_position], {"BTC": 0.04},
                      sleeve_unrealized_pnl={"meanrev_B": 0.0})
-    core.on_fill(None, "meanrev_B", realized_pnl=-950.0, raw_return=-0.19, timestamp=t + 80)
+    core.on_fill(None, "meanrev_B", realized_pnl=-950.0, raw_return=-0.19, timestamp=t + 80,
+                 close_producer="demo", close_sequence=1, execution_id="synthetic-1")
     d7_b = core.evaluate(TradeIntent("meanrev_B", "SOL", "venue_B", "USDT", "long", 2000.0), now=t + 81)
     d7_a = core.evaluate(TradeIntent("trend_A", "BTC", "venue_A", "USDC", "long", 1500.0), now=t + 81)
     assert d7_b.action == "CANARY" and d7_a.action == "ALLOW"
@@ -78,17 +80,20 @@ def run_demos() -> None:
     core.on_snapshot(t + 85, core.total_equity, [a_short], {"BTC": 0.04},
                      sleeve_unrealized_pnl={"trend_A": 0.0})
     core.on_fill(None, "trend_A", realized_pnl=-10.0, raw_return=-0.01, timestamp=t + 85,
-                 expected_price=100.0, actual_price=103.0, asset="BTC", side="long")
+                 expected_price=100.0, actual_price=103.0, asset="BTC", side="long",
+                 close_producer="demo", close_sequence=2, execution_id="synthetic-2")
     assert core.sleeves["trend_A"].in_canary is True
     canary_position = Position("trend_A", "BTC", "venue_A", "USDC", "long", 300.0)
     for i in range(15):
         core.on_snapshot(t + 90 + i * 30, core.total_equity, [canary_position],
                          sleeve_unrealized_pnl={"trend_A": 0.0})
-        core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90 + i * 30)
+        core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90 + i * 30,
+                     close_producer="demo", close_sequence=i + 3, execution_id=f"synthetic-{i + 3}")
     assert core.sleeves["trend_A"].in_canary is True  # blocked by 24h time gate
     core.on_snapshot(t + 90000, core.total_equity, [canary_position], {"BTC": 0.04},
                      sleeve_unrealized_pnl={"trend_A": 0.0})
-    core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90000)
+    core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90000,
+                 close_producer="demo", close_sequence=18, execution_id="synthetic-18")
     assert core.sleeves["trend_A"].in_canary is False
     print(f"[8]  Slippage->Canary->24h OK  -> unlocked={not core.sleeves['trend_A'].in_canary}")
 
@@ -115,7 +120,8 @@ def run_demos() -> None:
     sweep_position = Position("trend_A", "BTC", "venue_A", "USDC", "long", 5000.0)
     reborn.on_snapshot(now2 + 90005, reborn.total_equity, [sweep_position],
                        sleeve_unrealized_pnl={"trend_A": 0.0})
-    reborn.on_fill(None, "trend_A", realized_pnl=2000.0, raw_return=0.40, timestamp=now2 + 90005)
+    reborn.on_fill(None, "trend_A", realized_pnl=2000.0, raw_return=0.40, timestamp=now2 + 90005,
+                   close_producer="demo", close_sequence=19, execution_id="synthetic-19")
     sweep_amt = reborn.suggest_vault_sweep("trend_A", sweep_ratio=0.50, trigger_pct=0.10)
     assert sweep_amt > 500.0
     reborn.record_capital_flow("trend_A", -sweep_amt, is_vault_sweep=True)

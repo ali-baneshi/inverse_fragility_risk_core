@@ -1,16 +1,8 @@
 # 0011 — Thirty-minute book-integrity observation
 
-## Scope and provenance
+Runtime `6e299fba5a19a80d7026826a341e3e6f85929f21`, 2026-11-30 10:07:26–10:37:27 UTC; local evidence `artifacts/readiness-bookfix-ZaUseeQl`, exit 0. 898 ticks, 930 audit events, five trades, gross +$3.98546000, fees $14.99848005, net −$11.01302005, flat with reported cash gap zero. All exits were single fills; no funding boundary occurred. Loading copies of the old unbound audit and checkpoint into a newer sidecar produced `AUDIT_STATE_CONTENT_UNBOUND`.
 
-The BTC public-data runner loaded commit `6e299fba5a19a80d7026826a341e3e6f85929f21` and reported 2026-11-30 10:07:26.033243–10:37:27.643128 UTC, or 1,801.610 seconds. It ran `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-bookfix-ZaUseeQl`; the wrapper recorded exit `0`. Other public paper sessions overlapped on the same IP with independent state and output. No private keys or real orders were used.
-
-This process included stricter order-book parsing but predates checkpoint-content binding, the structural post-check, and the offline calibration fix. Its artifacts remain in the local git-ignored directory. It is not a crash/restart/72-hour soak or production acceptance test.
-
-## Observation
-
-898 ticks and 930 audit records, no book/context errors or retries, flat ending. Five simulated round trips: gross `+3.98546000`, fees `14.99848005`, funding `0`, net `-11.01302005` USD; cash approximately `9988.98697995`, reported ledger gap zero. Independent chain verification matched checkpoint; modified-fill tampering was detected. All exits were single fills; no funding boundary occurred. Loading copies of the historical audit and state into the newer sidecar yielded `AUDIT_STATE_CONTENT_UNBOUND`.
-
-No crash, live restart, partial fill or open-position funding settlement was exercised. Simulated displayed-depth fills are not venue execution; this is not a production-readiness or profitability certificate. The original detailed analysis, including verification methods and all individual observations, is retained at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0011-30-minute-book-integrity-observation.md`. Raw artifacts remain local and git-ignored, not guaranteed retained.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0011-30-minute-book-integrity-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

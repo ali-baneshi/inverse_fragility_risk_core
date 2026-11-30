@@ -4,41 +4,13 @@ This document records the design and its evolution. It is not a production certi
 
 ---
 
-## 1. The Four Fundamental Design Problems & Constraints
+## 1–2. Design constraints and tradeoffs
 
-Before writing a single line of code, we dissected four core problems and locked explicit constraints around their tradeoffs:
+The core uses asymmetric volatility, price-survival and structural-concentration checks rather than predicting a complete loss distribution. Same-side risk is aggregated conservatively and opposite-side hedge credit is limited; this may under-credit diversification. In-flight reservations bridge approval and fill; a telemetry lease blocks new risk when supplied state expires. Reduce-only intent approval does not guarantee that a venue actually reduces a position.
 
-| Problem | Core Failure Mode of Naive Solutions | Constraint Locked | Tradeoff Accepted |
-| :--- | :--- | :--- | :--- |
-| **1. Universal Unit of Risk** | Stop-loss distance can be gamed with tight stops and fails on gaps; raw vol triggers Minsky traps in calm markets; VaR has window cliffs. | Use asymmetric vol $\sigma_{\text{eff}} = \max(\sigma_{\text{fast}}, \sigma_{\text{slow}}, \sigma_{\text{floor}})$ scaled by $\sqrt{\text{horizon}}$ + model-free structural caps. | Conservative capital utilization during quiet bull markets; no native Black-Scholes Greeks inside core. |
-| **2. Drawdown Control vs. Whipsaw** | Continuous CPPI throttling causes Cash-Lock (Zeno's paradox); statistical decay tests fail on low trade count $N$. | Anchor `S_price` to a slowly trailing realized `Floor`, plus **Time-Gated Canary Probation** (5% real micro-size) to unlock safely without blind time-refills. | Slight re-entry lag after sudden V-shaped recoveries; accepts tiny false-unlock drag on dead strategies. |
-| **3. Crisis Correlation Convergence** | Sample covariance lags crises, explodes in high dimensions ($N/T$), and is blind to exchange/collateral risk. | Drop covariance matrices entirely! Assume worst-case correlation `= 1.0` on same-side positions, partial hedge credit ($\alpha = 0.25$) on opposite sides, and explicit **Look-Through Bulkheads** (`risk_roots`). | Under-credits genuine cross-asset diversification during calm markets. |
-| **4. Runtime State & Execution Reality** | Binary kill-switches liquidate at flash-crash bottoms; split-brain assumes unconfirmed orders succeeded; auto-restarts create death spirals. | **Ex-Ante gatekeeping** + confirmed-state reconciliation + `In-Flight` order reservation + always-allow `reduce_only` exits + `Fail-Closed` telemetry lease. | No automatic emergency flattening baked into core; exit policy remains the strategy/operator's explicit choice. |
+Canary probation, a trailing floor and asymmetric configuration timing limit modeled risk without guaranteeing strategy-edge preservation. Paper fills do not measure real slippage. Automatic position TTL and strategy allocation are deliberately outside the agnostic core; virtual sleeves do not isolate custody, global faults or venue exposure. These admission checks do not guarantee bounded losses or automatically flatten existing positions.
 
----
-
-## 2. Pruning 12 First-Principles Mechanisms Down to a Minimal Core
-
-During exploration, we drew 12 cross-disciplinary mechanisms (networking, audio engineering, SRE, aviation, naval architecture, signal processing, biology, cryptography):
-
-1. Risk Reservoir / Token Bucket
-2. Fast-Attack, Slow-Release Audio Limiter ($\sigma_{\text{eff}}$)
-3. Shadow / Canary Probation
-4. Dead-Man's Telemetry Lease & Reality-Gap Slippage Brake
-5. Naval Watertight Bulkheads & Worst-Case Blast Radius
-6. Slew-Rate Limited Equity Base (Slow-Up, Fast-Down)
-7. Time-at-Risk Position TTL
-8. TCP Exponential Backoff & Friction Burn Cap
-9. Structural Liquidation Safety Factor
-10. Pre-Trade Friction-to-Range Gate
-11. Slow Darwinian Multi-Strategy Allocation
-12. Governance / Ulysses Asymmetric Timelock
-
-### Four Hidden Conflicts Discovered When Combining Them
-1. **Over-Braking Conflict:** Multiplying throttling factors ($0.5 \times 0.5 \times 0.5 = 0.125$) suffocates healthy strategies. *Fix:* Enforce constraints via `min` caps inside two orthogonal invariants (`S_price`, `S_struct`) rather than stacked multipliers.
-2. **Paper-Shadow vs. Reality-Gap Conflict:** A zero-size paper shadow cannot measure realized execution slippage. Canary caps approved exposure at 5% by default, but a paper fill remains simulated and cannot establish real slippage.
-3. **TTL vs. Churn Conflict:** Force-closing stale trades while the strategy still holds an entry signal creates fee-burning re-entry loops. *Fix:* Remove TTL from the agnostic core (strategy-specific).
-4. **Multi-Strategy Optimizer Bloat:** Complex portfolio allocation formulas add parameters and fragility. The core tracks per-strategy `SleeveState` (`equity`, `floor`, `canary`) without an allocator; global faults and shared venue exposures are not isolated by these virtual sleeves.
+The original design exploration is preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`.
 
 ---
 
@@ -91,7 +63,7 @@ $$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot 
 | **5. NaN / Inf Poisoning** | Indicator divide-by-zero passes `NaN` notional; IEEE-754 comparisons evaluate `False`, bypassing gates! | **Finiteness Guard:** Numeric inputs are checked for finiteness and their applicable ranges. |
 | **6. Operator Tilt & External Withdrawals** | Panicked operator loosens rules at 3 AM; or withdrawing profits triggers false drawdown/Canary. | **Ulysses Timelock** (immediate tightening; configurable loosening delay, 24h by default) + **`record_capital_flow`** (rescales `Floor`/`EMA` for external flows). |
 
-The input boundary checks configurations, intents, snapshots, positions, and fills for finite values and applicable ranges, sleeve references, sides, horizons, and order identifiers. Invalid snapshot or fill content or authenticated request framing attempts a core fault and `*_rejected` audit. Authentication and header-size failures are rejected before accounting. Duplicate reservation-backed order IDs are rejected. Reservation-free non-close cashflows require producer sequences; only an identical retry of the latest event is deduplicated. Closing fills and older cashflows do not have a general exactly-once guarantee. Execution `side` determines adverse slippage: a buy (`long`) is adverse above the expected price and a sell (`short`) is adverse below it. A close requires a recorded position and a snapshot accepted since startup; it cannot consume an opening reservation. A closing fill releases its supplied marked unrealized PnL before equity is recomputed. When multiple positions are known, leg releases require adapter-supplied IDs and internally consistent per-leg marks. The core does not independently establish venue truth. Backdated snapshots, fills, and config requests are rejected against the clock high-water mark; Canary elapsed time and pending-config activation advance only with snapshots. A valid `reduce_only` intent bypasses risk gates, but the core cannot ensure that an exchange actually reduces exposure. Price capacity is solved in two linear regimes: adding to the smaller side first costs `hedge_alpha * sigma` per dollar until the sides meet, then `sigma` per dollar.
+The input boundary checks configurations, intents, snapshots, positions, and fills for finite values and applicable ranges, sleeve references, sides, horizons, and order identifiers. Invalid snapshot or fill content or authenticated request framing attempts a core fault and `*_rejected` audit. Authentication and header-size failures are rejected before accounting. Duplicate reservation-backed order IDs are rejected. Reservation-free non-close cashflows and registered close streams require producer sequences; only an identical retry of the latest event is deduplicated. Older events and externally reassigned identities do not have a general exactly-once guarantee. Execution `side` determines adverse slippage: a buy (`long`) is adverse above the expected price and a sell (`short`) is adverse below it. A close requires a recorded position and a snapshot accepted since startup; it cannot consume an opening reservation. A closing fill releases its supplied marked unrealized PnL before equity is recomputed. When multiple positions are known, leg releases require adapter-supplied IDs and internally consistent per-leg marks. The core does not independently establish venue truth. Backdated snapshots, fills, and config requests are rejected against the clock high-water mark; Canary elapsed time and pending-config activation advance only with snapshots. A valid `reduce_only` intent bypasses risk gates, but the core cannot ensure that an exchange actually reduces exposure. Price capacity is solved in two linear regimes: adding to the smaller side first costs `hedge_alpha * sigma` per dollar until the sides meet, then `sigma` per dollar.
 
 Four further asymmetries matter. First, let `ledger = max(0, sum(equity + min(0, unrealized_pnl)))`; `total_equity` is `ledger` if confirmed equity is absent and otherwise `max(0, min(confirmed_total_equity, ledger))`. Second, entering or restarting Canary stamps `max(last_snapshot_ts, fill_timestamp)`; its elapsed-time gate uses accepted snapshots. Third, Canary subtracts already-committed sleeve exposure and also respects the price and structural capacities. Fourth, `reduce_only` sizing preserves sub-cent dust and never rounds above the requested notional. The sidecar uses a monotonic local clock and advances `last_audit_hash` only after the audit file and directory are synced. Mutating routes audit first and then replace the core checkpoint; an I/O failure rolls back memory and latches an integrity halt that blocks further mutations. An audit/checkpoint mismatch is detected at startup, but a failed write without a detectable difference and an error after checkpoint publication remain ambiguous. These are filesystem-level properties under functioning `fsync` and locking, not an atomic transaction with the paper broker.
 

@@ -751,6 +751,7 @@ def _replay(
     sweeps = 0
     vault_total = 0.0
     funding_sequence = 0
+    close_sequence = 0
     for index in range(len(bars)):
         day_ts = start_ts + index * DAY_SEC
         cursor = day_ts
@@ -893,7 +894,6 @@ def _replay(
                         raw_return = _trend_net_return(
                             position["entry_price"], price, cost
                         )
-                        book.cash += net
                     else:
                         exit_cost = position["notional"] * 2.0 * cost
                         shock = position["notional"] * CARRY_BASIS_SHOCK_BPS / 10_000.0
@@ -907,7 +907,12 @@ def _replay(
                             position["funding"] - 4.0 * cost * position["notional"] - shock
                         ) / max(position["notional"], 1e-12)
                         raw_return = net / max(position["notional"], 1e-12)
-                        book.cash += net
+                    if close_sequence == 0:
+                        code, payload = engine.handle(
+                            "/register_close_producer", {"producer": "research-close", "reason": "new replay"}, now=nxt()
+                        )
+                        if code != 200:
+                            raise RuntimeError(f"replay close producer registration rejected: {payload}")
                     code, payload = engine.handle(
                         "/fill",
                         {
@@ -919,14 +924,19 @@ def _replay(
                                 if position["kind"] == "trend" else None
                             ),
                             "is_close": True,
+                            "close_producer": "research-close",
+                            "close_sequence": close_sequence + 1,
+                            "execution_id": f"research-{close_sequence + 1}",
                             "counts_for_canary": True,
                             "released_unrealized_pnl": released,
                             "side": "short" if position["kind"] == "trend" else "long",
                         },
                         now=nxt(),
                     )
-                    if code != 200:
-                        raise RuntimeError(f"replay exit fill rejected: {payload}")
+                    if code != 200 or payload.get("duplicate"):
+                        raise RuntimeError(f"replay exit fill rejected or ambiguous: {payload}")
+                    close_sequence += 1
+                    book.cash += net
                     book.trades.append(
                         {
                             "entry_day": bars[position["entry_idx"]].day,

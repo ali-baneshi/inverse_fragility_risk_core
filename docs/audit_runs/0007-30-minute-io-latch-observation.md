@@ -1,16 +1,8 @@
 # 0007 — Thirty-minute sidecar I/O observation
 
-## Scope and provenance
+Runtime `3a74324380b9894c3fe70d552ec679fd4f563ec0`, 2026-11-30 09:09:38–09:39:39 UTC; local evidence `artifacts/readiness-io-l2m1YlFf`, exit 0. 901 ticks, 951 audit events, eight trades, net −$24.07077829, flat with reported cash gap zero. No I/O fault or partial fill was injected; only successful I/O was exercised. Historical `partial_exit_fills` counted all exit fills. Audit head: `89280b19f0d175a92f134076cb2544ee8155a5b186bc50715e17d12d3203874c`.
 
-The BTC public-data runner loaded commit `3a74324380b9894c3fe70d552ec679fd4f563ec0` and reported a session from 2026-11-30 09:09:38.172954 to 09:39:39.016075 UTC, lasting 1,800.843 seconds. The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-io-l2m1YlFf`; its wrapper recorded exit code `0`. No keys or real orders were used. Separate paper processes shared the public IP until 09:21:07 UTC and from 09:24:45 UTC; their state and output directories were independent.
-
-This process exercised the I/O-latch implementation's successful-write path but did not inject an I/O failure. It did not load the later exit-count, zero-notional, or price-arithmetic fixes. Raw artifacts remain locally in the git-ignored output directory, not in the repository. This diagnostic is not the planned crash/restart/72-hour soak or a production acceptance test.
-
-## Findings and limits
-
-901 ticks, 951 audit events, eight trades, net −$24.07077829, and a flat final position with reported cash gap zero. Recorded quantities respected polled five-decimal precision. This exercised successful I/O only: no injected write fault occurred. No partial fill occurred; historical `partial_exit_fills` counted every exit fill.
-
-The checkpoint matched audit head `89280b19f0d175a92f134076cb2544ee8155a5b186bc50715e17d12d3203874c`. The observation does not establish venue execution, unattended durability, or profitability. Hashes below describe locally retained, git-ignored evidence; an unkeyed hash does not authenticate its writer. The complete historical analysis, commands, and measurements remain in `git show 866b92b:docs/audit_runs/0007-30-minute-io-latch-observation.md`.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0007-30-minute-io-latch-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

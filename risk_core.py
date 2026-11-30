@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import sys
@@ -236,6 +237,8 @@ class RiskCore:
         self.pending_cfg: Optional[RiskConfig] = None
         self.pending_cfg_activates_at: float = 0.0
         self.cashflow_streams: Dict[str, Dict[str, Any]] = {}
+        self.close_streams: Dict[str, Dict[str, Any]] = {}
+        self.unverified_close_history: bool = False
 
     def snapshot_runtime_state(self) -> Dict[str, Any]:
         """Capture every in-memory field for transactional sidecar rollback."""
@@ -265,10 +268,34 @@ class RiskCore:
             raise ValueError("core is not fault-halted")
         if self.unverified_legacy_equity:
             raise ValueError("unverified legacy equity requires retiring this state")
+        if self.unverified_close_history:
+            raise ValueError("legacy close history requires explicit reconciliation")
         if any(s.insolvency_unresolved for s in self.sleeves.values()):
             raise ValueError("unresolved insolvency requires retiring this state")
         self.fault_halted = False
         self.fault_reason = None
+
+    def register_close_producer(self, producer: str, reason: str) -> None:
+        producer = _require_cashflow_producer(producer)
+        _require_text(reason, "reason")
+        if producer in self.close_streams:
+            raise ValueError("close producer already registered")
+        if len(self.close_streams) >= 128:
+            raise ValueError("close producer limit reached")
+        self.close_streams[producer] = {"sequence": 0, "execution_id": None, "digest": None}
+
+    def confirm_close_history(self, reason: str, now: float) -> None:
+        _require_text(reason, "reason")
+        now = _require_finite(now, "now")
+        if not self.unverified_close_history:
+            raise ValueError("close history does not require reconciliation")
+        if (
+            self.last_snapshot_ts is None or self.in_flight or self.recon_mismatch
+            or now < self.last_snapshot_ts
+            or now - self.last_snapshot_ts > self.cfg.lease_ttl_sec
+        ):
+            raise ValueError("fresh reconciled snapshot and no in-flight orders required")
+        self.unverified_close_history = False
 
     def register_sleeve(self, strategy_id: str, allocated_equity: float) -> None:
         _require_text(strategy_id, "strategy_id")
@@ -684,6 +711,9 @@ class RiskCore:
         position_id: Optional[str] = None,
         cashflow_producer: Optional[str] = None,
         cashflow_sequence: Optional[int] = None,
+        close_producer: Optional[str] = None,
+        close_sequence: Optional[int] = None,
+        execution_id: Optional[str] = None,
     ) -> Optional[bool]:
         """Release an in-flight reservation and update the realized sleeve ledger.
 
@@ -721,7 +751,13 @@ class RiskCore:
         Reservation-free, non-close cashflows require a producer and contiguous
         sequence starting at one. Repeating its latest identical event returns
         False without applying it again; older, conflicting, and gapped events
-        fault. This does not deduplicate closing or reservation-backed fills.
+        fault. Reservation-backed opening fills use their reservation identity.
+
+        Closing fills require a registered producer, contiguous sequence, and
+        immutable execution ID. Only the most recent identical close per
+        producer can be retried idempotently; older, conflicting, and gapped
+        events fault. The adapter must durably map venue executions to those
+        sequences and reconcile legacy history before cutover.
         """
         try:
             _require_text(strategy_id, "strategy_id")
@@ -760,9 +796,6 @@ class RiskCore:
                     raise ValueError("position_id is only valid for closing fills")
             if asset is not None:
                 _require_text(asset, "asset")
-            if self.clock_high_water is not None and timestamp < self.clock_high_water:
-                raise ValueError("fill timestamp moved backwards")
-
             in_flight_position: Optional[Position] = None
             if order_id is not None:
                 _require_text(order_id, "order_id")
@@ -803,6 +836,43 @@ class RiskCore:
                     raise ValueError("expected_price and actual_price must be positive")
                 if side is None:
                     raise ValueError("side is required for priced fills without an in-flight order")
+
+            close_record = None
+            if is_close:
+                if cashflow_producer is not None or cashflow_sequence is not None:
+                    raise ValueError("cashflow identity is only valid for reservation-free cashflows")
+                if self.unverified_close_history:
+                    raise ValueError("legacy close history requires explicit reconciliation")
+                producer = _require_cashflow_producer(close_producer)
+                sequence = _require_cashflow_sequence(close_sequence)
+                execution_id = _require_cashflow_producer(execution_id)
+                if released_unrealized_pnl is not None:
+                    released_unrealized_pnl = _require_finite(
+                        released_unrealized_pnl, "released_unrealized_pnl"
+                    )
+                digest = hashlib.sha256(json.dumps(
+                    [strategy_id, realized_pnl, raw_return, expected_price, actual_price,
+                     asset, side, counts_for_canary, released_unrealized_pnl,
+                     trade_realized_pnl, position_id, execution_id],
+                    ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                ).encode("utf-8")).hexdigest()
+                previous = self.close_streams.get(producer)
+                if previous is None:
+                    raise ValueError("close producer is not registered")
+                if sequence == previous["sequence"]:
+                    if execution_id != previous["execution_id"] or digest != previous["digest"]:
+                        raise ValueError("close sequence conflicts with latest execution")
+                    return False
+                if sequence != previous["sequence"] + 1:
+                    raise ValueError("close sequence is old or has a gap")
+                if execution_id == previous["execution_id"]:
+                    raise ValueError("close execution ID was already used")
+                close_record = {"sequence": sequence, "execution_id": execution_id, "digest": digest}
+            elif close_producer is not None or close_sequence is not None or execution_id is not None:
+                raise ValueError("close identity is only valid for closing fills")
+
+            if self.clock_high_water is not None and timestamp < self.clock_high_water:
+                raise ValueError("fill timestamp moved backwards")
 
             cashflow_record = None
             if order_id is None and not is_close:
@@ -946,6 +1016,8 @@ class RiskCore:
         self.clock_high_water = timestamp
         if cashflow_record is not None:
             self.cashflow_streams[producer] = cashflow_record
+        if close_record is not None:
+            self.close_streams[producer] = close_record
         if order_id is not None:
             del self.in_flight[order_id]
 
@@ -1327,7 +1399,7 @@ class RiskCore:
     def dump_state(self) -> str:
         """Serialize core state to JSON (anti-amnesia across restarts; forces fresh snapshot on load)."""
         payload: Dict[str, Any] = {
-            "schema_version": 6,
+            "schema_version": 7,
             "cfg": asdict(self.cfg),
             "sleeves": {k: asdict(v) for k, v in self.sleeves.items()},
             "vols": {k: asdict(v) for k, v in self.vols.items()},
@@ -1343,6 +1415,8 @@ class RiskCore:
             "fault_reason": self.fault_reason,
             "unverified_legacy_equity": self.unverified_legacy_equity,
             "cashflow_streams": self.cashflow_streams,
+            "close_streams": self.close_streams,
+            "unverified_close_history": self.unverified_close_history,
         }
         return json.dumps(payload, allow_nan=False)
 
@@ -1362,9 +1436,9 @@ class RiskCore:
         if (
             isinstance(schema_version, bool)
             or not isinstance(schema_version, int)
-            or schema_version not in (1, 2, 3, 4, 5, 6)
+            or schema_version not in (1, 2, 3, 4, 5, 6, 7)
         ):
-            raise ValueError("state.schema_version must be 1, 2, 3, 4, 5, or 6")
+            raise ValueError("state.schema_version must be 1, 2, 3, 4, 5, 6, or 7")
         for key in ("cfg", "sleeves", "vols"):
             if not isinstance(data.get(key), dict):
                 raise ValueError(f"state.{key} must be a JSON object")
@@ -1382,6 +1456,11 @@ class RiskCore:
             raise ValueError("state.unverified_legacy_equity must be a boolean")
         if unverified_legacy_equity and not fault_halted:
             raise ValueError("unverified legacy equity requires a fault halt")
+        unverified_close_history = data.get("unverified_close_history") if schema_version >= 7 else False
+        if not isinstance(unverified_close_history, bool):
+            raise ValueError("state.unverified_close_history must be a boolean")
+        if unverified_close_history and not fault_halted:
+            raise ValueError("unverified close history requires a fault halt")
         pending_cfg = data.get("pending_cfg")
         if pending_cfg is not None:
             if not isinstance(pending_cfg, dict):
@@ -1472,6 +1551,27 @@ class RiskCore:
                     "sequence": sequence, "strategy_id": strategy_id,
                     "realized_pnl": realized_pnl,
                 }
+            raw_close_streams = data.get("close_streams") if schema_version >= 7 else {}
+            if not isinstance(raw_close_streams, dict) or len(raw_close_streams) > 128:
+                raise ValueError("state.close_streams must be an object with at most 128 producers")
+            for raw_producer, raw_stream in raw_close_streams.items():
+                producer = _require_cashflow_producer(raw_producer)
+                if not isinstance(raw_stream, dict) or set(raw_stream) != {"sequence", "execution_id", "digest"}:
+                    raise ValueError("state close stream has an invalid structure")
+                sequence = raw_stream["sequence"]
+                if isinstance(sequence, bool) or not isinstance(sequence, int) or not 0 <= sequence <= 2**63 - 1:
+                    raise ValueError("state close sequence is invalid")
+                execution_id, digest = raw_stream["execution_id"], raw_stream["digest"]
+                if sequence == 0:
+                    if execution_id is not None or digest is not None:
+                        raise ValueError("empty close stream has an execution")
+                else:
+                    _require_cashflow_producer(execution_id)
+                    if not isinstance(digest, str) or len(digest) != 64 or any(
+                        character not in "0123456789abcdef" for character in digest
+                    ):
+                        raise ValueError("state close digest is invalid")
+                core.close_streams[producer] = dict(raw_stream)
             raw_positions = data.get("positions") if schema_version >= 5 else []
             if not isinstance(raw_positions, list):
                 raise ValueError("state.positions must be a list")
@@ -1548,9 +1648,13 @@ class RiskCore:
             core.fault_halted = fault_halted
             core.fault_reason = fault_reason
             core.unverified_legacy_equity = unverified_legacy_equity
+            core.unverified_close_history = unverified_close_history
             if schema_version < 4 and sleeves:
                 core.unverified_legacy_equity = True
                 core.mark_fault("UNVERIFIED_LEGACY_EQUITY")
+            if schema_version < 7 and sleeves:
+                core.unverified_close_history = True
+                core.mark_fault("UNVERIFIED_LEGACY_CLOSE_HISTORY")
             clock_high_water = data.get("clock_high_water")
             if clock_high_water is not None:
                 core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")

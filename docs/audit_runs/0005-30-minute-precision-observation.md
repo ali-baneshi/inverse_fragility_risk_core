@@ -1,16 +1,8 @@
 # 0005 — Thirty-minute precision observation
 
-## Scope and provenance
+Runtime `d6d2cfa3714281dbf60de9c5f917a6a306436d9a`, 2026-11-30 08:39:03–09:09:04 UTC; local evidence `artifacts/readiness-final-jBmnifRH`, exit 0. 901 ticks, 945 audit events, seven trades, net −$18.06615475, flat with reported cash gap zero. Quantities followed polled five-decimal precision; no partial fill occurred. The historical `partial_exit_fills` field counted all exit fills. Funding boundary was flat. Audit head: `e538ceb454dc35ed39aab9eb77f16df420ed03c9870f955d578c5ab5bce5f954`.
 
-The BTC public-data runner loaded commit `d6d2cfa3714281dbf60de9c5f917a6a306436d9a` and reported a session from 2026-11-30 08:39:03.694277 to 09:09:04.832097 UTC, lasting 1,801.138 seconds. The command was `python3 -u hyperliquid_paper.py --coin BTC --duration 1800 --poll-sec 2 --out-dir artifacts/readiness-final-jBmnifRH`; its wrapper captured exit code `0`. No keys or real orders were used. Another paper session used the same public IP from 08:51:05 UTC; the processes had separate state and output directories.
-
-Later signal handling, sidecar I/O latching, and exit-count corrections were not loaded by this process. Raw artifacts remain locally in the git-ignored output directory, not in the repository. This is a diagnostic, not the planned restart/72-hour soak or a production acceptance test.
-
-## Findings and limits
-
-901 ticks, 945 audit events, seven trades, net −$18.06615475, and a flat final position with reported cash gap zero. All recorded fill quantities respected polled five-decimal precision. No partial fill occurred; historical `partial_exit_fills` counted every exit fill. The funding boundary occurred while flat.
-
-The checkpoint matched audit head `e538ceb454dc35ed39aab9eb77f16df420ed03c9870f955d578c5ab5bce5f954`. The observation does not establish venue execution, unattended durability, or profitability. Hashes below describe locally retained, git-ignored evidence; an unkeyed hash does not authenticate its writer. The complete historical analysis, commands, and measurements remain in `git show 866b92b:docs/audit_runs/0005-30-minute-precision-observation.md`.
+This public-data simulation is not evidence of real execution, profitability, recovery or production readiness. The full dated methodology, commands and observations are preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/audit_runs/0005-30-minute-precision-observation.md`. The following hashes describe git-ignored local evidence, not an authenticated or portable archive.
 
 | Retained file | SHA-256 |
 | --- | --- |

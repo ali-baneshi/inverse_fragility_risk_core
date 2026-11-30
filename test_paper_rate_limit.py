@@ -6,6 +6,7 @@ import threading
 import unittest
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from hyperliquid_paper import HyperliquidPublicClient
 from test_fault_injection import _FakeClock
@@ -133,6 +134,15 @@ class PaperRateLimitTests(unittest.TestCase):
             "kind": "http_status", "request_type": "exchangeStatus", "attempt": 1,
             "attempt_started_at": 1000.0, "status": 503, "error_type": None,
         })
+
+    def test_successful_latency_includes_failed_attempt_and_retry_delay(self):
+        self.server.responses = [(503, "0"), (200, None)]
+        with patch("hyperliquid_paper.time.perf_counter", side_effect=(10.0, 11.0, 13.5)):
+            response = self.client.fetch_status()
+        self.assertEqual(response["_latency_ms"], 3500.0)
+        self.assertEqual(self.client.last_latency_ms, 3500.0)
+        self.assertEqual(self.client.retry_count, 1)
+        self.assertEqual(self.server.seen, 2)
 
     def test_recovered_disconnect_retains_sanitized_cause(self):
         self.server.responses = [(0, None), (200, None)]

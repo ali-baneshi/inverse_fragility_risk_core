@@ -102,12 +102,18 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
         # Isolated watertight sleeves: 50% Convex Trend + 50% Concave Carry
         engine.handle("/register_sleeve", {"strategy_id": "trend_convex", "equity": 5000.0}, now=0.0)
         engine.handle("/register_sleeve", {"strategy_id": "carry_concave", "equity": 5000.0}, now=0.0)
+        code, payload = engine.handle(
+            "/register_close_producer", {"producer": "reference-close", "reason": "new simulation"}, now=0.0
+        )
+        if code != 200:
+            raise RuntimeError(f"reference close producer registration rejected: {payload}")
 
         prices: List[float] = []
         trend_pos = None  # (side, notional, entry_price)
         carry_notional = 0.0
         carry_cum_ret = 0.0
         carry_funding_sequence = 0
+        close_sequence = 0
         now = 0.0
 
         for day, (price, daily_fund, tel) in enumerate(feed):
@@ -184,7 +190,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                                 t_side, t_not, t_entry, price, taker_fee_rt
                             )
                         )
-                        engine.handle(
+                        code, fill = engine.handle(
                             "/fill",
                             {
                                 "strategy_id": "trend_convex",
@@ -193,6 +199,9 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                                 "trade_realized_pnl": t_not * net_r,
                                 "released_unrealized_pnl": trend_upnl,
                                 "is_close": True,
+                                "close_producer": "reference-close",
+                                "close_sequence": close_sequence + 1,
+                                "execution_id": f"reference-{close_sequence + 1}",
                                 "counts_for_canary": True,
                                 "expected_price": price,
                                 "actual_price": price,
@@ -201,6 +210,9 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             },
                             now=now + 2,
                         )
+                        if code != 200 or fill.get("duplicate"):
+                            raise RuntimeError(f"trend exit fill rejected or ambiguous: {fill}")
+                        close_sequence += 1
                         trend_pos = None
 
                 if trend_pos is None and (price >= hi20 or price <= lo20):
@@ -297,14 +309,18 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             # Canary dust-return guard.
                             "raw_return": -taker_fee_rt,
                             "is_close": True,
+                            "close_producer": "reference-close",
+                            "close_sequence": close_sequence + 1,
+                            "execution_id": f"reference-{close_sequence + 1}",
                             "counts_for_canary": True,
                             "released_unrealized_pnl": 0.0,
                             "side": "short",
                         },
                         now=now + 7,
                     )
-                    if code != 200:
-                        raise RuntimeError(f"carry exit fill rejected: {fill}")
+                    if code != 200 or fill.get("duplicate"):
+                        raise RuntimeError(f"carry exit fill rejected or ambiguous: {fill}")
+                    close_sequence += 1
                     carry_notional = 0.0
                     carry_cum_ret = 0.0
             elif daily_fund * 365.0 > 0.15 and stress_mult < 1.8:

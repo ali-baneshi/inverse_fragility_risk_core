@@ -4,6 +4,7 @@ import io
 import signal
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -45,6 +46,116 @@ class FeedHealthTests(unittest.TestCase):
             return result
 
         return patch.object(self.engine, "handle", side_effect=delayed_handle)
+
+    def test_existing_zero_fee_position_cannot_be_reset_by_new_session(self):
+        session = self.make_session(fee_bps=0.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0, "decision_ts": 1000.0,
+        }
+        session._tick(io.StringIO())
+        self.assertIsNotNone(session.broker.position)
+        self.assertTrue(self.engine.core.positions)
+        self.assertEqual(session.broker.cash, self.engine.core.sleeves["A"].equity)
+        state = self.engine.core.dump_state()
+        audit = self.engine.audit_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "fresh, dedicated flat core"):
+            self.make_session(fee_bps=0.0)
+        self.assertEqual(self.engine.core.dump_state(), state)
+        self.assertEqual(self.engine.audit_path.read_bytes(), audit)
+        self.assertTrue(self.engine.core.positions)
+
+    def test_flat_prior_session_cannot_be_silently_reused(self):
+        self.make_session()
+        state = self.engine.core.dump_state()
+        audit = self.engine.audit_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "fresh, dedicated flat core"):
+            self.make_session()
+        self.assertEqual(self.engine.core.dump_state(), state)
+        self.assertEqual(self.engine.audit_path.read_bytes(), audit)
+
+    def test_concurrent_constructors_cannot_share_core(self):
+        def construct(_index):
+            try:
+                self.make_session()
+                return "accepted"
+            except ValueError as exc:
+                self.assertIn("fresh, dedicated flat core", str(exc))
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            outcomes = list(executor.map(construct, range(8)))
+        self.assertEqual(outcomes.count("accepted"), 1)
+        self.assertEqual(outcomes.count("rejected"), 7)
+        self.assertEqual(len(self.engine.core.close_streams), 1)
+
+    def test_incompatible_starting_equity_fails_without_mutation(self):
+        state = self.engine.core.dump_state()
+        audit = self.engine.audit_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "fresh, dedicated flat core"):
+            self.make_session(equity=9000.0)
+        self.assertEqual(self.engine.core.dump_state(), state)
+        self.assertEqual(self.engine.audit_path.read_bytes(), audit)
+
+    def test_existing_unequal_snapshot_fails_even_within_reconciliation_tolerance(self):
+        self.assertEqual(self.engine.handle("/snapshot", {
+            "total_equity": 9900.0, "positions": [],
+        }, now=1000.0)[0], 200)
+        self.assertFalse(self.engine.core.recon_mismatch)
+        state = self.engine.core.dump_state()
+        audit = self.engine.audit_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "fresh, dedicated flat core"):
+            self.make_session()
+        self.assertEqual(self.engine.core.dump_state(), state)
+        self.assertEqual(self.engine.audit_path.read_bytes(), audit)
+
+    def test_existing_tick_evidence_is_never_overwritten(self):
+        ticks = self.root / "ticks.jsonl"
+        ticks.write_bytes(b"preserve existing evidence\n")
+        state = self.engine.core.dump_state()
+        audit = self.engine.audit_path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            self.make_session()
+        self.assertEqual(ticks.read_bytes(), b"preserve existing evidence\n")
+        self.assertEqual(self.engine.core.dump_state(), state)
+        self.assertEqual(self.engine.audit_path.read_bytes(), audit)
+
+    def test_tick_file_created_after_construction_cannot_be_truncated(self):
+        session = self.make_session()
+        ticks = self.root / "ticks.jsonl"
+        ticks.write_bytes(b"preserve concurrent evidence\n")
+        with self.assertRaises(FileExistsError):
+            session.run()
+        self.assertEqual(ticks.read_bytes(), b"preserve concurrent evidence\n")
+
+    def test_running_same_session_twice_preserves_evidence(self):
+        session = self.make_session(duration=1.0)
+        session.run()
+        self.assertIsNone(session.error)
+        ticks = self.root / "ticks.jsonl"
+        evidence = ticks.read_bytes()
+        with self.assertRaises(FileExistsError):
+            session.run()
+        self.assertEqual(ticks.read_bytes(), evidence)
+
+    def test_lost_zero_fee_entry_response_halts_even_without_cash_gap(self):
+        session = self.make_session(fee_bps=0.0, duration=1.0)
+        session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0, "decision_ts": 1000.0,
+        }
+        actual_handle = self.engine.handle
+
+        def lose_response(route, payload, **kwargs):
+            result = actual_handle(route, payload, **kwargs)
+            if route == "/fill" and not payload.get("is_close"):
+                raise ConnectionError("entry committed but response lost")
+            return result
+
+        with patch.object(self.engine, "handle", side_effect=lose_response):
+            session.run()
+        self.assertIn("PAPER_ENTRY_FILL_AMBIGUOUS", session.error)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertIsNone(session.broker.position)
+        self.assertEqual(session.broker.cash, self.engine.core.sleeves["A"].equity)
 
     def test_outage_at_shutdown_fails_even_when_flat(self):
         session = self.make_session(duration=3.0)

@@ -7,6 +7,15 @@ import unittest
 
 from risk_core import Position, RiskCore, TradeIntent
 
+def _fixture_fill(core, *args, **kwargs):
+    if kwargs.get("is_close", True):
+        if "fixture" not in core.close_streams:
+            core.register_close_producer("fixture", "test fixture")
+        sequence = core.close_streams["fixture"]["sequence"] + 1
+        kwargs.update(close_producer="fixture", close_sequence=sequence,
+                      execution_id=f"fill-{sequence}")
+    return core.on_fill(*args, **kwargs)
+
 
 class EconomicAccountingTests(unittest.TestCase):
     def test_offsetting_open_leg_prevents_false_insolvency(self):
@@ -20,7 +29,7 @@ class EconomicAccountingTests(unittest.TestCase):
         ]
         core.on_snapshot(1000.0, 30000.0, positions,
                          sleeve_unrealized_pnl={"A": 20000.0})
-        core.on_fill(None, "A", -15000.0, -0.9375, 1001.0,
+        _fixture_fill(core, None, "A", -15000.0, -0.9375, 1001.0,
                      released_unrealized_pnl=-15000.0, position_id="losing-leg")
 
         sleeve = core.sleeves["A"]
@@ -29,7 +38,7 @@ class EconomicAccountingTests(unittest.TestCase):
         self.assertEqual(core.confirmed_total_equity, 30000.0)
         self.assertFalse(core.fault_halted)
 
-        core.on_fill(None, "A", 35000.0, 35000.0 / 36000.0, 1002.0,
+        _fixture_fill(core, None, "A", 35000.0, 35000.0 / 36000.0, 1002.0,
                      released_unrealized_pnl=35000.0, position_id="winning-leg")
         self.assertEqual(sleeve.equity, 30000.0)
         self.assertEqual(sleeve.unrealized_pnl, 0.0)
@@ -41,7 +50,7 @@ class EconomicAccountingTests(unittest.TestCase):
         core.register_sleeve("A", 10000.0)
         position = Position("A", "BTC", "venue", "USDC", "short", 10000.0)
         core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
-        core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
+        _fixture_fill(core, None, "A", -15000.0, -1.5, 1001.0)
         self.assertEqual(core.sleeves["A"].equity, -5000.0)
         self.assertEqual(core.confirmed_total_equity, -5000.0)
         self.assertEqual(core.total_equity, 0.0)
@@ -63,9 +72,9 @@ class EconomicAccountingTests(unittest.TestCase):
                      position_id="gain", unrealized_pnl=0.0),
         ]
         core.on_snapshot(1000.0, 10000.0, positions, sleeve_unrealized_pnl={"A": 0.0})
-        core.on_fill(None, "A", -15000.0, -1.5, 1001.0,
+        _fixture_fill(core, None, "A", -15000.0, -1.5, 1001.0,
                      position_id="loss", released_unrealized_pnl=0.0)
-        core.on_fill(None, "A", 2000.0, 0.2, 1002.0,
+        _fixture_fill(core, None, "A", 2000.0, 0.2, 1002.0,
                      position_id="gain", released_unrealized_pnl=0.0)
         self.assertEqual(core.sleeves["A"].equity, -3000.0)
         self.assertEqual(core.confirmed_total_equity, -3000.0)
@@ -125,7 +134,7 @@ class EconomicAccountingTests(unittest.TestCase):
                 core.register_sleeve("B", 5e307)
                 if transition == "fill":
                     with self.assertRaises(ValueError):
-                        core.on_fill(None, "A", 1e308, 1.0, 1000.0)
+                        _fixture_fill(core, None, "A", 1e308, 1.0, 1000.0)
                     self.assertTrue(core.fault_halted)
                 else:
                     before = core.dump_state()
@@ -154,9 +163,9 @@ class EconomicAccountingTests(unittest.TestCase):
         position = Position("A", "BTC", "venue", "USDC", "long", 1e-308)
         core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.start_canary("A", 1000.0)
-        core.on_fill(None, "A", 1.0, 1e308, 1001.0)
+        _fixture_fill(core, None, "A", 1.0, 1e308, 1001.0)
         core.on_snapshot(1002.0, 10001.0, [position], sleeve_unrealized_pnl={"A": 0.0})
-        core.on_fill(None, "A", 1.0, 1e308, 1002.0)
+        _fixture_fill(core, None, "A", 1.0, 1e308, 1002.0)
         self.assertTrue(math.isfinite(core.sleeves["A"].canary_cum_ret))
         self.assertTrue(core.sleeves["A"].in_canary)
         restored = RiskCore.load_state(core.dump_state())
@@ -167,7 +176,7 @@ class EconomicAccountingTests(unittest.TestCase):
         core.register_sleeve("A", 10000.0)
         position = Position("A", "BTC", "venue", "USDC", "long", 10000.0)
         core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
-        core.on_fill(None, "A", -2000.0, -0.2, 1001.0)
+        _fixture_fill(core, None, "A", -2000.0, -0.2, 1001.0)
         decision = core.evaluate(
             TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1002.0
         )
@@ -181,7 +190,7 @@ class EconomicAccountingTests(unittest.TestCase):
         core.register_sleeve("A", 10000.0)
         position = Position("A", "BTC", "venue", "USDC", "long", 10000.0)
         core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
-        core.on_fill(None, "A", -1900.0, -0.19, 1001.0)
+        _fixture_fill(core, None, "A", -1900.0, -0.19, 1001.0)
         decision = core.evaluate(
             TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1002.0
         )
@@ -225,12 +234,12 @@ class EconomicAccountingTests(unittest.TestCase):
             core.on_snapshot(timestamp, expected_equity + mark, [position],
                              sleeve_unrealized_pnl={"A": mark})
             first_release = mark * 0.4
-            core.on_fill(None, "A", first_release - 0.01, 0.0, timestamp + 1.0,
+            _fixture_fill(core, None, "A", first_release - 0.01, 0.0, timestamp + 1.0,
                          counts_for_canary=False, released_unrealized_pnl=first_release,
                          position_id=position.position_id)
             final_release = mark - first_release
             final_pnl = final_release - 0.01
-            core.on_fill(None, "A", final_pnl, final_pnl / 1000.0, timestamp + 2.0,
+            _fixture_fill(core, None, "A", final_pnl, final_pnl / 1000.0, timestamp + 2.0,
                          released_unrealized_pnl=final_release,
                          position_id=position.position_id)
             expected_equity += mark - 0.02
