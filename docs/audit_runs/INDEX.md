@@ -4,3 +4,4 @@
 | --- | --- | --- | --- | --- | --- |
 | 0001 | 2026-11-29 | canonical-volatility-identity | Risk sizing and persistence | Fixed; existing hygiene failure recorded in report | `fix(risk): canonicalize volatility asset identity` |
 | 0002 | 2026-11-30 | 30-minute-live-baseline | Public feed, accounting, and telemetry | Baseline reviewed; post-fill telemetry fixed, readiness blockers remain | `fix(paper): snapshot account after simulated fills` |
+| 0003 | 2026-11-30 | 30-minute-post-fix-observation | Public feed, stress, accounting, and telemetry | Reviewed; exchange size precision and readiness blockers remain | `fix(paper): exclude rejected books from stress history` |
