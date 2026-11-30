@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from forensics import analyze_audit_log
-from risk_core import RiskCore
+from risk_core import RiskConfig, RiskCore
 from sidecar import SidecarEngine, make_handler
 
 
@@ -246,6 +246,122 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.engine = self.open_engine()
         self.assertIsNone(self.engine.startup_integrity_halt)
         self.assertEqual(self.engine.core.sleeves["A"].equity, 9997.0)
+
+    def test_operator_fields_cannot_forge_audit_events_or_forensics(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state, audit = Path(temporary) / "state", Path(temporary) / "audit"
+            core = RiskCore()
+            core.register_sleeve("A", 10000.0)
+            legacy = json.loads(core.dump_state())
+            legacy["schema_version"] = 6
+            state.write_text(json.dumps(legacy))
+            with SidecarEngine(state, audit, clock=lambda: 1010.0) as engine:
+                self.assertEqual(engine.handle("/snapshot", {
+                    "total_equity": 10000.0, "positions": [],
+                }, now=1000.0)[0], 200)
+                forged = {
+                    "reason": "reconciled", "producer": "producer", "event": "fill",
+                    "realized_pnl": 999999.0, "ts": 0, "hash": "f" * 64,
+                    "state_hash": "f" * 64, "prev_hash": "f" * 64,
+                    "fault_entered": True,
+                }
+                routes = ("/register_close_producer", "/confirm_close_history", "/confirm_capital_history")
+                for route in routes:
+                    with self.subTest(route=route):
+                        self.assertEqual(engine.handle(route, forged, now=1001.0), (200, {"ok": True}))
+                records = [json.loads(line) for line in audit.read_text().splitlines()]
+                for record, route in zip(records[-3:], routes):
+                    self.assertEqual(record["event"], route[1:])
+                    self.assertEqual(record["ts"], 1010.0)
+                    self.assertNotIn("realized_pnl", record)
+                    self.assertNotIn("fault_entered", record)
+                    self.assertNotEqual(record["hash"], "f" * 64)
+                    self.assertNotEqual(record["state_hash"], "f" * 64)
+                    self.assertNotEqual(record["prev_hash"], "f" * 64)
+                report = analyze_audit_log(audit)
+                self.assertTrue(report.chain_valid)
+                self.assertEqual(report.realized_pnl_total, 0.0)
+                self.assertEqual(report.fault_halts, 0)
+            with SidecarEngine(state, audit, clock=lambda: 1011.0) as restarted:
+                self.assertIsNone(restarted.startup_integrity_halt)
+                self.assertIn("producer", restarted.core.close_streams)
+                self.assertFalse(restarted.core.unverified_close_history)
+                self.assertFalse(restarted.core.unverified_capital_history)
+                self.assertTrue(restarted.core.fault_halted)
+
+    def test_audit_metadata_is_reserved_centrally(self):
+        previous_head = self.engine.last_audit_hash
+        before = self.engine.core.snapshot_runtime_state()
+        code, response = self.engine._commit(before, "actual_event", {
+            "event": "fill", "ts": 0, "hash": "f" * 64,
+            "state_hash": "f" * 64, "prev_hash": "f" * 64,
+        })
+        self.assertEqual((code, response), (200, {}))
+        record = json.loads(self.audit.read_text().splitlines()[-1])
+        self.assertEqual(record["event"], "actual_event")
+        self.assertEqual(record["ts"], 1010.0)
+        self.assertEqual(record["prev_hash"], previous_head)
+        self.assertNotEqual(record["hash"], "f" * 64)
+        self.assertNotEqual(record["state_hash"], "f" * 64)
+        self.assertTrue(analyze_audit_log(self.audit).chain_valid)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.assertIsNone(self.engine.startup_integrity_halt)
+
+    def test_config_activation_audit_at_deadline_after_failed_snapshot_and_restart(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state, audit = Path(temporary) / "state", Path(temporary) / "audit"
+            with SidecarEngine(state, audit, config=RiskConfig(config_timelock_sec=10.0),
+                               clock=lambda: 200.0) as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {
+                    "strategy_id": "A", "equity": 10000.0,
+                }, now=100.0)[0], 200)
+                snapshot = {"total_equity": 10000.0, "positions": []}
+                self.assertEqual(engine.handle("/snapshot", snapshot, now=100.0)[0], 200)
+                self.assertEqual(engine.handle("/config", {"updates": {"min_s_price": 11.0}}, now=100.0)[1]["status"], "APPLIED_IMMEDIATELY")
+                self.assertEqual(engine.handle("/config", {"updates": {}}, now=100.0)[1]["status"], "APPLIED_IMMEDIATELY")
+                self.assertEqual(engine.handle("/config", {"updates": {"max_s_struct": 0.5}}, now=100.0)[1]["status"], "TIMELOCKED_UNTIL_110")
+                self.assertEqual(engine.handle("/snapshot", snapshot, now=109.0)[0], 200)
+                self.assertEqual(engine.core.cfg.max_s_struct, 0.3)
+                self.assertEqual(analyze_audit_log(audit).config_activations, 1)
+            with SidecarEngine(state, audit, clock=lambda: 200.0) as engine:
+                self.assertIsNone(engine.startup_integrity_halt)
+                self.assertIsNotNone(engine.core.pending_cfg)
+                self.assertEqual(engine.handle("/snapshot", {"total_equity": -1, "positions": []}, now=110.0)[0], 400)
+                self.assertEqual(engine.core.cfg.max_s_struct, 0.3)
+                self.assertEqual(analyze_audit_log(audit).config_activations, 1)
+                self.assertEqual(engine.handle("/snapshot", snapshot, now=110.0)[0], 200)
+                self.assertEqual(engine.core.cfg.max_s_struct, 0.5)
+                self.assertEqual(engine.handle("/snapshot", snapshot, now=111.0)[0], 200)
+                records = [json.loads(line) for line in audit.read_text().splitlines()]
+                activations = [record for record in records if "config_activation" in record]
+                self.assertEqual([record["event"] for record in activations], ["config", "snapshot"])
+                self.assertEqual(activations[-1]["config_activation"]["previous"]["max_s_struct"], 0.3)
+                self.assertEqual(activations[-1]["config_activation"]["new"]["max_s_struct"], 0.5)
+                self.assertEqual(activations[-1]["timestamp"], 110.0)
+                report = analyze_audit_log(audit)
+                self.assertTrue(report.chain_valid)
+                self.assertEqual(report.config_activations, 2)
+                self.assertEqual(report.config_tighten_count, 2)
+                self.assertEqual(report.config_loosen_attempts, 1)
+            with SidecarEngine(state, audit, clock=lambda: 200.0) as restarted:
+                self.assertIsNone(restarted.startup_integrity_halt)
+                self.assertEqual(restarted.core.cfg.max_s_struct, 0.5)
+                self.assertIsNone(restarted.core.pending_cfg)
+                self.assertEqual(analyze_audit_log(audit).config_activations, 2)
+
+    def test_historical_config_events_do_not_invent_activation_evidence(self):
+        self.engine._audit("config", {"status": "APPLIED_IMMEDIATELY"})
+        self.engine._persist_atomic()
+        self.engine._audit("snapshot", {"timestamp": 1001.0})
+        self.engine._persist_atomic()
+        report = analyze_audit_log(self.audit)
+        self.assertTrue(report.chain_valid)
+        self.assertEqual(report.config_tighten_count, 1)
+        self.assertEqual(report.config_activations, 0)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.assertIsNone(self.engine.startup_integrity_halt)
 
     def test_duplicate_checkpoint_keys_refuse_loading(self):
         self.engine.close()

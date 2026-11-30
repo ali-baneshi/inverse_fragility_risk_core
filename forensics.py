@@ -176,6 +176,11 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 rejected_events += 1
             if ev == "fault_marked" or rec.get("fault_entered") is True:
                 fault_halts += 1
+            activation = rec.get("config_activation")
+            if ev in ("config", "snapshot") and isinstance(activation, dict):
+                previous, new = activation.get("previous"), activation.get("new")
+                if isinstance(previous, dict) and isinstance(new, dict) and previous != new:
+                    config_activations += 1
 
             if ev == "evaluate":
                 total_evals += 1
@@ -251,7 +256,6 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     loosen_attempts += 1
                 elif status == "APPLIED_IMMEDIATELY":
                     tighten_count += 1
-                    config_activations += 1
 
             elif ev == "acknowledge_fault":
                 fault_acknowledgements += 1

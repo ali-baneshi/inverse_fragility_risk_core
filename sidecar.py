@@ -276,11 +276,12 @@ class SidecarEngine:
             return
         body = _json_safe(
             {
-                "ts": round(self.clock(), 3), "event": event, **payload,
+                **payload, "ts": round(self.clock(), 3), "event": event,
                 "state_hash": _state_digest(json.loads(self.core.dump_state())),
                 "prev_hash": self.last_audit_hash,
             }
         )
+        body.pop("hash", None)
         canonical = json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         body["hash"] = digest
@@ -304,6 +305,13 @@ class SidecarEngine:
         self, pre_state: Dict[str, Any], event: str, payload: Dict[str, Any]
     ) -> Tuple[int, Dict[str, Any]]:
         """Audit first, then persist; roll back memory if either step fails."""
+        if event in ("config", "snapshot") and pre_state["cfg"] != self.core.cfg:
+            payload = {
+                **payload,
+                "config_activation": {
+                    "previous": asdict(pre_state["cfg"]), "new": asdict(self.core.cfg),
+                },
+            }
         if self.core.fault_halted and not pre_state.get("fault_halted", False):
             payload = {
                 **payload,
@@ -578,7 +586,10 @@ class SidecarEngine:
                     return self._reject(
                         route[1:] + "_rejected", {"error": str(exc)}, pre_state=pre_state
                     )
-                code, error = self._commit(pre_state, route[1:], dict(body))
+                audit_payload = {"reason": reason}
+                if route == "/register_close_producer":
+                    audit_payload["producer"] = body["producer"]
+                code, error = self._commit(pre_state, route[1:], audit_payload)
                 if code != 200:
                     return code, error
                 return 200, {"ok": True}
