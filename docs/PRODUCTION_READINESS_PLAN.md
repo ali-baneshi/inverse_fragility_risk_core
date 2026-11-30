@@ -26,6 +26,8 @@ A fourth 1,801.138-second observation at `d6d2cfa` exited zero, checked the obse
 
 A fifth 1,800.556-second observation at `d9dea4a` exited zero, but did not exercise its signal handler. Independent reconciliation and limitations are recorded in `docs/audit_runs/0006-30-minute-signal-aware-observation.md`; this also predates later fixes and does not complete the soak milestone.
 
+A sixth 1,800.843-second observation at `3a74324` exited zero without an injected I/O failure. Its reconciliation and limitations are recorded in `docs/audit_runs/0007-30-minute-io-latch-observation.md`; it predates later risk fixes and does not complete the soak milestone.
+
 A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
 
 ## Ten-minute review: 2026-11-30

@@ -8,3 +8,4 @@
 | 0004 | 2026-11-30 | 30-minute-feed-and-funding-observation | Public feed, funding, accounting, and telemetry | Reviewed; quantity precision and readiness blockers remain | `fix(paper): fail sessions on sustained or terminal feed outages` |
 | 0005 | 2026-11-30 | 30-minute-precision-observation | Public feed, precision, accounting, and telemetry | Reviewed; misleading exit-count telemetry fixed, readiness blockers remain | `fix(paper): enforce observed instrument size precision` |
 | 0006 | 2026-11-30 | 30-minute-signal-aware-observation | Public feed, accounting, and telemetry | Reviewed; no signal sent, readiness blockers remain | `fix(paper): request orderly shutdown on termination signals` |
+| 0007 | 2026-11-30 | 30-minute-io-latch-observation | Public feed, sidecar writes, and accounting | Reviewed; no I/O failure injected, readiness blockers remain | `fix(sidecar): latch ambiguous audit and checkpoint failures` |
