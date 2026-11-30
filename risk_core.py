@@ -55,7 +55,7 @@ def _validate_risk_roots(risk_roots: Any) -> None:
     if not isinstance(risk_roots, (tuple, list)):
         raise ValueError("risk_roots must be a tuple or list of strings")
     for root in risk_roots:
-        _require_text(root, "risk_root")
+        _canonical_root(root)
 
 
 def _canonical_asset(value: Any) -> str:
@@ -73,7 +73,7 @@ def _canonical_collateral(value: Any) -> str:
 def _canonical_root(value: Any) -> str:
     token = _require_text(value, "risk_root").strip().upper()
     if token.startswith("ROOT:"):
-        token = token[5:]
+        token = token[5:].strip()
     if not token:
         raise ValueError("risk_root must be a non-empty string")
     return f"root:{token}"
@@ -964,18 +964,18 @@ class RiskCore:
                 release = 0.0
             if (
                 is_close and counts_for_canary and open_positions == 1
-                and target_position is None and abs(s.unrealized_pnl - release) > 1e-9
+                and s.unrealized_pnl != release
             ):
                 raise ValueError("completed close must release the full single-position mark")
             if target_position is not None:
                 mark = target_position.unrealized_pnl
                 if release != 0.0 and (
                     mark == 0.0
-                    or (mark > 0.0 and (release < 0.0 or release > mark + 1e-9))
-                    or (mark < 0.0 and (release > 0.0 or release < mark - 1e-9))
+                    or (mark > 0.0 and (release < 0.0 or release > mark))
+                    or (mark < 0.0 and (release > 0.0 or release < mark))
                 ):
                     raise ValueError("release is inconsistent with the identified position mark")
-                if counts_for_canary and abs(mark - release) > 1e-9:
+                if counts_for_canary and mark != release:
                     raise ValueError("completed close must release the full position mark")
             elif release != 0.0:
                 mark = s.unrealized_pnl
@@ -983,11 +983,11 @@ class RiskCore:
                     raise ValueError(
                         "released_unrealized_pnl cannot be inferred from a zero sleeve mark"
                     )
-                if mark < 0.0 and (release > 0.0 or release < mark - 1e-9):
+                if mark < 0.0 and (release > 0.0 or release < mark):
                     raise ValueError(
                         "released_unrealized_pnl would flip a negative sleeve mark positive"
                     )
-                if mark > 0.0 and release > mark + 1e-9:
+                if mark > 0.0 and release > mark:
                     raise ValueError(
                         "released_unrealized_pnl exceeds the positive sleeve mark"
                     )
@@ -1034,8 +1034,6 @@ class RiskCore:
 
         s = self.sleeves[strategy_id]
         s.unrealized_pnl = next_unrealized
-        if abs(s.unrealized_pnl) < 1e-9:
-            s.unrealized_pnl = 0.0
 
         s.cumulative_realized_pnl = next_cumulative_realized
         s.equity = next_economic_equity

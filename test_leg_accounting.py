@@ -277,6 +277,71 @@ class LegAccountingTests(unittest.TestCase):
         self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 100.0)
         self.assertTrue(core.fault_halted)
 
+    def test_completed_close_rejects_tiny_unreleased_mark(self):
+        for mark in (1e-9, -1e-9, 1e-12):
+            for identified in (False, True):
+                with self.subTest(mark=mark, identified=identified):
+                    core = RiskCore()
+                    core.register_sleeve("strategy", 10000.0)
+                    position = Position(
+                        "strategy", "BTC", "venue", "USDC", "long", 1000.0,
+                        position_id="only" if identified else None,
+                        unrealized_pnl=mark if identified else None,
+                    )
+                    core.on_snapshot(1000.0, 10000.0 + mark, [position],
+                                     sleeve_unrealized_pnl={"strategy": mark})
+                    with self.assertRaises(ValueError):
+                        _fixture_fill(core, None, "strategy", 0.0, 0.0, 1001.0,
+                                     released_unrealized_pnl=0.0)
+                    self.assertTrue(core.fault_halted)
+                    self.assertEqual(core.sleeves["strategy"].unrealized_pnl, mark)
+                    self.assertEqual(len(RiskCore.load_state(core.dump_state()).positions), 1)
+
+    def test_completed_last_leg_rejects_snapshot_mark_disagreement(self):
+        core = RiskCore()
+        core.register_sleeve("strategy", 10000.0)
+        position = Position("strategy", "BTC", "venue", "USDC", "long", 1000.0,
+                            position_id="only", unrealized_pnl=2e-9)
+        core.on_snapshot(1000.0, 10000.0, [position],
+                         sleeve_unrealized_pnl={"strategy": 1e-9})
+        with self.assertRaises(ValueError):
+            _fixture_fill(core, None, "strategy", 0.0, 0.0, 1001.0,
+                         released_unrealized_pnl=2e-9)
+        self.assertTrue(core.fault_halted)
+        self.assertEqual(len(RiskCore.load_state(core.dump_state()).positions), 1)
+
+    def test_partial_close_preserves_small_remaining_mark(self):
+        core = RiskCore()
+        core.register_sleeve("strategy", 10000.0)
+        position = Position("strategy", "BTC", "venue", "USDC", "long", 1000.0,
+                            position_id="only", unrealized_pnl=1e-10)
+        core.on_snapshot(1000.0, 10000.0, [position],
+                         sleeve_unrealized_pnl={"strategy": 1e-10})
+        _fixture_fill(core, None, "strategy", 0.0, 0.0, 1001.0,
+                     counts_for_canary=False, released_unrealized_pnl=0.0)
+        self.assertEqual(core.sleeves["strategy"].unrealized_pnl, 1e-10)
+        self.assertEqual(RiskCore.load_state(core.dump_state()).sleeves["strategy"].unrealized_pnl, 1e-10)
+
+    def test_partial_close_cannot_cross_tiny_position_mark(self):
+        for mark in (1e-10, -1e-10):
+            for identified in (False, True):
+                with self.subTest(mark=mark, identified=identified):
+                    core = RiskCore()
+                    core.register_sleeve("strategy", 10000.0)
+                    position = Position(
+                        "strategy", "BTC", "venue", "USDC", "long", 1000.0,
+                        position_id="only" if identified else None,
+                        unrealized_pnl=mark if identified else None,
+                    )
+                    core.on_snapshot(1000.0, 10000.0, [position],
+                                     sleeve_unrealized_pnl={"strategy": mark})
+                    with self.assertRaises(ValueError):
+                        _fixture_fill(core, None, "strategy", 0.0, 0.0, 1001.0,
+                                     counts_for_canary=False,
+                                     released_unrealized_pnl=mark * 2.0)
+                    self.assertTrue(core.fault_halted)
+                    self.assertEqual(core.sleeves["strategy"].unrealized_pnl, mark)
+
     def test_completed_unidentified_close_removes_known_position(self):
         core = RiskCore()
         core.register_sleeve("strategy", 10000.0)
