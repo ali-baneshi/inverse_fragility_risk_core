@@ -23,6 +23,7 @@ class VerificationRunnerTests(unittest.TestCase):
         self.assertIn("test_paper_book_integrity", unittest_commands[0])
         self.assertIn("test_sidecar_loopback", unittest_commands[0])
         self.assertIn("test_risk_root_validation", unittest_commands[0])
+        self.assertIn("test_structural_boundaries", unittest_commands[0])
         self.assertIn("test_capital_flow_replay", unittest_commands[0])
 
     def test_successful_subprocess_stderr_is_visible(self):
