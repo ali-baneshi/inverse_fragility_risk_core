@@ -12,6 +12,18 @@ from sidecar import SidecarEngine
 
 
 class FinancialBoundaryTests(unittest.TestCase):
+    def test_price_capacity_floating_roundoff_does_not_violate_floor(self):
+        config = RiskConfig(vol_floor=0.07, min_s_price=11.0, max_s_struct=1.0)
+        core = RiskCore(config)
+        core.register_sleeve("A", 1657.3095000000003)
+        core.on_snapshot(1000.0, 1657.3095000000003, [], {"BTC": 0.07})
+        decision = core.evaluate(
+            TradeIntent("A", "BTC", "venue", "USDC", "long", 860.94), 1001.0
+        )
+        self.assertEqual((decision.action, decision.reason),
+                         ("REJECT", "PRICE_SURVIVAL_ROUNDING"))
+        self.assertEqual(core.in_flight, {})
+
     def test_unrepresentable_timelock_deadlines_reject_without_mutation(self):
         for timestamp, delay in ((1e308, 1e308), (1e20, 1.0)):
             with self.subTest(timestamp=timestamp, delay=delay):

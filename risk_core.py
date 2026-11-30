@@ -1311,6 +1311,8 @@ class RiskCore:
                 raise ValueError("non-finite price survival")
         except (ValueError, ZeroDivisionError):
             return Decision("REJECT", 0.0, 0.0, 0.0, "NON_FINITE_PRICE_RISK")
+        if s_price < self.cfg.min_s_price:
+            return Decision("REJECT", 0.0, 0.0, 0.0, "PRICE_SURVIVAL_ROUNDING")
         s_struct = self._max_struct_ratio(post_all, self.total_equity)
         self.in_flight[oid] = new_pos
 
