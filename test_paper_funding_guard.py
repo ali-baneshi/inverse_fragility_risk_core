@@ -115,6 +115,27 @@ class PaperFundingGuardTests(unittest.TestCase):
         self.assertAlmostEqual(self.session.broker.funding_total, expected, places=12)
         self.assertFalse(self.engine.core.fault_halted)
 
+    def test_replayed_funding_never_books_broker_twice(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3599.0, funding_hourly=0.0002,
+        )
+        self.clock.now = 3600.0
+        quantity = self.session.broker.position.qty
+        amount = -quantity * 100.0 * 0.0002
+        code, payload = self.engine.handle("/fill", {
+            "strategy_id": "A", "realized_pnl": amount, "raw_return": 0.0,
+            "is_close": False, "counts_for_canary": False,
+            "cashflow_producer": "paper-funding", "cashflow_sequence": 1,
+        }, now=3600.0)
+        self.assertEqual(code, 200, payload)
+        cash_before = self.session.broker.cash
+        with self.assertRaisesRegex(RuntimeError, "PAPER_FUNDING_REPLAY_AMBIGUOUS"):
+            self.session._apply_hourly_funding(self.boundary_book(3600.0))
+        self.assertEqual(self.session.broker.cash, cash_before)
+        self.assertEqual(self.session.last_funding_hour, 0)
+        self.assertEqual(self.session.funding_fills, 0)
+        self.assertTrue(self.engine.core.fault_halted)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -370,8 +370,10 @@ def test_canary_slippage_shock_restarts_probation() -> None:
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 7
     sleeve.canary_entered_at = 900.0
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1001.0)
+    assert decision.order_id is not None
     core.on_fill(
-        None,
+        decision.order_id,
         "A",
         0.0,
         0.0,
@@ -382,6 +384,7 @@ def test_canary_slippage_shock_restarts_probation() -> None:
         side="long",
         is_close=False,
         counts_for_canary=False,
+        filled_notional=decision.approved_notional * 1.03,
     )
     assert sleeve.in_canary is True
     assert sleeve.canary_cum_ret == 0.0
@@ -2624,6 +2627,8 @@ def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
                 "raw_return": 0.0,
                 "is_close": False,
                 "counts_for_canary": False,
+                "cashflow_producer": "test-funding",
+                "cashflow_sequence": 1,
             },
             now=1001.5,
         )
@@ -3225,10 +3230,17 @@ def _canary_engine(tmp: str) -> tuple[SidecarEngine, Path]:
 def test_forensics_counts_first_fill_canary_entry() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         engine, audit_path = _canary_engine(tmp)
+        code, decision = engine.handle("/evaluate", {"intent": {
+            "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+            "side": "long", "desired_notional": 100.0,
+        }}, now=1001.5)
+        assert code == 200 and decision["order_id"]
         code, payload = engine.handle(
             "/fill",
             {
                 "strategy_id": "A",
+                "order_id": decision["order_id"],
+                "filled_notional": decision["approved_notional"] * 1.4,
                 "realized_pnl": 0.0,
                 "raw_return": 0.0,
                 "is_close": False,
@@ -3253,6 +3265,8 @@ def test_forensics_counts_first_fill_canary_entry() -> None:
                 "raw_return": 0.0,
                 "is_close": False,
                 "counts_for_canary": False,
+                "cashflow_producer": "test-funding",
+                "cashflow_sequence": 1,
             },
             now=1003.0,
         )
@@ -3282,6 +3296,8 @@ def test_forensics_does_not_count_preexisting_canary_fill() -> None:
         engine.handle(
             "/fill",
             {
+                "order_id": payload["order_id"],
+                "filled_notional": payload["approved_notional"],
                 "strategy_id": "A",
                 "realized_pnl": 0.0,
                 "raw_return": 0.0,
@@ -3390,6 +3406,8 @@ def test_paper_partial_exit_final_fill_reports_full_trade_raw_return() -> None:
                 "raw_return": 0.0,
                 "is_close": False,
                 "counts_for_canary": False,
+                "cashflow_producer": "test-funding",
+                "cashflow_sequence": 1,
             },
             now=1001.5,
         )
@@ -3911,8 +3929,10 @@ def test_slippage_brake_uses_unstressed_volatility() -> None:
     core = RiskCore(RiskConfig(vol_floor=0.04, max_slippage_vol_mult=0.5))
     core.register_sleeve("A", 10000.0)
     core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04}, market_stress_mult=3.0)
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1000.0)
+    assert decision.order_id is not None
     core.on_fill(
-        None,
+        decision.order_id,
         "A",
         0.0,
         0.0,
@@ -3923,6 +3943,7 @@ def test_slippage_brake_uses_unstressed_volatility() -> None:
         side="long",
         is_close=False,
         counts_for_canary=False,
+        filled_notional=decision.approved_notional * 1.03,
     )
     assert core.sleeves["A"].in_canary is True
 

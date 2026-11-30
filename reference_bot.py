@@ -105,6 +105,7 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
         trend_pos = None  # (side, notional, entry_price)
         carry_notional = 0.0
         carry_cum_ret = 0.0
+        carry_funding_sequence = 0
         now = 0.0
 
         for day, (price, daily_fund, tel) in enumerate(feed):
@@ -240,11 +241,10 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                 # Realize daily carry (plus basis shock if crash day!)
                 basis_shock = -0.08 if day == 140 else 0.0
                 c_ret = daily_fund + basis_shock
-                carry_cum_ret += c_ret
                 # Daily accrual is not a completed trade: it must not advance
                 # Canary credits or the EMA.  The cumulative return is presented
                 # once, when the carry position actually closes.
-                engine.handle(
+                code, payload = engine.handle(
                     "/fill",
                     {
                         "strategy_id": "carry_concave",
@@ -252,9 +252,15 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                         "raw_return": 0.0,
                         "is_close": False,
                         "counts_for_canary": False,
+                        "cashflow_producer": "reference-carry",
+                        "cashflow_sequence": carry_funding_sequence + 1,
                     },
                     now=now + 5,
                 )
+                if code != 200 or payload.get("duplicate"):
+                    raise RuntimeError(f"reference funding fill rejected or duplicated: {payload}")
+                carry_funding_sequence += 1
+                carry_cum_ret += c_ret
                 if daily_fund <= 0 or stress_mult > 2.2:
                     code, dec = engine.handle(
                         "/evaluate",

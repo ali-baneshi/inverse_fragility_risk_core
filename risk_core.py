@@ -29,6 +29,20 @@ def _require_text(value: Any, name: str) -> str:
     return value
 
 
+def _require_cashflow_producer(value: Any) -> str:
+    producer = _require_text(value, "cashflow_producer")
+    allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+    if len(producer) > 128 or any(character not in allowed for character in producer):
+        raise ValueError("cashflow_producer must contain 1-128 ASCII letters, digits, _, ., :, or -")
+    return producer
+
+
+def _require_cashflow_sequence(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 2**63 - 1:
+        raise ValueError("cashflow_sequence must be an integer between 1 and 2^63-1")
+    return value
+
+
 def _reject_json_constant(value: str) -> Any:
     """``json.loads`` hook: RFC 8259 has no NaN/Infinity literals."""
     raise ValueError(f"non-finite JSON constant is not allowed: {value}")
@@ -219,6 +233,7 @@ class RiskCore:
         self.unverified_legacy_equity: bool = False
         self.pending_cfg: Optional[RiskConfig] = None
         self.pending_cfg_activates_at: float = 0.0
+        self.cashflow_streams: Dict[str, Dict[str, Any]] = {}
 
     def snapshot_runtime_state(self) -> Dict[str, Any]:
         """Capture every in-memory field for transactional sidecar rollback."""
@@ -647,7 +662,9 @@ class RiskCore:
         trade_realized_pnl: Optional[float] = None,
         filled_notional: Optional[float] = None,
         position_id: Optional[str] = None,
-    ) -> None:
+        cashflow_producer: Optional[str] = None,
+        cashflow_sequence: Optional[int] = None,
+    ) -> Optional[bool]:
         """Release an in-flight reservation and update the realized sleeve ledger.
 
         ``side`` is the execution side: ``"long"`` buys and ``"short"`` sells.
@@ -680,6 +697,11 @@ class RiskCore:
         reduces that leg's mark; a completed close removes that position.
         A close requires a position and a snapshot accepted since startup;
         opening reservations cannot be used to authorize closing fills.
+
+        Reservation-free, non-close cashflows require a producer and contiguous
+        sequence starting at one. Repeating its latest identical event returns
+        False without applying it again; older, conflicting, and gapped events
+        fault. This does not deduplicate closing or reservation-backed fills.
         """
         try:
             _require_text(strategy_id, "strategy_id")
@@ -761,6 +783,36 @@ class RiskCore:
                     raise ValueError("expected_price and actual_price must be positive")
                 if side is None:
                     raise ValueError("side is required for priced fills without an in-flight order")
+
+            cashflow_record = None
+            if order_id is None and not is_close:
+                if (
+                    raw_return != 0.0 or counts_for_canary or asset is not None
+                    or side is not None or expected_price is not None
+                    or actual_price is not None or position_id is not None
+                    or trade_realized_pnl is not None or filled_notional is not None
+                ):
+                    raise ValueError("reservation-free cashflows cannot describe an order or trade")
+                producer = _require_cashflow_producer(cashflow_producer)
+                sequence = _require_cashflow_sequence(cashflow_sequence)
+                previous = self.cashflow_streams.get(producer)
+                if previous is None:
+                    if len(self.cashflow_streams) >= 128:
+                        raise ValueError("cashflow producer limit reached")
+                    if sequence != 1:
+                        raise ValueError("cashflow sequence must start at 1")
+                elif sequence == previous["sequence"]:
+                    if strategy_id != previous["strategy_id"] or realized_pnl != previous["realized_pnl"]:
+                        raise ValueError("cashflow sequence conflicts with the latest event")
+                    return False
+                elif sequence != previous["sequence"] + 1:
+                    raise ValueError("cashflow sequence is old or has a gap")
+                cashflow_record = {
+                    "sequence": sequence, "strategy_id": strategy_id,
+                    "realized_pnl": realized_pnl,
+                }
+            elif cashflow_producer is not None or cashflow_sequence is not None:
+                raise ValueError("cashflow identity is only valid for reservation-free cashflows")
 
             s = self.sleeves[strategy_id]
             next_economic_equity = _require_finite(
@@ -872,6 +924,8 @@ class RiskCore:
             self._fail_closed(f"Invalid fill: {exc}", "INVALID_FILL")
 
         self.clock_high_water = timestamp
+        if cashflow_record is not None:
+            self.cashflow_streams[producer] = cashflow_record
         if order_id is not None:
             del self.in_flight[order_id]
 
@@ -1224,7 +1278,7 @@ class RiskCore:
     def dump_state(self) -> str:
         """Serialize core state to JSON (anti-amnesia across restarts; forces fresh snapshot on load)."""
         payload: Dict[str, Any] = {
-            "schema_version": 5,
+            "schema_version": 6,
             "cfg": asdict(self.cfg),
             "sleeves": {k: asdict(v) for k, v in self.sleeves.items()},
             "vols": {k: asdict(v) for k, v in self.vols.items()},
@@ -1239,6 +1293,7 @@ class RiskCore:
             "fault_halted": self.fault_halted,
             "fault_reason": self.fault_reason,
             "unverified_legacy_equity": self.unverified_legacy_equity,
+            "cashflow_streams": self.cashflow_streams,
         }
         return json.dumps(payload, allow_nan=False)
 
@@ -1255,9 +1310,9 @@ class RiskCore:
         if (
             isinstance(schema_version, bool)
             or not isinstance(schema_version, int)
-            or schema_version not in (1, 2, 3, 4, 5)
+            or schema_version not in (1, 2, 3, 4, 5, 6)
         ):
-            raise ValueError("state.schema_version must be 1, 2, 3, 4, or 5")
+            raise ValueError("state.schema_version must be 1, 2, 3, 4, 5, or 6")
         for key in ("cfg", "sleeves", "vols"):
             if not isinstance(data.get(key), dict):
                 raise ValueError(f"state.{key} must be a JSON object")
@@ -1347,6 +1402,24 @@ class RiskCore:
                     existing.sigma_slow = max(existing.sigma_slow, vol.sigma_slow)
             core.sleeves = sleeves
             core.vols = vols
+            raw_streams = data.get("cashflow_streams") if schema_version >= 6 else {}
+            if not isinstance(raw_streams, dict) or len(raw_streams) > 128:
+                raise ValueError("state.cashflow_streams must be an object with at most 128 producers")
+            for raw_producer, raw_stream in raw_streams.items():
+                producer = _require_cashflow_producer(raw_producer)
+                if not isinstance(raw_stream, dict) or set(raw_stream) != {
+                    "sequence", "strategy_id", "realized_pnl"
+                }:
+                    raise ValueError("state cashflow stream has an invalid structure")
+                sequence = _require_cashflow_sequence(raw_stream["sequence"])
+                strategy_id = _require_text(raw_stream["strategy_id"], "cashflow strategy_id")
+                if strategy_id not in sleeves:
+                    raise ValueError("state cashflow stream references an unknown sleeve")
+                realized_pnl = _require_finite(raw_stream["realized_pnl"], "cashflow realized_pnl")
+                core.cashflow_streams[producer] = {
+                    "sequence": sequence, "strategy_id": strategy_id,
+                    "realized_pnl": realized_pnl,
+                }
             raw_positions = data.get("positions") if schema_version >= 5 else []
             if not isinstance(raw_positions, list):
                 raise ValueError("state.positions must be a list")

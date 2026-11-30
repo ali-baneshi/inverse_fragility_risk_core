@@ -1271,11 +1271,20 @@ class PaperSession:
                         "raw_return": 0.0,
                         "is_close": False,
                         "counts_for_canary": False,
+                        "cashflow_producer": "paper-funding",
+                        "cashflow_sequence": self.funding_fills + 1,
                     },
                     now=book.received_at,
                 )
                 if code != 200:
                     raise RuntimeError(f"funding fill rejected: {payload}")
+                if payload.get("duplicate"):
+                    code, fault = self.engine.mark_fault(
+                        "PAPER_FUNDING_REPLAY_AMBIGUOUS", now=book.received_at
+                    )
+                    if code != 200:
+                        raise RuntimeError(f"funding replay fault could not be recorded: {fault}")
+                    raise RuntimeError("PAPER_FUNDING_REPLAY_AMBIGUOUS")
                 self.broker.apply_funding(amount)
                 total += amount
                 self.funding_cashflow += amount

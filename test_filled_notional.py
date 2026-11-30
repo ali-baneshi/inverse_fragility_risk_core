@@ -106,6 +106,7 @@ class FilledNotionalTests(unittest.TestCase):
             code, _ = engine.handle("/fill", {
                 "strategy_id": "A", "realized_pnl": 1.0, "raw_return": 0.0,
                 "is_close": False, "counts_for_canary": False,
+                "cashflow_producer": "test-funding", "cashflow_sequence": 1,
             }, now=1000.0)
             self.assertEqual(code, 200)
             self.assertEqual(engine.core.sleeves["A"].equity, 10001.0)

@@ -635,8 +635,10 @@ class SidecarEngine:
                     trade_realized_pnl = body.get("trade_realized_pnl")
                     filled_notional = body.get("filled_notional")
                     position_id = body.get("position_id")
+                    cashflow_producer = body.get("cashflow_producer")
+                    cashflow_sequence = body.get("cashflow_sequence")
                     pre_state = self.core.snapshot_runtime_state()
-                    self.core.on_fill(
+                    applied = self.core.on_fill(
                         order_id=order_id,
                         strategy_id=strategy_id,
                         realized_pnl=realized_pnl,
@@ -652,6 +654,8 @@ class SidecarEngine:
                         trade_realized_pnl=trade_realized_pnl,
                         filled_notional=filled_notional,
                         position_id=position_id,
+                        cashflow_producer=cashflow_producer,
+                        cashflow_sequence=cashflow_sequence,
                     )
                     if strategy_id in self.core.sleeves:
                         before_canary = False
@@ -680,7 +684,7 @@ class SidecarEngine:
                     )
                 code, error = self._commit(
                     pre_state,
-                    "fill",
+                    "fill_duplicate" if applied is False else "fill",
                     {
                         "order_id": order_id,
                         "strategy_id": strategy_id,
@@ -697,6 +701,8 @@ class SidecarEngine:
                         "trade_realized_pnl": trade_realized_pnl,
                         "filled_notional": filled_notional,
                         "position_id": position_id,
+                        "cashflow_producer": cashflow_producer,
+                        "cashflow_sequence": cashflow_sequence,
                         "in_canary": self.core.sleeves[strategy_id].in_canary
                         if strategy_id in self.core.sleeves else None,
                         "canary_entered_by": canary_entered_by,
@@ -704,6 +710,8 @@ class SidecarEngine:
                 )
                 if code != 200:
                     return code, error
+                if applied is False:
+                    return 200, {"ok": True, "duplicate": True}
                 return 200, {"ok": True}
 
             if route == "/cancel":

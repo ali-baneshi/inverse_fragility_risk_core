@@ -750,6 +750,7 @@ def _replay(
 
     sweeps = 0
     vault_total = 0.0
+    funding_sequence = 0
     for index in range(len(bars)):
         day_ts = start_ts + index * DAY_SEC
         cursor = day_ts
@@ -944,8 +945,6 @@ def _replay(
             if funding is None:
                 continue
             amount = position["notional"] * funding
-            position["funding"] += amount
-            book.cash += amount
             code, payload = engine.handle(
                 "/fill",
                 {
@@ -954,11 +953,16 @@ def _replay(
                     "raw_return": 0.0,
                     "is_close": False,
                     "counts_for_canary": False,
+                    "cashflow_producer": "research-funding",
+                    "cashflow_sequence": funding_sequence + 1,
                 },
                 now=nxt(),
             )
-            if code != 200:
-                raise RuntimeError(f"replay funding fill rejected: {payload}")
+            if code != 200 or payload.get("duplicate"):
+                raise RuntimeError(f"replay funding fill rejected or duplicated: {payload}")
+            funding_sequence += 1
+            position["funding"] += amount
+            book.cash += amount
         for sid, book in books.items():
             position = book.position
             unrealized = 0.0
