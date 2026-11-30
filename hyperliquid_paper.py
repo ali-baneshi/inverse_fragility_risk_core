@@ -1125,25 +1125,41 @@ class PaperSession:
             return 0.0
         if hour <= self.last_funding_hour:
             return 0.0
-        rate = (
-            self.last_context.funding_hourly
-            if self.last_context is not None
-            else None
-        )
         position = self.broker.position
         total = 0.0
-        if hour - self.last_funding_hour > 1 and position is not None:
-            code, payload = self.engine.mark_fault(
-                f"FUNDING_CONTEXT_GAP:{self.last_funding_hour}->{hour}",
-                now=book.received_at,
-            )
-            if code != 200:
-                raise RuntimeError(f"funding-gap fault could not be recorded: {payload}")
-            self.last_funding_hour = hour
-            return 0.0
-        if rate is not None and position is not None:
-            if not math.isfinite(rate):
-                raise ValueError("funding rate must be finite")
+        if position is not None:
+            context = self.last_context
+            reason = None
+            if hour - self.last_funding_hour > 1:
+                reason = f"FUNDING_CONTEXT_GAP:{self.last_funding_hour}->{hour}"
+            elif context is None:
+                reason = "FUNDING_CONTEXT_UNAVAILABLE"
+            elif (
+                isinstance(context.received_at, bool)
+                or not isinstance(context.received_at, (int, float))
+                or not math.isfinite(context.received_at)
+            ):
+                reason = "FUNDING_CONTEXT_INVALID"
+            else:
+                context_age = book.received_at - context.received_at
+                if not math.isfinite(context_age):
+                    reason = "FUNDING_CONTEXT_INVALID"
+                elif context_age < 0.0:
+                    reason = "FUNDING_CONTEXT_FUTURE"
+                elif context_age > self.cfg.context_stale_sec:
+                    reason = "FUNDING_CONTEXT_STALE"
+                elif (
+                    isinstance(context.funding_hourly, bool)
+                    or not isinstance(context.funding_hourly, (int, float))
+                    or not math.isfinite(context.funding_hourly)
+                ):
+                    reason = "FUNDING_RATE_INVALID"
+            if reason is not None:
+                code, payload = self.engine.mark_fault(reason, now=book.received_at)
+                if code != 200:
+                    raise RuntimeError(f"{reason}: funding fault could not be recorded: {payload}")
+                raise RuntimeError(reason)
+            rate = context.funding_hourly
             signed_notional = position.qty * book.mid * (
                 1.0 if position.side == "long" else -1.0
             )
@@ -1942,11 +1958,11 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
                 "partial exits retry on subsequent ticks"
             ),
             "funding_payments": (
-                "estimated from the latest polled rate on a single crossed UTC "
-                "hour; long pays positive funding, short receives it. A gap "
-                "of multiple hours with exposure marks a fault and advances "
-                "the cursor without reconstructing missed funding. Rates are "
-                "not verified as finalized settlement."
+                "estimated from a fresh polled rate on a single crossed UTC "
+                "hour; long pays positive funding, short receives it. Missing, "
+                "stale, future or invalid context and multi-hour gaps with "
+                "exposure halt without advancing the funding cursor. Rates "
+                "are not verified as finalized settlement."
             ),
             "broker_ledger": "independent cash ledger updated only by paper fills, fees, and injected drift",
             "stress_neutral_fields": {

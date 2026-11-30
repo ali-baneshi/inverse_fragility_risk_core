@@ -8,6 +8,7 @@ clocks and books so the failure behavior is reproducible and fast.
 from __future__ import annotations
 
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -485,6 +486,7 @@ def drill_funding_boundary_zero_gap(tmp: str) -> None:
         latency_ms=1.0,
     )
     session._apply_hourly_funding(book)
+    session.last_context = replace(session.last_context, received_at=3699.0)
     boundary_book = _book(3700.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
     applied = session._apply_hourly_funding(boundary_book)
     # Long BTC with negative hourly funding receives qty*mid*0.0002.
@@ -556,6 +558,7 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
         latency_ms=1.0,
     )
     session._apply_hourly_funding(book)
+    session.last_context = replace(session.last_context, received_at=3699.0)
     cash_before = broker.cash
     funding_before = broker.funding_total
     position_funding_before = broker.position.funding_cashflow
@@ -571,8 +574,8 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
     with patch.object(engine, "handle", side_effect=failing_handle):
         try:
             session._apply_hourly_funding(boundary_book)
-        except RuntimeError:
-            pass
+        except RuntimeError as exc:
+            assert "funding fill rejected" in str(exc)
         else:
             raise AssertionError("funding fill failure was not surfaced")
     assert broker.cash == cash_before

@@ -1,0 +1,120 @@
+"""Missing funding evidence must not become a fabricated settlement."""
+
+import io
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from forensics import analyze_audit_log
+from hyperliquid_paper import PaperSession
+from sidecar import SidecarEngine
+from test_fault_injection import _FakeClock, _book, _paper_config
+from test_paper_tick_accounting import DepthClient
+
+
+class FundingClient(DepthClient):
+    def __init__(self, clock):
+        super().__init__(clock)
+        self.fail_context = False
+
+    def fetch_context(self, coin):
+        if self.fail_context:
+            raise ConnectionError("scripted context outage")
+        return super().fetch_context(coin)
+
+
+class PaperFundingGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.audit = root / "audit.jsonl"
+        self.engine = SidecarEngine(root / "state.json", self.audit)
+        self.addCleanup(self.engine.close)
+        self.assertEqual(self.engine.handle("/register_sleeve", {
+            "strategy_id": "A", "equity": 10000.0,
+        }, now=3598.0)[0], 200)
+        self.clock = _FakeClock(3599.0)
+        self.client = FundingClient(self.clock)
+        self.session = PaperSession(
+            self.engine, self.client,
+            _paper_config(self.temporary.name, context_stale_sec=60.0),
+            root / "ticks.jsonl", clock=self.clock, sleep=self.clock.sleep,
+        )
+        self.session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 3599.0,
+        }
+        self.session._tick(io.StringIO())
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(self.session.last_funding_hour, 0)
+
+    def boundary_book(self, timestamp):
+        return _book(timestamp, 99.95, 100.05, ((99.95, 100.0),), ((100.05, 100.0),))
+
+    def assert_funding_failure(self, timestamp, reason):
+        cash_before = self.session.broker.cash
+        core_before = self.engine.core.sleeves["A"].equity
+        self.clock.now = timestamp
+        with self.assertRaisesRegex(RuntimeError, reason):
+            self.session._apply_hourly_funding(self.boundary_book(timestamp))
+        self.assertEqual(self.session.last_funding_hour, 0)
+        self.assertEqual(self.session.broker.cash, cash_before)
+        self.assertEqual(self.engine.core.sleeves["A"].equity, core_before)
+        self.assertEqual(self.session.funding_fills, 0)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(analyze_audit_log(self.audit).fault_halts, 1)
+
+    def test_stale_context_does_not_book_funding_or_advance_cursor(self):
+        self.session.last_context = replace(self.session.last_context, received_at=999.0)
+        self.assert_funding_failure(3600.0, "FUNDING_CONTEXT_STALE")
+
+    def test_missing_context_does_not_book_funding_or_advance_cursor(self):
+        self.session.last_context = None
+        self.assert_funding_failure(3600.0, "FUNDING_CONTEXT_UNAVAILABLE")
+
+    def test_future_context_does_not_book_funding_or_advance_cursor(self):
+        self.session.last_context = replace(self.session.last_context, received_at=3601.0)
+        self.assert_funding_failure(3600.0, "FUNDING_CONTEXT_FUTURE")
+
+    def test_multiple_hour_gap_is_not_silently_skipped(self):
+        self.session.last_context = replace(self.session.last_context, received_at=7201.0)
+        self.assert_funding_failure(7201.0, "FUNDING_CONTEXT_GAP")
+
+    def test_invalid_context_time_is_not_booked(self):
+        self.session.last_context = replace(self.session.last_context, received_at=float("nan"))
+        self.assert_funding_failure(3600.0, "FUNDING_CONTEXT_INVALID")
+
+    def test_invalid_rate_is_not_booked(self):
+        self.session.last_context = replace(self.session.last_context, funding_hourly=float("inf"))
+        self.assert_funding_failure(3600.0, "FUNDING_RATE_INVALID")
+
+    def test_context_outage_at_boundary_stops_session_with_open_position(self):
+        self.clock.now = 3600.0
+        self.session.last_context = replace(self.session.last_context, received_at=999.0)
+        self.session.last_context_at = 999.0
+        self.client.fail_context = True
+        self.session.run()
+        self.assertIn("FUNDING_CONTEXT_STALE", self.session.error)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(self.session.last_funding_hour, 0)
+        self.assertEqual(self.session.funding_fills, 0)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(analyze_audit_log(self.audit).fault_halts, 1)
+
+    def test_fresh_context_at_boundary_is_accepted(self):
+        self.session.last_context = replace(
+            self.session.last_context, received_at=3540.0, funding_hourly=0.0002,
+        )
+        self.clock.now = 3600.0
+        amount = self.session._apply_hourly_funding(self.boundary_book(3600.0))
+        expected = -self.session.broker.position.qty * 100.0 * 0.0002
+        self.assertAlmostEqual(amount, expected, places=12)
+        self.assertEqual(self.session.last_funding_hour, 1)
+        self.assertAlmostEqual(self.session.broker.funding_total, expected, places=12)
+        self.assertFalse(self.engine.core.fault_halted)
+
+
+if __name__ == "__main__":
+    unittest.main()

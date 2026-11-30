@@ -2692,6 +2692,8 @@ def test_paper_hourly_funding_keeps_ledger_gap_zero() -> None:
         session.last_context_at = 3500.0
         first_book = _paper_book(3500.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         assert session._apply_hourly_funding(first_book) == 0.0
+        session.last_context = replace(session.last_context, received_at=3699.0)
+        session.last_context_at = 3699.0
         second_book = _paper_book(3700.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         applied = session._apply_hourly_funding(second_book)
         # Short 10 BTC at mid 100.05 with +0.01% hourly funding receives
@@ -3412,6 +3414,8 @@ def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
         session.last_context_at = 3500.0
         first_book = _paper_book(3500.0, 100.0, 100.1, ((100.0, 10.0),), ((100.1, 10.0),))
         assert session._apply_hourly_funding(first_book) == 0.0
+        session.last_context = replace(session.last_context, received_at=3699.0)
+        session.last_context_at = 3699.0
         cash_before = broker.cash
         funding_before = broker.funding_total
         position_funding_before = broker.position.funding_cashflow
@@ -3426,8 +3430,8 @@ def test_paper_funding_fill_failure_leaves_broker_ledger_untouched() -> None:
         with patch.object(engine, "handle", side_effect=failing_handle):
             try:
                 session._apply_hourly_funding(second_book)
-            except RuntimeError:
-                pass
+            except RuntimeError as exc:
+                assert "funding fill rejected" in str(exc)
             else:
                 raise AssertionError("funding fill failure was not surfaced")
         assert broker.cash == cash_before
