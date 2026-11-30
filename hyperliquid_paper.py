@@ -1254,10 +1254,18 @@ class PaperSession:
             self._mark_feed_fault("PAPER_FEED_GAP_EXCEEDED")
             raise RuntimeError(f"PAPER_FEED_GAP_EXCEEDED: {gap:.3f}s without an accepted book")
 
-    def _reject_book(self, ticks_file: Any, record: Dict[str, Any]) -> None:
+    def _reject_book(
+        self, ticks_file: Any, record: Dict[str, Any], *,
+        context_error: Optional[str], context_latency_ms: Optional[float],
+        book: Optional[BookSnapshot] = None,
+    ) -> None:
         self.feed_degraded = True
         self.feed_last_error = record["error"]
         self.feed_rejected_ticks += 1
+        record["context_error"] = context_error
+        record["context_latency_ms"] = round(context_latency_ms, 3) if context_latency_ms is not None else None
+        if book is not None:
+            record["book_latency_ms"] = round(book.latency_ms, 3)
         self._record(ticks_file, record)
         self._check_feed_gap()
 
@@ -1521,6 +1529,7 @@ class PaperSession:
                     "utc_ts": _utc_iso(self.clock()),
                     "error": f"book_fetch: {exc}",
                 },
+                context_error=context_error, context_latency_ms=context_latency_ms,
             )
             return
 
@@ -1534,6 +1543,7 @@ class PaperSession:
                     "error": "out_of_order_book",
                     "exchange_time_ms": book.exchange_time_ms,
                 },
+                context_error=context_error, context_latency_ms=context_latency_ms, book=book,
             )
             return
 
@@ -1552,6 +1562,7 @@ class PaperSession:
                         "frozen_for_sec": round(frozen_for, 3),
                         "book_freshness_sec": self.cfg.book_freshness_sec,
                     },
+                    context_error=context_error, context_latency_ms=context_latency_ms, book=book,
                 )
                 return
         timestamp_issue = self._book_timestamp_issue(book)
@@ -1568,6 +1579,7 @@ class PaperSession:
                     "book_age_sec": round(book.received_at - book.exchange_time_ms / 1000.0, 3),
                     "book_freshness_sec": self.cfg.book_freshness_sec,
                 },
+                context_error=context_error, context_latency_ms=context_latency_ms, book=book,
             )
             return
         self._check_feed_gap()

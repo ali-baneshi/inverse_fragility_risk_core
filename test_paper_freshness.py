@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from forensics import analyze_audit_log
 from hyperliquid_paper import HyperliquidPublicClient, PaperSession
@@ -67,9 +68,31 @@ class PaperFreshnessTests(unittest.TestCase):
                 self.client.offset_ms = offset_ms
                 self.session._tick(self.output)
                 self.assertEqual(self.session.ticks[-1]["error"], "future_book_timestamp")
+                self.assertEqual(self.session.ticks[-1]["book_latency_ms"], 1.0)
+                self.assertEqual(self.session.ticks[-1]["context_latency_ms"], 1.0 if offset_ms == 1 else None)
                 self.assertIsNone(self.engine.core.last_snapshot_ts)
                 self.assertIsNone(self.session.broker.position)
                 self.assertEqual(self.session.last_exchange_time_ms, 0)
+
+    def test_rejected_book_retains_concurrent_context_failure_and_latency(self):
+        self.session.pending_action = None
+        self.session._tick(self.output)
+        self.session.cfg = replace(self.session.cfg, context_sec=1.0)
+        self.clock.now = 1010.0
+        self.client.offset_ms = -6000
+        with patch.object(self.client, "fetch_context", side_effect=ConnectionError("context down")):
+            self.session._tick(self.output)
+            record = self.session.ticks[-1]
+            self.assertEqual(record["error"], "stale_book_timestamp")
+            self.assertEqual(record["context_error"], "ConnectionError: context down")
+            self.assertEqual(record["book_latency_ms"], 1.0)
+            self.assertIsNone(record["context_latency_ms"])
+            with patch.object(self.client, "fetch_book", side_effect=ConnectionError("book down")):
+                self.session._tick(self.output)
+        record = self.session.ticks[-1]
+        self.assertIn("book down", record["error"])
+        self.assertEqual(record["context_error"], "ConnectionError: context down")
+        self.assertIsNone(record["context_latency_ms"])
 
     def test_freshness_boundary_is_inclusive(self):
         self.client.offset_ms = -5000
