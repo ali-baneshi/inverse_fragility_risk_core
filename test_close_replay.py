@@ -123,6 +123,7 @@ class CloseReplayTests(unittest.TestCase):
         core.confirm_close_history("independently reconciled venue executions and positions", now=3.0)
         self.assertFalse(core.unverified_close_history)
         self.assertTrue(core.fault_halted)
+        core.confirm_capital_history("independently reconciled legacy capital movements", now=3.0)
         core.acknowledge_fault("reconciliation checked")
         self.assertFalse(core.fault_halted)
 

@@ -15,6 +15,35 @@ import sidecar
 
 
 class SidecarLoopbackTests(unittest.TestCase):
+    def test_authenticated_malformed_capital_bodies_halt_across_restart(self):
+        for body in (b"{", b"[]"):
+            with self.subTest(body=body), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                state, audit = root / "state.json", root / "audit.jsonl"
+                with sidecar.SidecarEngine(state, audit) as engine:
+                    auth = sidecar.AuthConfig(operator_token="operator", trader_token="trader")
+                    server = sidecar.BoundedThreadingHTTPServer(
+                        ("127.0.0.1", 0), sidecar.make_handler(engine, auth)
+                    )
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=2.0)
+                    try:
+                        connection.request("POST", "/capital_flow", body=body,
+                                           headers={"Authorization": "Bearer operator"})
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, 400)
+                        response.read()
+                    finally:
+                        connection.close()
+                        server.shutdown()
+                        server.server_close()
+                        thread.join(timeout=2.0)
+                    self.assertFalse(thread.is_alive())
+                    self.assertTrue(engine.core.fault_halted)
+                with sidecar.SidecarEngine(state, audit) as reopened:
+                    self.assertTrue(reopened.core.fault_halted)
+
     def test_accounting_framing_is_audited_after_authentication(self):
         cases = (
             ("/fill", "trader", (("Content-Length", "invalid"),), 400, True),
@@ -23,7 +52,9 @@ class SidecarLoopbackTests(unittest.TestCase):
             ("/fill", "trader", (("Transfer-Encoding", "chunked"),), 400, True),
             ("/fill", "wrong", (("Content-Length", "invalid"),), 401, False),
             ("/fill", "operator", (("Content-Length", "invalid"),), 403, False),
-            ("/capital_flow", "operator", (("Content-Length", "invalid"),), 400, False),
+            ("/capital_flow", "operator", (("Content-Length", "invalid"),), 400, True),
+            ("/capital_flow", "wrong", (("Content-Length", "invalid"),), 401, False),
+            ("/capital_flow", "trader", (("Content-Length", "invalid"),), 403, False),
         )
         for path, token, headers, expected, halted in cases:
             with self.subTest(path=path, token=token, headers=headers), tempfile.TemporaryDirectory() as temporary:

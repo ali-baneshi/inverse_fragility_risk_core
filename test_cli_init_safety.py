@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cli
-from risk_core import RiskCore
+from risk_core import Position, RiskCore
 from sidecar import SidecarEngine
 
 
@@ -96,6 +96,61 @@ class CliInitSafetyTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("duplicate JSON object key", result.stderr)
             self.assertEqual(state.read_bytes(), before)
+
+    def test_cli_rejects_omitted_positions_without_erasing_exposure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "state.json"
+            core = RiskCore()
+            core.register_sleeve("A", 10000.0)
+            core.on_snapshot(1000.0, 10000.0, [
+                Position("A", "BTC", "venue", "USDC", "long", 3000.0)
+            ], sleeve_unrealized_pnl={"A": 0.0})
+            state.write_text(core.dump_state())
+            before = state.read_bytes()
+            intent = {"strategy_id": "A", "asset": "BTC", "venue": "venue",
+                      "collateral": "USDC", "side": "long", "desired_notional": 3000.0}
+            result = subprocess.run(
+                [sys.executable, str(CLI), "eval", "--state", str(state), "--now", "1001",
+                 "--snapshot", '{"total_equity":10000}', "--intent", json.dumps(intent)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("snapshot.positions is required", result.stderr)
+            self.assertEqual(state.read_bytes(), before)
+            restored = RiskCore.load_state(state.read_text())
+            self.assertEqual(len(restored.positions), 1)
+            self.assertEqual(restored.positions[0].notional, 3000.0)
+
+    def test_cli_snapshots_retain_stress_unless_explicitly_updated(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "state.json"
+            initialized = self.run_init(state)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            intent = {"strategy_id": "A", "asset": "BTC", "venue": "venue",
+                      "collateral": "USDC", "side": "long", "desired_notional": 1.0,
+                      "reduce_only": True}
+            for timestamp, changes, expected in (
+                ("1001", {"market_stress_mult": 2.0}, 2.0),
+                ("1002", {}, 2.0),
+                ("1003", {"market_stress_mult": 1.0}, 1.0),
+            ):
+                snapshot = {"total_equity": 10000.0, "positions": [], **changes}
+                result = subprocess.run(
+                    [sys.executable, str(CLI), "eval", "--state", str(state), "--now", timestamp,
+                     "--snapshot", json.dumps(snapshot), "--intent", json.dumps(intent)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(state.read_text())["market_stress_mult"], expected)
+            snapshot = {"total_equity": 10000.0, "positions": [], "market_stress_mult": None}
+            result = subprocess.run(
+                [sys.executable, str(CLI), "eval", "--state", str(state), "--now", "1004",
+                 "--snapshot", json.dumps(snapshot), "--intent", json.dumps(intent)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(json.loads(state.read_text())["market_stress_mult"], 1.0)
+            self.assertTrue(json.loads(state.read_text())["fault_halted"])
 
     def test_existing_sidecar_state_and_audit_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:

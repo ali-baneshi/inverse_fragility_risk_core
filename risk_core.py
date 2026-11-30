@@ -8,10 +8,29 @@ import json
 import math
 import sys
 import uuid
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from json_utils import reject_duplicate_keys
+
+_RETAIN_MARKET_STRESS = object()
+_STATE_V8_FIELDS = frozenset({
+    "schema_version", "cfg", "sleeves", "vols", "positions", "in_flight",
+    "market_stress_mult", "confirmed_total_equity", "pending_cfg",
+    "pending_cfg_activates_at", "clock_high_water", "recon_mismatch", "fault_halted",
+    "fault_reason", "unverified_legacy_equity", "cashflow_streams", "close_streams",
+    "unverified_close_history", "capital_flow_streams", "unverified_capital_history",
+})
+
+
+def _require_state_fields(payload: Dict[str, Any], required: Any, label: str) -> None:
+    missing = set(required).difference(payload)
+    if missing:
+        raise ValueError(f"{label} is missing required fields: {', '.join(sorted(missing))}")
+
+
+def _require_state_dataclass(payload: Dict[str, Any], cls: Any, label: str) -> None:
+    _require_state_fields(payload, (field.name for field in fields(cls)), label)
 
 
 def _require_finite(value: Any, name: str) -> float:
@@ -239,6 +258,8 @@ class RiskCore:
         self.cashflow_streams: Dict[str, Dict[str, Any]] = {}
         self.close_streams: Dict[str, Dict[str, Any]] = {}
         self.unverified_close_history: bool = False
+        self.capital_flow_streams: Dict[str, Dict[str, Any]] = {}
+        self.unverified_capital_history: bool = False
 
     def snapshot_runtime_state(self) -> Dict[str, Any]:
         """Capture every in-memory field for transactional sidecar rollback."""
@@ -270,6 +291,8 @@ class RiskCore:
             raise ValueError("unverified legacy equity requires retiring this state")
         if self.unverified_close_history:
             raise ValueError("legacy close history requires explicit reconciliation")
+        if self.unverified_capital_history:
+            raise ValueError("legacy capital history requires explicit reconciliation")
         if any(s.insolvency_unresolved for s in self.sleeves.values()):
             raise ValueError("unresolved insolvency requires retiring this state")
         self.fault_halted = False
@@ -296,6 +319,19 @@ class RiskCore:
         ):
             raise ValueError("fresh reconciled snapshot and no in-flight orders required")
         self.unverified_close_history = False
+
+    def confirm_capital_history(self, reason: str, now: float) -> None:
+        _require_text(reason, "reason")
+        now = _require_finite(now, "now")
+        if not self.unverified_capital_history:
+            raise ValueError("capital history does not require reconciliation")
+        if (
+            self.last_snapshot_ts is None or self.in_flight or self.recon_mismatch
+            or now < self.last_snapshot_ts
+            or now - self.last_snapshot_ts > self.cfg.lease_ttl_sec
+        ):
+            raise ValueError("fresh reconciled snapshot and no in-flight orders required")
+        self.unverified_capital_history = False
 
     def register_sleeve(self, strategy_id: str, allocated_equity: float) -> None:
         _require_text(strategy_id, "strategy_id")
@@ -363,11 +399,8 @@ class RiskCore:
             return round((s.equity - s.vault_hwm) * sweep_ratio, 2)
         return 0.0
 
-    def record_capital_flow(self, strategy_id: str, delta_amount: float, is_vault_sweep: bool = False) -> None:
-        """
-        Record an external deposit (+delta) or withdrawal/vault sweep (-delta) WITHOUT distorting PnL,
-        triggering false Canary probation, or causing a Reconciliation Mismatch.
-        """
+    def _record_capital_flow(self, strategy_id: str, delta_amount: float, is_vault_sweep: bool = False) -> None:
+        """Apply an external deposit or withdrawal without counting it as PnL."""
         _require_text(strategy_id, "strategy_id")
         delta_amount = _require_finite(delta_amount, "delta_amount")
         if not isinstance(is_vault_sweep, bool):
@@ -384,6 +417,11 @@ class RiskCore:
             next_confirmed = _require_finite(
                 self.confirmed_total_equity + delta_amount, "confirmed equity after capital flow"
             )
+        if delta_amount != 0.0 and (
+            new_eq == s.equity
+            or (next_confirmed is not None and next_confirmed == self.confirmed_total_equity)
+        ):
+            raise ValueError("capital flow is too small to affect recorded equity")
         if delta_amount < 0.0 and new_eq < 0.0:
             raise ValueError("capital flow would overdraw sleeve equity")
         next_ema = s.ema_equity
@@ -424,6 +462,47 @@ class RiskCore:
             s.insolvency_unresolved = True
             self.mark_fault("Marked sleeve equity is negative; settlement is unresolved")
         self._sync_total_equity()
+
+    def record_capital_flow(
+        self, strategy_id: str, delta_amount: float, is_vault_sweep: bool,
+        producer: str, sequence: int, timestamp: float,
+    ) -> bool:
+        try:
+            strategy_id = _require_text(strategy_id, "strategy_id")
+            delta_amount = _require_finite(delta_amount, "delta_amount")
+            if not isinstance(is_vault_sweep, bool):
+                raise ValueError("is_vault_sweep must be a boolean")
+            if self.unverified_capital_history:
+                raise ValueError("legacy capital history requires explicit reconciliation")
+            producer = _require_cashflow_producer(producer)
+            sequence = _require_cashflow_sequence(sequence)
+            timestamp = _require_finite(timestamp, "timestamp")
+            previous = self.capital_flow_streams.get(producer)
+            if previous is None:
+                if len(self.capital_flow_streams) >= 128:
+                    raise ValueError("capital flow producer limit reached")
+                if sequence != 1:
+                    raise ValueError("capital flow sequence must start at 1")
+            elif sequence == previous["sequence"]:
+                if (strategy_id, delta_amount, is_vault_sweep) != (
+                    previous["strategy_id"], previous["delta_amount"], previous["is_vault_sweep"]
+                ):
+                    raise ValueError("capital flow sequence conflicts with the latest event")
+                return False
+            elif sequence != previous["sequence"] + 1:
+                raise ValueError("capital flow sequence is old or has a gap")
+            if self.clock_high_water is not None and timestamp < self.clock_high_water:
+                raise ValueError("capital flow timestamp moved backwards")
+            self._record_capital_flow(strategy_id, delta_amount, is_vault_sweep)
+        except ValueError as exc:
+            self._fail_closed(f"Invalid capital flow: {exc}", "INVALID_CAPITAL_FLOW")
+        self.capital_flow_streams[producer] = {
+            "sequence": sequence, "strategy_id": strategy_id,
+            "delta_amount": delta_amount, "is_vault_sweep": is_vault_sweep,
+        }
+        self.clock_high_water = timestamp
+        self.recon_mismatch = True
+        return True
 
     def request_config_update(self, new_cfg: RiskConfig, now: float) -> str:
         """Ulysses Timelock: tightening applies immediately; loosening waits config_timelock_sec."""
@@ -576,10 +655,12 @@ class RiskCore:
         positions: List[Position],
         asset_daily_returns: Optional[Dict[str, float]] = None,
         sleeve_unrealized_pnl: Optional[Dict[str, float]] = None,
-        market_stress_mult: float = 1.0,
+        market_stress_mult: Any = _RETAIN_MARKET_STRESS,
     ) -> None:
         """Ingest confirmed account state & market returns (renews Dead-Man's Lease)."""
         try:
+            if market_stress_mult is _RETAIN_MARKET_STRESS:
+                market_stress_mult = self.market_stress_mult
             timestamp = _require_finite(timestamp, "timestamp")
             confirmed_total_equity = _require_finite(confirmed_total_equity, "confirmed_total_equity")
             if confirmed_total_equity < 0.0:
@@ -1397,7 +1478,7 @@ class RiskCore:
     def dump_state(self) -> str:
         """Serialize core state to JSON (anti-amnesia across restarts; forces fresh snapshot on load)."""
         payload: Dict[str, Any] = {
-            "schema_version": 7,
+            "schema_version": 8,
             "cfg": asdict(self.cfg),
             "sleeves": {k: asdict(v) for k, v in self.sleeves.items()},
             "vols": {k: asdict(v) for k, v in self.vols.items()},
@@ -1415,6 +1496,8 @@ class RiskCore:
             "cashflow_streams": self.cashflow_streams,
             "close_streams": self.close_streams,
             "unverified_close_history": self.unverified_close_history,
+            "capital_flow_streams": self.capital_flow_streams,
+            "unverified_capital_history": self.unverified_capital_history,
         }
         return json.dumps(payload, allow_nan=False)
 
@@ -1430,13 +1513,19 @@ class RiskCore:
             raise ValueError(f"state is not valid JSON: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError("state root must be a JSON object")
+        if "schema_version" not in data and (
+            "capital_flow_streams" in data or "unverified_capital_history" in data
+        ):
+            raise ValueError("state schema_version is required for capital history")
         schema_version = data.get("schema_version", 1)
         if (
             isinstance(schema_version, bool)
             or not isinstance(schema_version, int)
-            or schema_version not in (1, 2, 3, 4, 5, 6, 7)
+            or schema_version not in (1, 2, 3, 4, 5, 6, 7, 8)
         ):
-            raise ValueError("state.schema_version must be 1, 2, 3, 4, 5, 6, or 7")
+            raise ValueError("state.schema_version must be 1, 2, 3, 4, 5, 6, 7, or 8")
+        if schema_version >= 8:
+            _require_state_fields(data, _STATE_V8_FIELDS, "state")
         for key in ("cfg", "sleeves", "vols"):
             if not isinstance(data.get(key), dict):
                 raise ValueError(f"state.{key} must be a JSON object")
@@ -1459,19 +1548,30 @@ class RiskCore:
             raise ValueError("state.unverified_close_history must be a boolean")
         if unverified_close_history and not fault_halted:
             raise ValueError("unverified close history requires a fault halt")
+        unverified_capital_history = data.get("unverified_capital_history") if schema_version >= 8 else False
+        if not isinstance(unverified_capital_history, bool):
+            raise ValueError("state.unverified_capital_history must be a boolean")
+        if unverified_capital_history and not fault_halted:
+            raise ValueError("unverified capital history requires a fault halt")
         pending_cfg = data.get("pending_cfg")
         if pending_cfg is not None:
             if not isinstance(pending_cfg, dict):
                 raise ValueError("state.pending_cfg must be a JSON object or null")
+            if schema_version >= 8:
+                _require_state_dataclass(pending_cfg, RiskConfig, "state.pending_cfg")
             _require_finite(data.get("pending_cfg_activates_at"), "pending_cfg_activates_at")
 
         try:
+            if schema_version >= 8:
+                _require_state_dataclass(data["cfg"], RiskConfig, "state.cfg")
             core = cls(RiskConfig(**data["cfg"]))
             sleeves: Dict[str, SleeveState] = {}
             for strategy_id, raw_sleeve in data["sleeves"].items():
                 _require_text(strategy_id, "state sleeve key")
                 if not isinstance(raw_sleeve, dict):
                     raise ValueError("state sleeve entries must be JSON objects")
+                if schema_version >= 8:
+                    _require_state_dataclass(raw_sleeve, SleeveState, "state sleeve")
                 if schema_version >= 3 and not {
                     "cumulative_realized_pnl", "insolvency_unresolved"
                 }.issubset(raw_sleeve):
@@ -1518,6 +1618,8 @@ class RiskCore:
                 canonical_asset = _canonical_asset(asset)
                 if not isinstance(raw_vol, dict):
                     raise ValueError("state volatility entries must be JSON objects")
+                if schema_version >= 8:
+                    _require_state_dataclass(raw_vol, VolState, "state volatility")
                 vol = VolState(**raw_vol)
                 _require_finite(vol.sigma_fast, "vol.sigma_fast")
                 _require_finite(vol.sigma_slow, "vol.sigma_slow")
@@ -1549,6 +1651,26 @@ class RiskCore:
                     "sequence": sequence, "strategy_id": strategy_id,
                     "realized_pnl": realized_pnl,
                 }
+            raw_capital_streams = data.get("capital_flow_streams") if schema_version >= 8 else {}
+            if not isinstance(raw_capital_streams, dict) or len(raw_capital_streams) > 128:
+                raise ValueError("state.capital_flow_streams must be an object with at most 128 producers")
+            for raw_producer, raw_stream in raw_capital_streams.items():
+                producer = _require_cashflow_producer(raw_producer)
+                if not isinstance(raw_stream, dict) or set(raw_stream) != {
+                    "sequence", "strategy_id", "delta_amount", "is_vault_sweep"
+                }:
+                    raise ValueError("state capital flow stream has an invalid structure")
+                sequence = _require_cashflow_sequence(raw_stream["sequence"])
+                strategy_id = _require_text(raw_stream["strategy_id"], "capital flow strategy_id")
+                if strategy_id not in sleeves:
+                    raise ValueError("state capital flow stream references an unknown sleeve")
+                delta_amount = _require_finite(raw_stream["delta_amount"], "capital flow delta_amount")
+                if not isinstance(raw_stream["is_vault_sweep"], bool):
+                    raise ValueError("state capital flow is_vault_sweep must be a boolean")
+                core.capital_flow_streams[producer] = {
+                    "sequence": sequence, "strategy_id": strategy_id,
+                    "delta_amount": delta_amount, "is_vault_sweep": raw_stream["is_vault_sweep"],
+                }
             raw_close_streams = data.get("close_streams") if schema_version >= 7 else {}
             if not isinstance(raw_close_streams, dict) or len(raw_close_streams) > 128:
                 raise ValueError("state.close_streams must be an object with at most 128 producers")
@@ -1577,6 +1699,8 @@ class RiskCore:
             for raw_position in raw_positions:
                 if not isinstance(raw_position, dict):
                     raise ValueError("state positions must be JSON objects")
+                if schema_version >= 8:
+                    _require_state_dataclass(raw_position, Position, "state position")
                 position_data = dict(raw_position)
                 roots = position_data.get("risk_roots", ())
                 if not isinstance(roots, (list, tuple)):
@@ -1618,6 +1742,8 @@ class RiskCore:
                 _require_text(order_id, "state in_flight key")
                 if not isinstance(raw_position, dict):
                     raise ValueError("state in_flight entries must be JSON objects")
+                if schema_version >= 8:
+                    _require_state_dataclass(raw_position, Position, "state in_flight")
                 position_data = dict(raw_position)
                 roots = position_data.get("risk_roots", ())
                 if not isinstance(roots, (list, tuple)):
@@ -1629,7 +1755,10 @@ class RiskCore:
                     raise ValueError("state in_flight notional must be positive")
                 in_flight[order_id] = position
             core.in_flight = in_flight
-            market_stress_mult = data.get("market_stress_mult", 1.0)
+            market_stress_mult = (
+                data.get("market_stress_mult") if schema_version >= 8
+                else data.get("market_stress_mult", 1.0)
+            )
             market_stress_mult = _require_finite(
                 market_stress_mult, "state.market_stress_mult"
             )
@@ -1647,12 +1776,16 @@ class RiskCore:
             core.fault_reason = fault_reason
             core.unverified_legacy_equity = unverified_legacy_equity
             core.unverified_close_history = unverified_close_history
+            core.unverified_capital_history = unverified_capital_history
             if schema_version < 4 and sleeves:
                 core.unverified_legacy_equity = True
                 core.mark_fault("UNVERIFIED_LEGACY_EQUITY")
             if schema_version < 7 and sleeves:
                 core.unverified_close_history = True
                 core.mark_fault("UNVERIFIED_LEGACY_CLOSE_HISTORY")
+            if schema_version < 8 and sleeves:
+                core.unverified_capital_history = True
+                core.mark_fault("UNVERIFIED_LEGACY_CAPITAL_HISTORY")
             clock_high_water = data.get("clock_high_water")
             if clock_high_water is not None:
                 core.clock_high_water = _require_finite(clock_high_water, "clock_high_water")

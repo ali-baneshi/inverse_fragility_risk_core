@@ -62,6 +62,12 @@ def _expect_value_error(fn, *args, **kwargs) -> None:
     raise AssertionError(f"{getattr(fn, '__name__', fn)} accepted invalid input")
 
 
+def _fixture_capital(core, strategy_id, amount, is_vault_sweep=False):
+    sequence = core.capital_flow_streams.get("fuzzer", {}).get("sequence", 0) + 1
+    return core.record_capital_flow(strategy_id, amount, is_vault_sweep, "fuzzer", sequence,
+                                    core.clock_high_water or 0.0)
+
+
 def _check_ulysses_all_fields() -> None:
     """Every RiskConfig field must timelock on loosening and apply on tightening."""
     for field, candidates in FIELD_CANDIDATES.items():
@@ -414,7 +420,7 @@ class _Fuzzer:
         if rng.random() < 0.5:
             delta = rng.uniform(10.0, 200.0)
             before = sleeve.equity
-            self.core.record_capital_flow(sid, delta)
+            _fixture_capital(self.core, sid, delta)
             assert abs(self.core.sleeves[sid].equity - (before + delta)) < 1e-9
             self.counts["deposit"] += 1
         else:
@@ -423,13 +429,21 @@ class _Fuzzer:
                 sweep = min(sleeve.equity * 0.02, 100.0)
             if sweep <= 0.0:
                 return
-            self.core.record_capital_flow(sid, -sweep, is_vault_sweep=True)
+            _fixture_capital(self.core, sid, -sweep, is_vault_sweep=True)
             self.counts["vault_sweep"] += 1
-        _expect_value_error(self.core.record_capital_flow, "unknown_sleeve", 10.0)
-        _expect_value_error(self.core.record_capital_flow, sid, float("nan"))
-        _expect_value_error(
-            self.core.record_capital_flow, sid, -(self.core.sleeves[sid].equity + 1.0)
-        )
+        original = self.core.snapshot_runtime_state()
+        for strategy_id, amount in (
+            ("unknown_sleeve", 10.0),
+            (sid, float("nan")),
+            (sid, -(self.core.sleeves[sid].equity + 1.0)),
+        ):
+            candidate = RiskCore()
+            candidate.restore_runtime_state(original)
+            _expect_value_error(_fixture_capital, candidate, strategy_id, amount)
+            expected = dict(original)
+            expected.update(fault_halted=True, fault_reason="INVALID_CAPITAL_FLOW", recon_mismatch=True)
+            assert candidate.snapshot_runtime_state() == expected
+            assert self.core.snapshot_runtime_state() == original
         self.counts["capital_flow"] += 1
 
     def _restart(self) -> None:
@@ -636,6 +650,8 @@ class _Fuzzer:
                 self._config()
             elif op < 0.74:
                 self._capital_flow()
+                if rng.random() < 0.5:
+                    self._snapshot()
             elif op < 0.77:
                 self._restart()
             elif op < 0.82:

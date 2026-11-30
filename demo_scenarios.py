@@ -124,7 +124,7 @@ def run_demos() -> None:
                    close_producer="demo", close_sequence=19, execution_id="synthetic-19")
     sweep_amt = reborn.suggest_vault_sweep("trend_A", sweep_ratio=0.50, trigger_pct=0.10)
     assert sweep_amt > 500.0
-    reborn.record_capital_flow("trend_A", -sweep_amt, is_vault_sweep=True)
+    reborn.record_capital_flow("trend_A", -sweep_amt, True, "demo", 1, now2 + 90005)
     reborn.on_snapshot(now2 + 90010, reborn.total_equity, [], {"BTC": 0.04})
     assert reborn.recon_mismatch is False and reborn.sleeves["trend_A"].in_canary is False
     print(f"[11] One-Way Vault Sweep       -> swept=${sweep_amt:.2f} to Cold Vault | recon_ok={not reborn.recon_mismatch}, canary={reborn.sleeves['trend_A'].in_canary}")

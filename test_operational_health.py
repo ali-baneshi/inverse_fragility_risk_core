@@ -70,6 +70,66 @@ class OperationalHealthTests(unittest.TestCase):
         self.assertFalse(health["risk_gate_ready"])
         json.dumps(health, allow_nan=False)
 
+    def test_missing_positions_faults_without_erasing_exposure_across_restart(self):
+        position = {
+            "strategy_id": "A", "asset": "BTC", "venue": "venue",
+            "collateral": "USDC", "side": "long", "notional": 3000.0,
+        }
+        self.register_and_snapshot([position])
+        intent = {
+            "strategy_id": "A", "asset": "BTC", "venue": "venue",
+            "collateral": "USDC", "side": "long", "desired_notional": 3000.0,
+        }
+        self.assertEqual(self.engine.handle("/evaluate", {"intent": intent}, now=1000.5)[1]["reason"],
+                         "STRUCTURAL_BULKHEAD_FULL")
+        code, response = self.engine.handle("/snapshot", {"total_equity": 10000.0}, now=1001.0)
+        self.assertEqual(code, 400)
+        self.assertIn("positions is required", response["error"])
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(len(self.engine.core.positions), 1)
+        self.assertEqual(self.engine.core.positions[0].notional, 3000.0)
+        self.assertEqual(self.engine.core.last_snapshot_ts, 1000.0)
+        self.assertEqual(self.engine.handle("/evaluate", {"intent": intent}, now=1002.0)[1]["reason"],
+                         "FAULT_HALT_OPERATOR_RESET_REQUIRED")
+        self.engine.close()
+        with SidecarEngine(self.state, self.audit, clock=lambda: 1002.0) as restarted:
+            self.assertTrue(restarted.core.fault_halted)
+            self.assertEqual(len(restarted.core.positions), 1)
+            self.assertEqual(restarted.core.positions[0].notional, 3000.0)
+            self.assertEqual(restarted.handle("/snapshot", {
+                "total_equity": 10000.0, "positions": [position],
+                "sleeve_unrealized_pnl": {"A": 0.0},
+            }, now=1003.0)[0], 200)
+            self.assertEqual(restarted.handle("/evaluate", {"intent": intent}, now=1004.0)[1]["reason"],
+                             "FAULT_HALT_OPERATOR_RESET_REQUIRED")
+            self.assertEqual(restarted.handle("/snapshot", {
+                "total_equity": 10000.0, "positions": [],
+            }, now=1005.0)[0], 200)
+            self.assertEqual(restarted.core.positions, [])
+            self.assertTrue(restarted.core.fault_halted)
+        report = analyze_audit_log(self.audit)
+        self.assertTrue(report.chain_valid)
+        self.assertEqual(report.fault_halts, 1)
+        self.assertEqual(report.rejected_events, 1)
+
+    def test_snapshot_omission_retains_stress_and_explicit_one_resets_it(self):
+        self.register_and_snapshot()
+        for timestamp, payload, expected in (
+            (1001.0, {"market_stress_mult": 2.0}, 2.0),
+            (1002.0, {}, 2.0),
+            (1003.0, {"market_stress_mult": 1.0}, 1.0),
+        ):
+            code, response = self.engine.handle("/snapshot", {
+                "total_equity": 10000.0, "positions": [], **payload,
+            }, now=timestamp)
+            self.assertEqual(code, 200, response)
+            self.assertEqual(self.engine.core.market_stress_mult, expected)
+        self.assertEqual(self.engine.handle("/snapshot", {
+            "total_equity": 10000.0, "positions": [], "market_stress_mult": None,
+        }, now=1004.0)[0], 400)
+        self.assertTrue(self.engine.core.fault_halted)
+        self.assertEqual(self.engine.core.market_stress_mult, 1.0)
+
     def test_insolvency_is_visible_in_health_and_forensics_once(self):
         positions = [
             {"strategy_id": "A", "asset": asset, "venue": "venue", "collateral": "USDC",
@@ -144,6 +204,7 @@ class OperationalHealthTests(unittest.TestCase):
         }, now=1001.0)[0], 200)
         self.assertEqual(self.engine.handle("/capital_flow", {
             "strategy_id": "A", "delta_amount": -2000.0,
+            "capital_flow_producer": "test", "capital_flow_sequence": 1,
         }, now=1002.0)[0], 200)
         self.assertEqual(self.engine.handle("/health", {}, now=1002.0)[1]["status"], "halted")
         self.assertEqual(analyze_audit_log(self.audit).fault_halts, 1)

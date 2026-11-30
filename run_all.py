@@ -42,7 +42,8 @@ def _check_sidecar_hash_chain() -> None:
         _, h = eng.handle("/health", {})
         sweep = h["suggested_vault_sweeps"]["A"]
         assert sweep > 0
-        eng.handle("/capital_flow", {"strategy_id": "A", "delta_amount": -sweep, "is_vault_sweep": True})
+        assert eng.handle("/capital_flow", {"strategy_id": "A", "delta_amount": -sweep, "is_vault_sweep": True,
+                                            "capital_flow_producer": "run-all", "capital_flow_sequence": 1})[0] == 200
         rep_ok = analyze_audit_log(audit_p)
         assert rep_ok.chain_valid is True
 
@@ -58,7 +59,7 @@ def _check_sidecar_hash_chain() -> None:
 def main() -> None:
     py = sys.executable
     _run_script([py, "demo_scenarios.py"], "12 Hardened Production Scenarios")
-    _run_script([py, "-m", "unittest", "test_adapter_order_failures", "test_trade_realized_pnl", "test_filled_notional", "test_cashflow_replay", "test_close_replay", "test_cli_init_safety", "test_sidecar_ownership", "test_sidecar_io_integrity", "test_volatility_identity", "test_production_core", "test_economic_accounting", "test_leg_accounting", "test_operational_health", "test_paper_tick_accounting", "test_paper_freshness", "test_paper_feed_health", "test_paper_funding_guard", "test_paper_close_outcome", "test_paper_rate_limit", "test_paper_client_lifecycle", "test_paper_candle_integrity", "test_paper_memory", "test_paper_size_precision", "test_reference_bot_lifecycle", "test_documentation_contract", "test_verification_runner", "test_pipeline_replay"], "Adapter, Accounting and CLI Checks")
+    _run_script([py, "-m", "unittest", "test_adapter_order_failures", "test_trade_realized_pnl", "test_filled_notional", "test_cashflow_replay", "test_close_replay", "test_capital_flow_replay", "test_cli_init_safety", "test_sidecar_ownership", "test_sidecar_io_integrity", "test_sidecar_loopback", "test_volatility_identity", "test_risk_root_validation", "test_production_core", "test_economic_accounting", "test_leg_accounting", "test_operational_health", "test_paper_tick_accounting", "test_paper_freshness", "test_paper_feed_health", "test_paper_funding_guard", "test_paper_close_outcome", "test_paper_rate_limit", "test_paper_client_lifecycle", "test_paper_candle_integrity", "test_paper_book_integrity", "test_paper_memory", "test_paper_size_precision", "test_reference_bot_lifecycle", "test_documentation_contract", "test_verification_runner", "test_pipeline_replay"], "Adapter, Accounting and CLI Checks")
     _run_script([py, "test_invariants.py"], "6,000-Step Adversarial Fuzzer")
     _run_script([py, "test_hardening.py"], "Core Hardening Regressions")
     _run_script([py, "test_fault_injection.py"], "Fault-Injection Stress Drill")

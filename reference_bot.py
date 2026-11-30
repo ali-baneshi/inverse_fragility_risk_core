@@ -364,6 +364,9 @@ def run_reference_bot(*, audit_out: Path | None = None) -> SidecarEngine:
                             {
                                 "strategy_id": sid, "delta_amount": -sweep_amt,
                                 "is_vault_sweep": True,
+                                "capital_flow_producer": sid, "capital_flow_sequence": (
+                                    engine.core.capital_flow_streams.get(sid, {}).get("sequence", 0) + 1
+                                ),
                             },
                             now=now + 9,
                         )

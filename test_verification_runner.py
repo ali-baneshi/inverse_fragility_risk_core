@@ -4,11 +4,27 @@ import contextlib
 import io
 import sys
 import unittest
+from unittest.mock import patch
 
-from run_all import _run_script
+from run_all import _run_script, main
 
 
 class VerificationRunnerTests(unittest.TestCase):
+    def test_runner_includes_feed_and_http_boundary_regressions(self):
+        with patch("run_all._run_script") as run_script, patch(
+            "run_all._check_sidecar_hash_chain"
+        ), contextlib.redirect_stdout(io.StringIO()):
+            main()
+        unittest_commands = [
+            call.args[0] for call in run_script.call_args_list
+            if call.args[0][1:3] == ["-m", "unittest"]
+        ]
+        self.assertEqual(len(unittest_commands), 1)
+        self.assertIn("test_paper_book_integrity", unittest_commands[0])
+        self.assertIn("test_sidecar_loopback", unittest_commands[0])
+        self.assertIn("test_risk_root_validation", unittest_commands[0])
+        self.assertIn("test_capital_flow_replay", unittest_commands[0])
+
     def test_successful_subprocess_stderr_is_visible(self):
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):

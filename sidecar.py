@@ -36,6 +36,7 @@ POST_ROUTES = {
     "/register_sleeve",
     "/register_close_producer",
     "/confirm_close_history",
+    "/confirm_capital_history",
     "/capital_flow",
     "/config",
     "/seed_returns",
@@ -49,6 +50,7 @@ OPERATOR_ROUTES = {
     "/register_sleeve",
     "/register_close_producer",
     "/confirm_close_history",
+    "/confirm_capital_history",
     "/start_canary",
 }
 TRADER_ROUTES = {
@@ -374,7 +376,7 @@ class SidecarEngine:
             return self._reject(
                 event,
                 {"error": error},
-                fail_closed=route in ("/snapshot", "/fill"),
+                fail_closed=route in ("/snapshot", "/fill", "/capital_flow"),
             )
 
     def mark_fault(
@@ -431,15 +433,20 @@ class SidecarEngine:
                     "error": "integrity halt",
                     "reason": self.startup_integrity_halt,
                 }
-            if now is None:
-                now = self.clock()
-            if isinstance(now, bool):
-                return 400, {"error": "invalid server clock"}
             try:
+                if now is None:
+                    now = self.clock()
+                if isinstance(now, bool):
+                    raise ValueError("invalid server clock")
                 now = float(now)
                 if not math.isfinite(now):
                     raise ValueError("server clock must be finite")
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError, OSError):
+                if route in ("/snapshot", "/fill", "/capital_flow"):
+                    return self._reject(
+                        route[1:] + "_rejected", {"error": "invalid server clock"},
+                        fail_closed=True,
+                    )
                 return 400, {"error": "invalid server clock"}
             return self._handle_locked(route, body, now)
 
@@ -509,21 +516,29 @@ class SidecarEngine:
                     if not isinstance(is_sweep, bool):
                         raise ValueError("is_vault_sweep must be a boolean")
                     pre_state = self.core.snapshot_runtime_state()
-                    self.core.record_capital_flow(sid, delta, is_vault_sweep=is_sweep)
+                    applied = self.core.record_capital_flow(
+                        sid, delta, is_sweep, body["capital_flow_producer"],
+                        body["capital_flow_sequence"], now,
+                    )
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         "capital_flow_rejected",
-                        {"strategy_id": body.get("strategy_id"), "error": str(exc)},
+                        {"strategy_id": body.get("strategy_id"), "error": str(exc),
+                         "capital_flow_producer": body.get("capital_flow_producer"),
+                         "capital_flow_sequence": body.get("capital_flow_sequence")},
+                        fail_closed=True,
                         pre_state=pre_state,
                     )
                 code, error = self._commit(
                     pre_state,
-                    "capital_flow",
-                    {"strategy_id": sid, "delta_amount": delta, "is_vault_sweep": is_sweep},
+                    "capital_flow" if applied else "capital_flow_duplicate",
+                    {"strategy_id": sid, "delta_amount": delta, "is_vault_sweep": is_sweep,
+                     "capital_flow_producer": body["capital_flow_producer"],
+                     "capital_flow_sequence": body["capital_flow_sequence"]},
                 )
                 if code != 200:
                     return code, error
-                return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
+                return 200, {"ok": True, "duplicate": not applied, "sleeve": asdict(self.core.sleeves[sid])}
 
             if route == "/register_sleeve":
                 pre_state = None
@@ -545,14 +560,16 @@ class SidecarEngine:
                     return code, error
                 return 200, {"ok": True, "sleeve": asdict(self.core.sleeves[sid])}
 
-            if route in ("/register_close_producer", "/confirm_close_history"):
+            if route in ("/register_close_producer", "/confirm_close_history", "/confirm_capital_history"):
                 pre_state = self.core.snapshot_runtime_state()
                 try:
                     reason = body["reason"]
                     if route == "/register_close_producer":
                         self.core.register_close_producer(body["producer"], reason)
-                    else:
+                    elif route == "/confirm_close_history":
                         self.core.confirm_close_history(reason, now)
+                    else:
+                        self.core.confirm_capital_history(reason, now)
                 except (KeyError, TypeError, ValueError) as exc:
                     return self._reject(
                         route[1:] + "_rejected", {"error": str(exc)}, pre_state=pre_state
@@ -596,8 +613,11 @@ class SidecarEngine:
 
             if route == "/snapshot":
                 pre_state = None
+                raw_positions = None
                 try:
-                    raw_positions = body.get("positions", [])
+                    if "positions" not in body:
+                        raise ValueError("positions is required; use an empty list to report flat")
+                    raw_positions = body["positions"]
                     if not isinstance(raw_positions, list):
                         raise ValueError("positions must be a list")
                     positions = []
@@ -617,7 +637,7 @@ class SidecarEngine:
                         positions=positions,
                         asset_daily_returns=body.get("asset_daily_returns"),
                         sleeve_unrealized_pnl=body.get("sleeve_unrealized_pnl"),
-                        market_stress_mult=body.get("market_stress_mult", 1.0),
+                        market_stress_mult=body.get("market_stress_mult", self.core.market_stress_mult),
                     )
                 except (AttributeError, KeyError, TypeError, ValueError) as exc:
                     return self._reject(

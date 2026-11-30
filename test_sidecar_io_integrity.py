@@ -41,6 +41,60 @@ class SidecarIOIntegrityTests(unittest.TestCase):
             "cashflow_producer": "funding", "cashflow_sequence": 1,
         }
 
+    def test_invalid_accounting_clocks_fault_and_survive_restart(self):
+        intent = {"strategy_id": "A", "asset": "BTC", "venue": "venue",
+                  "collateral": "USDC", "side": "long", "desired_notional": 100.0}
+        for route in ("/snapshot", "/fill", "/capital_flow"):
+            for invalid_clock in (True, float("nan"), float("inf"), 10**400, OSError, OverflowError):
+                with self.subTest(route=route, invalid_clock=str(invalid_clock)):
+                    with tempfile.TemporaryDirectory() as temporary:
+                        state, audit = Path(temporary) / "state", Path(temporary) / "audit"
+                        with SidecarEngine(state, audit, clock=lambda: 1000.0) as engine:
+                            self.assertEqual(engine.handle("/register_sleeve", {
+                                "strategy_id": "A", "equity": 10000.0,
+                            }, now=1000.0)[0], 200)
+                            self.assertEqual(engine.handle("/snapshot", {
+                                "total_equity": 10000.0, "positions": [],
+                            }, now=1000.0)[0], 200)
+                            if isinstance(invalid_clock, type):
+                                clock_values = iter([invalid_clock("clock failed"), 1000.0])
+
+                                def transient_clock():
+                                    value = next(clock_values)
+                                    if isinstance(value, Exception):
+                                        raise value
+                                    return value
+
+                                engine.clock = transient_clock
+                                code, response = engine.handle(route, {})
+                                engine.clock = lambda: 1001.0
+                            else:
+                                code, response = engine.handle(route, {}, now=invalid_clock)
+                            self.assertEqual(code, 400, response)
+                            self.assertTrue(engine.core.fault_halted)
+                            self.assertEqual(engine.handle("/evaluate", {"intent": intent}, now=1001.0)[1]["reason"],
+                                             "FAULT_HALT_OPERATOR_RESET_REQUIRED")
+                        with SidecarEngine(state, audit, clock=lambda: 1002.0) as restarted:
+                            self.assertTrue(restarted.core.fault_halted)
+                            self.assertEqual(restarted.handle("/snapshot", {
+                                "total_equity": 10000.0, "positions": [],
+                            }, now=1002.0)[0], 200)
+                            self.assertEqual(restarted.handle("/evaluate", {"intent": intent}, now=1003.0)[1]["reason"],
+                                             "FAULT_HALT_OPERATOR_RESET_REQUIRED")
+                        records = [json.loads(line) for line in audit.read_text().splitlines()]
+                        self.assertEqual(sum(record["event"] == route[1:] + "_rejected" for record in records), 1)
+                        self.assertTrue(analyze_audit_log(audit).chain_valid)
+
+    def test_persistent_clock_failure_latches_integrity_when_audit_cannot_timestamp(self):
+        def failed_clock():
+            raise OSError("clock failed")
+
+        self.engine.clock = failed_clock
+        code, payload = self.engine.handle("/snapshot", {})
+        self.assertEqual(code, 500, payload)
+        self.assertEqual(self.engine.startup_integrity_halt, "RUNTIME_IO_FAILURE")
+        self.assertTrue(self.engine.core.fault_halted)
+
     def assert_integrity_halt_blocks_mutations(self):
         code, health = self.engine.handle("/health", {}, now=1004.0)
         self.assertEqual(code, 200)

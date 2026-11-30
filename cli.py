@@ -189,7 +189,9 @@ def cmd_eval(args: argparse.Namespace) -> None:
         snapshot_payload = _strict_json_loads(args.snapshot, "snapshot")
         if not isinstance(snapshot_payload, dict):
             raise ValueError("snapshot must be a JSON object")
-        raw_positions = snapshot_payload.get("positions", [])
+        if "positions" not in snapshot_payload:
+            raise ValueError("snapshot.positions is required; use an empty list to report flat")
+        raw_positions = snapshot_payload["positions"]
         if not isinstance(raw_positions, list):
             raise ValueError("snapshot.positions must be a list")
         parsed_positions = []
@@ -227,7 +229,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
                     positions=parsed_positions,
                     asset_daily_returns=snapshot_payload.get("asset_daily_returns"),
                     sleeve_unrealized_pnl=snapshot_payload.get("sleeve_unrealized_pnl"),
-                    market_stress_mult=snapshot_payload.get("market_stress_mult", 1.0),
+                    market_stress_mult=snapshot_payload.get("market_stress_mult", core.market_stress_mult),
                 )
             except ValueError:
                 # A rejected snapshot may have flipped recon_mismatch / fault_halted

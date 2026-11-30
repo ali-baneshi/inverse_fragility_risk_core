@@ -10,10 +10,9 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
 
 ## Architecture Overview
 
-- `xray.py` analyzes historical return assumptions and derives a modeled `RiskConfig`.
-- `risk_core.py` gates intents using modeled price-survival and structural-concentration limits, reservations, a telemetry lease and virtual sleeves. A valid `reduce_only` intent bypasses ordinary risk gates but does not guarantee exchange execution. Structural buckets include explicit `risk_roots`; each asset also belongs to its canonical `root:ASSET` bucket.
-- `sidecar.py` serializes requests and records a SHA-256 audit chain bound to checkpoint contents; `forensics.py` checks that evidence. The unkeyed, unanchored chain cannot authenticate writers or detect coordinated replacement or rollback.
-- `adapter_example.py` illustrates an integration, and `hyperliquid_paper.py` simulates fills from public market data. The Solidity contract is a conceptual, unaudited blueprint, not a production deployment.
+- `xray.py` derives a modeled `RiskConfig`; `risk_core.py` gates intents using modeled risk, reservations, a telemetry lease and virtual sleeves. Valid `reduce_only` intents bypass ordinary risk gates but do not guarantee execution. Structural buckets include explicit `risk_roots` and canonical `root:ASSET` buckets.
+- `sidecar.py` serializes requests and binds a SHA-256 audit chain to checkpoints; `forensics.py` checks evidence. The unkeyed, unanchored chain cannot authenticate writers or detect coordinated replacement or rollback.
+- `adapter_example.py` illustrates integration; `hyperliquid_paper.py` simulates fills. The Solidity contract is a conceptual, unaudited blueprint.
 
 These components cannot independently verify venue positions or fills, transfer custody, guarantee solvency, or atomically recover the paper broker with the core. See the architecture, exact configuration and operational limitations in `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md` and `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
@@ -25,7 +24,7 @@ These components cannot independently verify venue positions or fills, transfer 
 ```bash
 python3 run_all.py
 ```
-Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 6,000-step adversarial invariant fuzzer (populated long/short books, look-through roots, stress multipliers, capital flows, every timelock field, and clock attacks), focused core hardening regressions, the deterministic fault-injection drill, Pre-Flight X-Ray diagnostics, CLI X-Ray, the 1-year Dual-Sleeve Reference Bot, Sidecar `SHA-256` tamper-detection tests, and the offline Path A real-data research harness.
+Runs the deterministic scenario, adapter, invariant, fault-injection, CLI, research, forensics, and focused regression suites; see `run_all.py` for the current list. These checks do not establish production readiness.
 
 ### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
 ```bash
@@ -51,11 +50,11 @@ export RISK_OPERATOR_TOKEN="$(openssl rand -hex 32)"   # control plane
 export RISK_TRADER_TOKEN="$(openssl rand -hex 32)"     # trading adapter
 python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit.jsonl
 ```
-Exposes `GET /health` and `POST` routes `/register_sleeve`, `/register_close_producer`, `/confirm_close_history`, `/start_canary`, `/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/capital_flow`, `/config`, `/seed_returns`, and `/acknowledge_fault`. Wrong methods return `405`; unknown paths return `404`; authenticated malformed or oversized `/snapshot` and `/fill` requests can fault the core and generate rejection audit records; rejected requests do not apply their accounting payloads.
+The sidecar exposes `GET /health` and authenticated trading and operator routes, including `/acknowledge_fault`. See the operations guide for route schemas, roles, authentication failures, and migration procedures. Each engine holds advisory locks for its state and audit paths; do not delete their sibling `.lock` files while processes run or use hard-link aliases.
 
-Each sidecar holds exclusive advisory locks for its state and audit files. Competing sidecars and CLI state operations fail while either file is owned. Persistent sibling `.lock` files must not be removed while processes are running; use reliable shared `flock` semantics and avoid hard-link aliases. In-process users should close `SidecarEngine` or use it as a context manager.
+Capital flows require durable producer identity and sequence; a newly applied flow requires a reconciled snapshot before new risk. It cannot revoke already-approved orders: cancel and reconcile them and record actual fills. Pre-v8 state with sleeves additionally requires capital-history confirmation and separate fault acknowledgement. Only the latest identical event per producer is deduplicated; external identity and history are not independently verified.
 
-**Authentication & role separation.** With authentication enabled, every route, including `/health`, requires an `Authorization: Bearer <token>` header, compared in constant time (`hmac.compare_digest`). Two distinct tokens are mandatory: the **operator token** gates the control plane (`/config`, `/acknowledge_fault`, `/capital_flow`, `/register_sleeve`, `/register_close_producer`, `/confirm_close_history`, `/start_canary`) and the **trader token** gates the data plane (`/snapshot`, `/evaluate`, `/fill`, `/cancel`, `/seed_returns`); either token can read `/health`. Authentication is checked before the body is parsed. Tokens come from `--operator-token`/`--trader-token` or `RISK_OPERATOR_TOKEN`/`RISK_TRADER_TOKEN`. The server refuses unauthenticated binds except `127.0.0.1`, `::1`, and `localhost`; it binds `localhost` directly as `127.0.0.1`. Non-loopback binds produce a TLS/reverse-proxy warning. For throwaway local testing only, `--allow-insecure-local-dev` disables auth.
+**Authentication.** With authentication enabled, every route requires `Authorization: Bearer <token>`; distinct operator and trader tokens are mandatory. The operator token controls privileged operations. Token environment variables are shown above; the guide documents flags, roles and recovery. Non-loopback binds need authenticated TLS/mTLS; `--allow-insecure-local-dev` disables auth for disposable local testing only.
 
 ### 4. Example Exchange Adapter (`adapter_example.py`)
 This is an illustrative normalized interface, not a drop-in CCXT integration. Closing requires a registered producer and a durable, independently reconciled venue-execution-ID-to-sequence mapping; the demo uses an in-memory mapping that is not crash-safe. See `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
@@ -78,7 +77,7 @@ python3 pipeline_demo.py
 python3 research/fetch_public_data.py            # fetches and overwrites public snapshot files
 python3 research/strategy_research.py            # 5-stage study on the saved snapshot
 ```
-`research/` calls the checked-out `SidecarEngine` in-process, not over HTTP. Fetching overwrites the named snapshot files and the study replaces its named state and audit outputs; the optional `--clean` deletes additional matching files. Preserve needed evidence first. Default raw datasets are git-ignored; the compact, dated summary in `reports/path_a_summary.json` describes a historical run against an earlier core, not the present working tree. In that run, no trend candidate passed the in-sample gates and the carry candidate that passed produced zero holdout trades. `research/test_research.py` runs the harness twice on a deterministic synthetic fixture, so `run_all.py` stays offline with no committed data files.
+The study uses the checked-out sidecar in process. Fetching and research replace named outputs; `--clean` deletes additional matching files. Preserve evidence first. Default raw data is git-ignored. `reports/path_a_summary.json` is historical, not current; see `research/README.md` for methodology and limitations.
 
 ### 6. Live Public-Data Paper Session (Read-Only, No Keys)
 ```bash
@@ -86,21 +85,13 @@ python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir ar
 python3 forensics.py artifacts/paper_001/audit.jsonl
 ```
 Raw run files (`ticks.jsonl`, `audit.jsonl`, `state.json`, optional `execution.jsonl`, and any redirected console log) remain in the selected output directory. The shown `artifacts/` path is git-ignored; arbitrary selected paths may not be. The runner refuses existing reserved artifact names unless `--clean` deletes its prior raw artifacts; it cannot resume a run. The tracked `reports/live_paper_summary.json` is historical evidence, not an automatically updated report.
-`hyperliquid_paper.py` polls the public Hyperliquid `info` endpoint and passes simulated decisions through `SidecarEngine` and `RiskCore`. Simulated fills walk displayed depth on a later tick, round quantity down using polled `szDecimals`, and charge a configured taker fee; risk approval and execution use that same book with no additional latency. Exit slippage uses the original decision-mid reference across stale delays and partial-exit retries. The broker cash ledger is independent of the core, but is not atomically persisted with it. An exposed UTC-hour crossing halts with unresolved funding rather than booking an estimate; the CLI cannot enable estimated funding. Books with future, excessively old, backward, or frozen timestamps are rejected, subject to the local and venue clocks being trustworthy. A rejected feed at shutdown or an accepted-book gap of 60 seconds by default fails the session and attempts a sticky fault; the check cannot interrupt a blocked request. The CLI handles SIGINT/SIGTERM by attempting an orderly close, not by guaranteeing immediate or successful liquidation; see the runbook. Minimum order constraints, liquidation, and long-run resource bounds are not enforced. No private keys or real orders are used. The momentum probe exercises the plumbing, not a claimed edge; neither a short run nor a zero ledger gap demonstrates realistic execution or profitability.
+The runner polls public Hyperliquid data, gates simulated next-tick displayed-book fills through the sidecar, rounds size to the polled `szDecimals`, and charges taker fees. Approval and fill use the same book without additional latency; stale data is rejected, but blocking requests delay checks. Exposed UTC-hour funding boundaries halt strict mode rather than booking estimates. SIGINT/SIGTERM attempts a close but cannot guarantee one. Broker recovery, minimum order rules, liquidation, and bounded resources are not implemented. No real orders are placed; the probe and internally reconciled ledgers establish neither profitability nor execution realism. See the operations guide for exact assumptions, evidence, and failure boundaries.
 
 ---
 
 ## Documentation Suite
 
-Read the complete deep-dive documentation in `docs/` (English) and `MANIFESTO.md` (Persian):
-
-- [**01 — First Principles & Philosophy**](docs/01_FIRST_PRINCIPLES_AND_PHILOSOPHY.md) — Multiplicative growth, variance drag, Knightian uncertainty, endogenous risk, Statistical Fog, Lab Error, Smooth-Line Trap, Inverse Fragility, and the Numéraire Paradox.
-- [**02 — Architecture & Design Tradeoffs**](docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md) — Design constraints, formulas, safety boundaries, audit chains, and the on-chain blueprint.
-- [**03 — Empirical Experiments & Findings**](docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) — Monte Carlo results across the design studies, the Path A real-data study, and the live paper sessions, with an explicit label on which have executable code in this repository and which are historical design-study summaries.
-- [**04 — Research, Execution & DeFi Playbook**](docs/04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) — Forced-flow structural edges, dark-forest microstructure survival, 5-stage anti-self-deception research loop, and DeFi systemic risk checklist.
-- [**05 — API, CLI & Operations Guide**](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md) — Full module map, `RiskConfig` parameters, Python API, Sidecar HTTP schema, CLI commands, operational runbook, and boundaries.
-- [**Historical Live Public-API Audit**](LIVE_AUDIT_REPORT.md) — Index of dated BTC paper sessions through historical core `v0.2.4` and an immutable Git reference to the complete report; later runs are indexed in `docs/audit_runs/INDEX.md`.
-- [**MANIFESTO.md**](MANIFESTO.md) — Condensed first-principles manifesto in Persian.
+Read the current limitations and milestones in `docs/PRODUCTION_READINESS_PLAN.md`, the design and financial boundaries in `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, and exact interfaces and procedures in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`. The remaining `docs/` contain first principles, historical experiments and research notes. `LIVE_AUDIT_REPORT.md` indexes historical runs through core `v0.2.4`; later observations are indexed in `docs/audit_runs/INDEX.md`. `MANIFESTO.md` presents the principles in Persian.
 
 ---
 

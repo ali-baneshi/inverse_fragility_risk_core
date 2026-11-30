@@ -134,7 +134,8 @@ def drill_reconciliation_drift(tmp: str) -> None:
     assert engine.core.recon_mismatch is True, "a successful exit must not hide the ledger gap"
 
     engine.handle(
-        "/capital_flow", {"strategy_id": "A", "delta_amount": -500.0}, now=1004.0
+        "/capital_flow", {"strategy_id": "A", "delta_amount": -500.0,
+                          "capital_flow_producer": "drill", "capital_flow_sequence": 1}, now=1004.0
     )
     final_book = _book(1004.0, 100.0, 100.1, ((100.0, 100.0),), ((100.1, 100.0),))
     _snapshot(engine, broker, final_book, "BTC", "A", 1.0, 1.0, 1004.0)
@@ -428,7 +429,8 @@ def drill_forensics_chain(tmp: str) -> None:
         now=1000.0,
     )
     engine.handle(
-        "/capital_flow", {"strategy_id": "A", "delta_amount": -100.0, "is_vault_sweep": True}, now=1001.0
+        "/capital_flow", {"strategy_id": "A", "delta_amount": -100.0, "is_vault_sweep": True,
+                          "capital_flow_producer": "drill", "capital_flow_sequence": 1}, now=1001.0
     )
     audit_path = Path(tmp) / "audit.jsonl"
     report = analyze_audit_log(audit_path)

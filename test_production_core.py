@@ -4,6 +4,7 @@ import json
 import math
 import tempfile
 import unittest
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 
@@ -21,6 +22,97 @@ def _fixture_fill(core, *args, **kwargs):
 
 
 class FinancialBoundaryTests(unittest.TestCase):
+    def test_omitted_stress_retains_previous_and_invalid_stress_faults(self):
+        core = RiskCore()
+        core.register_sleeve("A", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [])
+        self.assertEqual(core.market_stress_mult, 1.0)
+        core.on_snapshot(1001.0, 10000.0, [], market_stress_mult=2.0)
+        restored = RiskCore.load_state(core.dump_state())
+        restored.on_snapshot(1002.0, 10000.0, [])
+        self.assertEqual(restored.market_stress_mult, 2.0)
+        unstressed = RiskCore.load_state(core.dump_state())
+        unstressed.on_snapshot(1002.0, 10000.0, [], market_stress_mult=1.0)
+        intent = TradeIntent("A", "BTC", "venue", "USDC", "long", 8000.0)
+        self.assertLess(restored.evaluate(intent, 1002.0).approved_notional,
+                        unstressed.evaluate(intent, 1002.0).approved_notional)
+        restored.on_snapshot(1003.0, 10000.0, [], market_stress_mult=1.0)
+        self.assertEqual(restored.market_stress_mult, 1.0)
+        for value in (None, float("nan"), float("inf"), True):
+            with self.subTest(value=value):
+                candidate = RiskCore.load_state(core.dump_state())
+                with self.assertRaises(ValueError):
+                    candidate.on_snapshot(1002.0, 10000.0, [], market_stress_mult=value)
+                self.assertEqual(candidate.market_stress_mult, 2.0)
+                self.assertTrue(candidate.fault_halted)
+
+    def test_modern_state_requires_stress_legacy_fallback_is_explicit(self):
+        core = RiskCore()
+        core.register_sleeve("A", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [], market_stress_mult=2.0)
+        state = json.loads(core.dump_state())
+        for value in (None, True, float("inf"), 0.5):
+            with self.subTest(value=value):
+                candidate = dict(state, market_stress_mult=value)
+                with self.assertRaises(ValueError):
+                    RiskCore.load_state(json.dumps(candidate))
+        del state["market_stress_mult"]
+        with self.assertRaises(ValueError):
+            RiskCore.load_state(json.dumps(state))
+        state["schema_version"] = 7
+        restored = RiskCore.load_state(json.dumps(state))
+        self.assertEqual(restored.market_stress_mult, 1.0)
+        self.assertTrue(restored.unverified_capital_history)
+        self.assertTrue(restored.fault_halted)
+
+    def test_v8_checkpoint_requires_every_emitted_top_level_and_nested_field(self):
+        core = RiskCore()
+        core.register_sleeve("A", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [
+            Position("A", "BTC", "venue", "USDC", "long", 100.0)
+        ], {"BTC": 0.04}, {"A": 0.0}, market_stress_mult=2.0)
+        decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1001.0)
+        self.assertIsNotNone(decision.order_id)
+        core.request_config_update(replace(core.cfg, max_s_struct=0.4), 1001.0)
+        state = json.loads(core.dump_state())
+        RiskCore.load_state(json.dumps(state))
+        for key in state:
+            with self.subTest(section="top-level", key=key):
+                candidate = deepcopy(state)
+                del candidate[key]
+                with self.assertRaises(ValueError):
+                    RiskCore.load_state(json.dumps(candidate))
+        paths = (("cfg",), ("pending_cfg",), ("sleeves", "A"), ("vols", "BTC"),
+                 ("positions", 0), ("in_flight", decision.order_id))
+        for path in paths:
+            section = state
+            for component in path:
+                section = section[component]
+            for key in section:
+                with self.subTest(section=path, key=key):
+                    candidate = deepcopy(state)
+                    target = candidate
+                    for component in path:
+                        target = target[component]
+                    del target[key]
+                    with self.assertRaises(ValueError):
+                        RiskCore.load_state(json.dumps(candidate))
+
+        empty = json.loads(RiskCore().dump_state())
+        self.assertIsNone(empty["confirmed_total_equity"])
+        self.assertIsNone(empty["pending_cfg"])
+        self.assertIsNone(empty["clock_high_water"])
+        self.assertIsNone(empty["fault_reason"])
+        RiskCore.load_state(json.dumps(empty))
+        for version in range(1, 8):
+            legacy = deepcopy(state)
+            legacy["schema_version"] = version
+            del legacy["cfg"]["max_s_struct"]
+            restored = RiskCore.load_state(json.dumps(legacy))
+            self.assertEqual(restored.cfg.max_s_struct, RiskConfig().max_s_struct)
+            self.assertTrue(restored.unverified_capital_history)
+            self.assertTrue(restored.fault_halted)
+
     def test_price_capacity_floating_roundoff_does_not_violate_floor(self):
         config = RiskConfig(vol_floor=0.07, min_s_price=11.0, max_s_struct=1.0)
         core = RiskCore(config)

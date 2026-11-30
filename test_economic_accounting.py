@@ -17,6 +17,12 @@ def _fixture_fill(core, *args, **kwargs):
     return core.on_fill(*args, **kwargs)
 
 
+def _fixture_capital(core, strategy_id, amount, is_vault_sweep=False):
+    sequence = core.capital_flow_streams.get("fixture", {}).get("sequence", 0) + 1
+    return core.record_capital_flow(strategy_id, amount, is_vault_sweep, "fixture", sequence,
+                                    core.clock_high_water or 0.0)
+
+
 class EconomicAccountingTests(unittest.TestCase):
     def test_offsetting_open_leg_prevents_false_insolvency(self):
         core = RiskCore()
@@ -116,8 +122,10 @@ class EconomicAccountingTests(unittest.TestCase):
         core.register_sleeve("A", 5e-324)
         before = core.dump_state()
         with self.assertRaises(ValueError):
-            core.record_capital_flow("A", 1.0)
-        self.assertEqual(core.dump_state(), before)
+            _fixture_capital(core, "A", 1.0)
+        expected = json.loads(before)
+        expected.update(fault_halted=True, fault_reason="INVALID_CAPITAL_FLOW", recon_mismatch=True)
+        self.assertEqual(json.loads(core.dump_state()), expected)
 
     def test_aggregate_equity_overflow_never_mutates_financial_state(self):
         core = RiskCore()
@@ -139,8 +147,10 @@ class EconomicAccountingTests(unittest.TestCase):
                 else:
                     before = core.dump_state()
                     with self.assertRaises(ValueError):
-                        core.record_capital_flow("A", 1e308)
-                    self.assertEqual(core.dump_state(), before)
+                        _fixture_capital(core, "A", 1e308)
+                    expected = json.loads(before)
+                    expected.update(fault_halted=True, fault_reason="INVALID_CAPITAL_FLOW", recon_mismatch=True)
+                    self.assertEqual(json.loads(core.dump_state()), expected)
                 self.assertEqual(core.sleeves["A"].equity, 5e307)
 
     def test_negative_marked_equity_on_snapshot_halts(self):
@@ -212,7 +222,7 @@ class EconomicAccountingTests(unittest.TestCase):
         position = Position("A", "BTC", "venue", "USDC", "long", 10000.0)
         core.on_snapshot(1000.0, 1000.0, [position],
                          sleeve_unrealized_pnl={"A": -9000.0})
-        core.record_capital_flow("A", -2000.0)
+        _fixture_capital(core, "A", -2000.0)
         self.assertEqual(core.sleeves["A"].equity, 8000.0)
         self.assertEqual(core.confirmed_total_equity, -1000.0)
         self.assertTrue(core.fault_halted)

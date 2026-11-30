@@ -62,6 +62,12 @@ def _test_close(core: RiskCore, *args: object, **kwargs: object):
                         close_sequence=sequence, execution_id=f"test-{sequence}")
 
 
+def _test_capital(core: RiskCore, strategy_id: str, amount: float, is_vault_sweep: bool = False):
+    sequence = core.capital_flow_streams.get("test", {}).get("sequence", 0) + 1
+    return core.record_capital_flow(strategy_id, amount, is_vault_sweep, "test", sequence,
+                                    core.clock_high_water or 0.0)
+
+
 def test_invalid_snapshots_fail_closed() -> None:
     for position in (
         Position("A", "BTC", "venue", "USDC", "long", float("nan")),
@@ -531,16 +537,16 @@ def test_clock_high_water_survives_restart() -> None:
 def test_capital_flow_rebases_zero_equity_and_scales_vault_hwm() -> None:
     core = _fresh_core()
     sleeve = core.sleeves["A"]
-    core.record_capital_flow("A", 1000.0)
+    _test_capital(core, "A", 1000.0)
     assert sleeve.vault_hwm == 11000.0
-    core.record_capital_flow("A", -1000.0)
+    _test_capital(core, "A", -1000.0)
     assert abs(sleeve.vault_hwm - 10000.0) < 1e-9
 
     sleeve.equity = 0.0
     sleeve.ema_equity = 0.0
     sleeve.floor = 8000.0
     sleeve.vault_hwm = 0.0
-    core.record_capital_flow("A", 1000.0)
+    _test_capital(core, "A", 1000.0)
     assert sleeve.equity == 1000.0
     assert sleeve.floor == 800.0
     assert sleeve.ema_equity == 1000.0
@@ -601,16 +607,16 @@ def test_capital_flow_fail_closed() -> None:
         ("A", -10001.0),
     ):
         try:
-            core.record_capital_flow(strategy_id, delta)
+            _test_capital(core, strategy_id, delta)
         except ValueError:
             pass
         else:
             raise AssertionError(f"Invalid capital flow accepted: {strategy_id}, {delta}")
     assert core.sleeves["A"].equity == 10000.0
 
-    core.record_capital_flow("A", 1000.0)
+    _test_capital(core, "A", 1000.0)
     assert core.sleeves["A"].equity == 11000.0
-    core.record_capital_flow("A", -1000.0, is_vault_sweep=True)
+    _test_capital(core, "A", -1000.0, is_vault_sweep=True)
     assert core.sleeves["A"].equity == 10000.0
 
 
@@ -977,7 +983,8 @@ def test_sidecar_malformed_routes_fail_closed_and_audit() -> None:
             {"strategy_id": "missing", "delta_amount": 100.0},
             {"strategy_id": "A", "delta_amount": -20000.0},
         ):
-            code, _ = engine.handle("/capital_flow", body, now=1004.0)
+            code, _ = engine.handle("/capital_flow", {**body, "capital_flow_producer": "test",
+                                                       "capital_flow_sequence": 1}, now=1004.0)
             assert code == 400
         assert engine.core.sleeves["A"].equity == equity_before
 
@@ -1008,7 +1015,9 @@ def test_sidecar_rejects_boolean_numeric_payloads() -> None:
         assert code == 200
         code, _ = engine.handle("/snapshot", {"total_equity": True, "positions": []}, now=1000.5)
         assert code == 400
-        code, _ = engine.handle("/capital_flow", {"strategy_id": "A", "delta_amount": True}, now=1001.0)
+        code, _ = engine.handle("/capital_flow", {"strategy_id": "A", "delta_amount": True,
+                                                  "capital_flow_producer": "test",
+                                                  "capital_flow_sequence": 1}, now=1001.0)
         assert code == 400
         code, _ = engine.handle(
             "/fill", {"strategy_id": "A", "realized_pnl": True, "raw_return": 0.0}, now=1001.0
@@ -2633,7 +2642,8 @@ def test_sidecar_audit_failure_rolls_back_mutation() -> None:
         with patch.object(engine, "_audit", side_effect=OSError("disk full")):
             code, payload = engine.handle(
                 "/capital_flow",
-                {"strategy_id": "A", "delta_amount": -100.0, "is_vault_sweep": True},
+                {"strategy_id": "A", "delta_amount": -100.0, "is_vault_sweep": True,
+                 "capital_flow_producer": "test", "capital_flow_sequence": 1},
                 now=1001.0,
             )
         assert code == 500, payload
@@ -3164,10 +3174,11 @@ def test_recon_mismatch_roundtrip_legacy_and_strict_state_json() -> None:
     legacy.pop("recon_mismatch")
     legacy.pop("fault_halted")
     legacy.pop("fault_reason")
+    legacy["schema_version"] = 7
     legacy_loaded = RiskCore.load_state(json.dumps(legacy))
-    assert legacy_loaded.recon_mismatch is False
-    assert legacy_loaded.fault_halted is False
-    assert legacy_loaded.fault_reason is None
+    assert legacy_loaded.recon_mismatch is True
+    assert legacy_loaded.fault_halted is True
+    assert legacy_loaded.unverified_capital_history is True
 
     for bad_value in (1, "true", None):
         bad = {**json.loads(raw), "recon_mismatch": bad_value}
@@ -3796,10 +3807,12 @@ def test_sidecar_rejected_routes_preserve_runtime_state() -> None:
         rejected = [
             ("/cancel", {"order_id": 123}),
             ("/config", {"updates": {"min_s_price": "bad"}}),
-            ("/capital_flow", {"strategy_id": "missing", "delta_amount": -1.0}),
+            ("/capital_flow", {"strategy_id": "missing", "delta_amount": -1.0,
+                               "capital_flow_producer": "test", "capital_flow_sequence": 1}),
             ("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}),
             ("/seed_returns", {"asset": "BTC", "returns": [0.1, float("nan")]}),
         ]
+        fault_expected = False
         for route, body in rejected:
             code, payload = engine.handle(route, body, now=1003.0)
             assert code == 400, (route, payload)
@@ -3815,7 +3828,8 @@ def test_sidecar_rejected_routes_preserve_runtime_state() -> None:
                 "clock_high_water",
             ):
                 assert after[key] == before[key], (route, key)
-            assert after["fault_halted"] is False
+            fault_expected = fault_expected or route == "/capital_flow"
+            assert after["fault_halted"] is fault_expected
 
 
 def test_sidecar_concurrent_http_clock_is_lock_ordered() -> None:
