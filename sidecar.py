@@ -266,6 +266,12 @@ class SidecarEngine:
         self, pre_state: Dict[str, Any], event: str, payload: Dict[str, Any]
     ) -> Tuple[int, Dict[str, Any]]:
         """Audit first, then persist; roll back memory if either step fails."""
+        if self.core.fault_halted and not pre_state.get("fault_halted", False):
+            payload = {
+                **payload,
+                "fault_entered": True,
+                "fault_reason": self.core.fault_reason,
+            }
         try:
             self._audit(event, payload)
             self._persist_atomic()
@@ -292,10 +298,20 @@ class SidecarEngine:
         write fails the in-memory core stays halted and the caller receives a
         clean HTTP 500 instead of an unhandled exception.
         """
+        was_halted = (
+            pre_state.get("fault_halted", False)
+            if pre_state is not None else self.core.fault_halted
+        )
         if pre_state is not None:
             self.core.restore_runtime_state(pre_state)
         if fail_closed:
             self.core.mark_fault(f"REJECTED:{event}")
+        if self.core.fault_halted and not was_halted:
+            payload = {
+                **payload,
+                "fault_entered": True,
+                "fault_reason": self.core.fault_reason,
+            }
         try:
             self._audit(event, payload)
         except Exception as exc:
@@ -395,8 +411,39 @@ class SidecarEngine:
         self, route: str, body: Dict[str, Any], now: float
     ) -> Tuple[int, Dict[str, Any]]:
             if route == "/health":
+                snapshot_age = (
+                    now - self.core.last_snapshot_ts
+                    if self.core.last_snapshot_ts is not None else None
+                )
+                reasons = []
+                if snapshot_age is not None and not math.isfinite(snapshot_age):
+                    snapshot_age = None
+                    reasons.append("SNAPSHOT_AGE_UNREPRESENTABLE")
+                if self.startup_integrity_halt is not None:
+                    reasons.append("STARTUP_INTEGRITY_HALT")
+                if self.core.fault_halted:
+                    reasons.append("FAULT_HALTED")
+                if self.core.recon_mismatch:
+                    reasons.append("RECONCILIATION_MISMATCH")
+                if self.core.last_snapshot_ts is None:
+                    reasons.append("NO_SNAPSHOT")
+                elif snapshot_age is not None and snapshot_age > self.core.cfg.lease_ttl_sec:
+                    reasons.append("STALE_SNAPSHOT")
+                if self.core.clock_high_water is not None and now < self.core.clock_high_water:
+                    reasons.append("CLOCK_STEPBACK")
+                if not self.core.sleeves:
+                    reasons.append("NO_SLEEVES")
+                if self.core.total_equity <= 0.0:
+                    reasons.append("ZERO_CAPITAL")
+                status = (
+                    "halted" if self.core.fault_halted or self.startup_integrity_halt
+                    else "degraded" if reasons else "ok"
+                )
                 return 200, {
-                    "status": "ok",
+                    "status": status,
+                    "risk_gate_ready": not reasons,
+                    "readiness_reasons": reasons,
+                    "snapshot_age_sec": snapshot_age,
                     "server_time": now,
                     "total_equity": self.core.total_equity,
                     "sleeves": {k: asdict(v) for k, v in self.core.sleeves.items()},

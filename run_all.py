@@ -49,7 +49,7 @@ def _check_sidecar_hash_chain() -> None:
 def main() -> None:
     py = sys.executable
     _run_script([py, "demo_scenarios.py"], "12 Hardened Production Scenarios")
-    _run_script([py, "-m", "unittest", "test_adapter_order_failures", "test_trade_realized_pnl", "test_filled_notional", "test_cli_init_safety", "test_sidecar_ownership", "test_volatility_identity", "test_production_core", "test_economic_accounting", "test_leg_accounting"], "Adapter, Accounting and CLI Checks")
+    _run_script([py, "-m", "unittest", "test_adapter_order_failures", "test_trade_realized_pnl", "test_filled_notional", "test_cli_init_safety", "test_sidecar_ownership", "test_volatility_identity", "test_production_core", "test_economic_accounting", "test_leg_accounting", "test_operational_health"], "Adapter, Accounting and CLI Checks")
     _run_script([py, "test_invariants.py"], "5,000-Step Adversarial Fuzzer")
     _run_script([py, "test_hardening.py"], "Core Hardening Regressions")
     _run_script([py, "test_fault_injection.py"], "Fault-Injection Stress Drill")

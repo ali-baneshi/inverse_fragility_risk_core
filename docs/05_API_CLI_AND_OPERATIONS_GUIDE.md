@@ -210,7 +210,7 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 
 | Method & Route | Request Body (JSON) | Response |
 | :--- | :--- | :--- |
-| `GET /health` | — | Equity, all sleeve states, `suggested_vault_sweeps`, `in_flight_count`, `recon_mismatch`, `fault_halted`, `fault_reason`, active `cfg`. |
+| `GET /health` | — | Process liveness and global gate state: `status`, `risk_gate_ready`, `readiness_reasons`, `snapshot_age_sec`, equity, sleeves, reservations, reconciliation, faults, and active `cfg`. |
 | `POST /acknowledge_fault` | `{"reason": "operator reconciled order X"}` | Clears an ordinary sticky fault after an audited acknowledgement; unresolved insolvency and unverified legacy equity cannot be cleared. |
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
 | `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. The server clock is the lease timestamp. |
@@ -222,6 +222,12 @@ python3 sidecar.py --host 127.0.0.1 --port 8765 --state state.json --audit audit
 | `POST /seed_returns` | `{"asset": "BTC", "returns": [0.01, -0.02, ...]}` | Seeds volatility without renewing the Dead-Man's Lease. |
 
 The HTTP handler always supplies a shared `LocalMonotonicClock` (wall-anchored at startup plus `time.monotonic()`) to `SidecarEngine.handle(route, body, now=...)`, so an NTP step-back cannot break the lease or Canary gates. A `now` or `timestamp` field in the request body is ignored for clock purposes, so a remote caller cannot backdate the Ulysses Timelock or fast-forward the Canary time gate. Deterministic offline callers may pass an explicit `now=` argument. Every state-mutating route validates its payload before touching accounting state; malformed `/snapshot` and `/fill` requests set `recon_mismatch=True`, write `snapshot_rejected` or `fill_rejected` to the audit log, and return HTTP `400`. `/register_sleeve`, `/capital_flow`, `/config`, `/evaluate`, `/cancel`, and `/seed_returns` rejections are audited under their own `*_rejected` events. `GET` is accepted only on `/health`; POST-only routes return `405`, unknown paths return `404`, and `POST /health` returns `405`. Missing, negative, or non-integer `Content-Length` returns `400`; bodies above 1 MiB return `413`. `forensics.py` reports the count of `*_rejected` events in `rejected_events`.
+
+**Verified in code:** `/health` returns HTTP `200` while the process can answer, even if the gate is halted. Its `status` is `halted` for a sticky or startup-integrity halt, `degraded` for other global readiness failures, and `ok` otherwise. `risk_gate_ready` is false when there is a startup or core fault, reconciliation mismatch, missing or expired local snapshot, unrepresentable snapshot age, clock stepback, no registered sleeve, or nonpositive risk capital. `snapshot_age_sec` is measured from the local snapshot timestamp. A newly entered fault caused by a committed mutation or rejected request is recorded on that same audit event as `fault_entered` and `fault_reason`; forensics counts those transitions and explicit `fault_marked` events without double-counting one record.
+
+**Modeling assumption:** A fresh local snapshot is treated as evidence of a fresh adapter submission, not proof of a fresh exchange book.
+
+**Out of scope / not guaranteed:** `risk_gate_ready` does not promise that any particular intent will pass its sleeve or exposure constraints. Existing audit records cannot retroactively establish unrecorded fault transitions; an audit or persistence failure can prevent an event from being durably recorded. Health does not verify the public feed, paper-broker state, or live order status.
 
 For a completed Canary-counting close, an adapter may supply `trade_realized_pnl` as the full net PnL corresponding to `raw_return`, including all earlier fills, fees, and funding. The core checks their signs against each other; only the current fill's `realized_pnl` changes sleeve equity. The amount is adapter-supplied, not independently reconstructed by the core. If omitted, the existing sign check compares `raw_return` to the current fill's PnL. The optional field is invalid on opening or non-Canary fills.
 

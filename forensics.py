@@ -177,6 +177,8 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
             ev = rec.get("event")
             if isinstance(ev, str) and ev.endswith("_rejected"):
                 rejected_events += 1
+            if ev == "fault_marked" or rec.get("fault_entered") is True:
+                fault_halts += 1
 
             if ev == "evaluate":
                 total_evals += 1
@@ -253,9 +255,6 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                 elif status == "APPLIED_IMMEDIATELY":
                     tighten_count += 1
                     config_activations += 1
-
-            elif ev == "fault_marked":
-                fault_halts += 1
 
             elif ev == "acknowledge_fault":
                 fault_acknowledgements += 1

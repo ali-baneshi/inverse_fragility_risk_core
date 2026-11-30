@@ -26,7 +26,7 @@ Separate fault injections and code review exposed unresolved production blockers
 - Some BTC paper quantities exceeded the live venue's observed five-decimal size precision. The earlier Canary price-floor bypass now has a targeted core regression.
 - Unkeyed funding cashflows can be applied twice. The earlier multi-leg release defect now has identified-leg regressions, but restart and external execution fidelity remain open.
 - After three partial close attempts, a session can end with exposure remaining and no session error; an error exit can skip close attempts altogether.
-- An insolvency halt is not recorded as `fault_marked`; forensics can report zero faults and health can remain `ok` despite the halt.
+- An insolvency halt previously left forensics at zero faults and health at `ok`. New audit-event fault-transition fields and global gate-readiness health distinguish this state; old audit logs and failures to write an audit event remain inherently incomplete evidence.
 - Disk and memory growth are unbounded, and margin and liquidation are not modeled. The reproduced extreme positive canary return overflow is now guarded by finite saturation.
 
 The clipped-equity and per-leg release reproductions are addressed by signed accounting and adapter-supplied identified marks, respectively. These checks do not independently verify venue marks or filled quantities. Additional regressions identified and addressed incomplete single-position release, finite-input aggregate overflow, unsafe capital-flow scaling, and positive legacy balances that may conceal previously clipped losses. The legacy runner findings remain open, and these changes are a work-in-progress checkpoint rather than a completed production milestone.
