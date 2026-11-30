@@ -558,8 +558,11 @@ class _Fuzzer:
                     f"Structural bulkhead breached on {key}: used={used} "
                     f"approved={dec.approved_notional} cap={cap}"
                 )
-            assert dec.s_struct <= max(self.core.cfg.max_s_struct, pre_struct) + 1e-3, (
-                f"New risk raised the worst fault-domain ratio: {dec} pre={pre_struct}"
+            post_struct = self.core._max_struct_ratio(
+                self.core.positions + list(self.core.in_flight.values()), self.core.total_equity
+            )
+            assert post_struct <= self.core.cfg.max_s_struct, (
+                f"New risk left a structural limit exceeded: {dec} pre={pre_struct} post={post_struct}"
             )
             if dec.action in ("ALLOW", "RESIZE"):
                 assert dec.s_price >= self.core.cfg.min_s_price - 0.05, f"S_price breached: {dec}"

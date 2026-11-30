@@ -1316,6 +1316,8 @@ class RiskCore:
         if s_price < self.cfg.min_s_price:
             return Decision("REJECT", 0.0, 0.0, 0.0, "PRICE_SURVIVAL_ROUNDING")
         s_struct = self._max_struct_ratio(post_all, self.total_equity)
+        if not math.isfinite(s_struct) or s_struct > self.cfg.max_s_struct:
+            return Decision("REJECT", 0.0, 0.0, s_struct, "STRUCTURAL_LIMIT_EXCEEDED")
         self.in_flight[oid] = new_pos
 
         return Decision(
