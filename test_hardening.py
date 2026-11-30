@@ -3475,6 +3475,7 @@ class _SummaryClient:
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         self.request_count = 3
+        self.request_attempt_count = 3
         self.retry_count = 0
         self.reconnect_count = 0
         self.last_latency_ms = 1.0

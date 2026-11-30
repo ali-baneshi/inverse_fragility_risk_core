@@ -18,6 +18,7 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
@@ -190,10 +191,13 @@ class HyperliquidPublicClient:
         self.max_response_bytes = max_response_bytes
         self._conn: Optional[http.client.HTTPConnection] = None
         self.request_count = 0
+        self.request_attempt_count = 0
         self.retry_count = 0
         self.reconnect_count = 0
         self.last_latency_ms = 0.0
         self.spread_history: List[float] = []
+        self._retry_not_before = 0.0
+        self._retry_block_reason: Optional[str] = None
 
     def _connection(self) -> http.client.HTTPConnection:
         if self._conn is None:
@@ -217,12 +221,32 @@ class HyperliquidPublicClient:
 
     def _backoff(self, attempt: int, retry_after: Optional[str]) -> float:
         delay = min(self.max_backoff_sec, self.base_backoff_sec * (2 ** attempt))
-        if retry_after:
+        if retry_after is not None:
             try:
-                delay = max(delay, float(retry_after))
+                retry_seconds = float(retry_after)
             except ValueError:
-                pass
-        return min(self.max_backoff_sec, delay)
+                try:
+                    retry_date = parsedate_to_datetime(retry_after)
+                    if retry_date.tzinfo is None:
+                        raise ValueError("missing timezone")
+                    retry_seconds = max(0.0, retry_date.timestamp() - self.clock())
+                except (TypeError, ValueError, OverflowError, OSError, IndexError) as exc:
+                    raise ValueError("invalid Retry-After") from exc
+            if not math.isfinite(retry_seconds) or retry_seconds < 0.0:
+                raise ValueError("invalid Retry-After")
+            delay = max(delay, retry_seconds)
+        return delay
+
+    def _check_retry_cooldown(self) -> None:
+        if self._retry_block_reason is not None:
+            raise RuntimeError(self._retry_block_reason)
+        now = self.clock()
+        if not math.isfinite(now):
+            raise RuntimeError("HTTP retry clock is not finite")
+        if now < self._retry_not_before:
+            raise RuntimeError(
+                f"HTTP retry cooldown active for {self._retry_not_before - now:.3f}s"
+            )
 
     def _post(self, payload: Dict[str, Any]) -> Tuple[Any, float]:
         body = json.dumps(payload).encode("utf-8")
@@ -232,9 +256,11 @@ class HyperliquidPublicClient:
         }
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
+            self._check_retry_cooldown()
             started = time.perf_counter()
             try:
                 conn = self._connection()
+                self.request_attempt_count += 1
                 conn.request("POST", self.path, body=body, headers=headers)
                 response = conn.getresponse()
                 raw = response.read(self.max_response_bytes + 1)
@@ -248,9 +274,20 @@ class HyperliquidPublicClient:
                     )
                 if status == 429 or 500 <= status < 600:
                     self._close()
+                    try:
+                        delay = self._backoff(attempt, retry_after)
+                        retry_not_before = self.clock() + delay
+                        if not math.isfinite(retry_not_before):
+                            raise ValueError("unrepresentable retry deadline")
+                    except (TypeError, ValueError, OverflowError) as exc:
+                        self._retry_block_reason = f"invalid Retry-After or retry clock: {exc}"
+                        raise RuntimeError(self._retry_block_reason) from exc
+                    self._retry_not_before = max(self._retry_not_before, retry_not_before)
+                    if delay > self.max_backoff_sec:
+                        raise RuntimeError(f"HTTP {status}: retry cooldown {delay:.3f}s")
                     if attempt < self.max_retries:
                         self.retry_count += 1
-                        self.sleep(self._backoff(attempt, retry_after))
+                        self.sleep(delay)
                         continue
                     raise RuntimeError(
                         f"HTTP {status} after {attempt + 1} attempts: {raw[:200]!r}"
@@ -1571,7 +1608,10 @@ class PaperSession:
             "action": action_record,
             "pending_action": self.pending_action,
             "pending_expired": pending_expired,
-            "http_requests": getattr(self.client, "request_count", None),
+            "http_requests": getattr(
+                self.client, "request_attempt_count", getattr(self.client, "request_count", None)
+            ),
+            "http_successful_responses": getattr(self.client, "request_count", None),
             "http_retries": getattr(self.client, "retry_count", None),
             "http_reconnects": getattr(self.client, "reconnect_count", None),
         }
@@ -2029,7 +2069,8 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
             "recon_mismatch": engine.core.recon_mismatch,
         },
         "http": {
-            "requests": client.request_count,
+            "requests": client.request_attempt_count,
+            "successful_responses": client.request_count,
             "retries": client.retry_count,
             "reconnects": client.reconnect_count,
             "last_latency_ms": round(client.last_latency_ms, 3),
