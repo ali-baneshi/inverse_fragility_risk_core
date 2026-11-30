@@ -1274,10 +1274,9 @@ class PaperSession:
             book.received_at,
             asset_daily_return=daily_return,
         )
-        self.equity_curve.append(confirmed_equity)
-
         action_record: Dict[str, Any] = {}
         pending_expired = False
+        account_changed = False
         if self.pending_action is not None:
             age = book.received_at - self.pending_action["decision_ts"]
             if self.pending_action["kind"] == "entry" and age > self.cfg.stale_action_sec:
@@ -1356,6 +1355,7 @@ class PaperSession:
                                 self.cfg.fee_bps / 10_000.0,
                                 self.cfg.horizon_days,
                             )
+                            account_changed = position is not None
                             action_record["levels_consumed"] = (
                                 position.entry_levels_consumed if position is not None else None
                             )
@@ -1418,6 +1418,7 @@ class PaperSession:
                         self.cfg.horizon_days,
                     )
                     if fill_info is not None:
+                        account_changed = True
                         action_record["levels_consumed"] = fill_info["levels_consumed"]
                         action_record["filled_qty"] = fill_info["filled_qty"]
                         action_record["fill_price"] = fill_info["fill_price"]
@@ -1436,6 +1437,19 @@ class PaperSession:
                         self.pending_action = None
                 else:
                     self.pending_action = None
+
+        if account_changed:
+            confirmed_equity, unrealized = _snapshot(
+                self.engine,
+                self.broker,
+                book,
+                self.cfg.coin,
+                self.cfg.strategy_id,
+                stress_mult,
+                self.cfg.horizon_days,
+                book.received_at,
+            )
+        self.equity_curve.append(confirmed_equity)
 
         momentum = momentum_bps(self.history, self.cfg.lookback_sec)
         threshold_bps = 2.0 * self.cfg.fee_bps + book.spread_bps
