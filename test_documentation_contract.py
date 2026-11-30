@@ -1,8 +1,10 @@
 """Check the documented RiskConfig defaults against the executable model."""
 
 import ast
+import json
 import re
 import unittest
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
@@ -10,6 +12,15 @@ from risk_core import RiskConfig
 
 
 class DocumentationContractTests(unittest.TestCase):
+    def test_archived_trade_reason_counts_match_experiment(self):
+        summary = json.loads(Path("reports/live_paper_summary.json").read_text(encoding="utf-8"))
+        reasons = Counter(trade["exit_reason"] for trade in summary["trades"])
+        self.assertEqual(summary["metrics"]["trades"], sum(reasons.values()))
+        document = Path("docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md").read_text(encoding="utf-8")
+        expected = ", ".join(f"{reasons[reason]} `{reason}`" for reason in
+                             ("MAX_HOLD", "MOMENTUM_FLIP", "END_OF_RUN"))
+        self.assertIn(f"{len(summary['trades'])} round trips ({expected} close)", document)
+
     def test_core_api_example_executes_without_phantom_closes(self):
         guide = Path("docs/05_API_CLI_AND_OPERATIONS_GUIDE.md").read_text(encoding="utf-8")
         section = guide.split("## 3. Python Core API", 1)[1]

@@ -34,9 +34,9 @@ The expansion requires suitable return and moment assumptions and is not valid a
 ### The Extreme Asymmetry Around the Kelly Peak ($f^* = \mu / \sigma^2$)
 - **Left of Peak:** In this quadratic approximation, $0.5\,f^*$ retains 75% of the model's peak growth and scales return variance to 25% of its value at $f^*$.
 - **Right of Peak:** In the same approximation, $2\,f^*$ has zero modeled growth and larger scales have negative modeled growth. This is not a universal threshold or a proof of eventual ruin for an arbitrary return distribution.
-- **Absorbing Barrier at Zero:** Once equity hits zero (liquidation, insolvency, catastrophic bug), the game ends permanently; the Law of Large Numbers never gets a second chance to let $\mu > 0$ play out.
+- **Insolvency:** An account that has actually been liquidated or cannot meet its obligations may be unable to continue without outside capital. A mark-to-market value of zero alone does not prove that a venue liquidated it.
 
-**Engineering Implication:** Because true future $\mu$ and $\sigma$ are never known precisely, optimizing for the exact Kelly peak $f^*$ is reckless. The only robust region is **strictly left of peak**, where estimation errors are survivable and $f^4$ tail terms are muted.
+**Engineering Implication:** Because future $\mu$ and $\sigma$ are uncertain, sizing below an estimated Kelly peak can reduce exposure in the quadratic approximation. It does not establish survival, identify a universally robust region, or bound higher-order tails.
 
 ---
 
@@ -58,13 +58,13 @@ A century ago, Frank Knight separated two fundamentally different kinds of ignor
 Financial risk is not like weather (exogenous); during crises it behaves like **a fire in a crowded theater (endogenous risk)**:
 - Millions of leveraged participants share similar stop-loss levels, margin calls, and risk thresholds.
 - When price drops, collective forced selling drains liquidity and pushes price down further—triggering cascading liquidations.
-- Therefore, **the primary killer in crypto is not adverse price movement; it is being forced to sell into a liquidity vacuum.**
+- Being forced to trade into a liquidity vacuum can compound adverse price movement; its relative importance depends on the position and failure scenario.
 
 This yields the distinction between **Ex-Ante** and **Ex-Post** risk control:
 - **Ex-Ante (Before Entry):** A correctly integrated gate can decline or resize an intent before submitting an order. It cannot control an already-submitted order or guarantee that a venue or adapter honors its decision.
 - **Ex-Post (After Entry):** Control has passed to market liquidity and exchange infrastructure. Stop-losses gap, APIs rate-limit, and emergency flattening often executes at the exact panic bottom.
 
-**Design Principle:** Fragile risk systems rely on heroic *Ex-Post* escapes. Resilient risk systems engineer *Ex-Ante* entry conditions so the portfolio can survive a shock without being forced to liquidate.
+**Design Principle:** Avoid relying solely on heroic *Ex-Post* escapes. Use *Ex-Ante* entry conditions to limit modeled exposure, while recognizing that no such gate guarantees survival or prevents forced liquidation.
 
 ---
 
@@ -98,7 +98,7 @@ For $M = 500$ independent standard-normal trial statistics, $\sqrt{2\ln M} \appr
 ### The Smooth-Line Trap (Concavity / Tail Bombs)
 Human intuition equates *low volatility* with *low risk*. In reality, strategies with 90%+ win rates and razor-straight equity curves (martingales, unhedged option selling, leveraged stablecoin/funding carry, grid bots without stops) usually do not remove risk—they **compress risk into hidden negative skewness**, waiting for a single `-30%` to `-50%` cliff event.
 
-Meanwhile, convex strategies (trend following, long volatility) look ugly day-to-day because they discharge losses continuously in small, visible doses—making them far safer against sudden extinction.
+Some trend-following and long-volatility strategies have different payoff profiles, including frequent small losses. Their risk still depends on implementation, leverage, liquidity, gaps, and other exposures; a label does not guarantee survival.
 
 ---
 
@@ -127,7 +127,7 @@ The core uses two dimensionless indicators to constrain selected modeled risks; 
 The design aims for the following asymmetry; it cannot eliminate catastrophic failure modes:
 
 > **Fail-Safe Asymmetry:**
-> - **Toward Danger (Protection):** Instantaneous, strict, and Fail-Closed (`Fast-Attack` volatility, immediate downward mark-to-market cushion shrinkage, instant `Dead-Man's Lease` expiration, instant config tightening, instant downward de-risking).
+> - **Toward Danger (Protection):** On processing an adverse update, restrict new risk using fast volatility updates, mark-to-market cushion checks, lease expiry, and applicable config tightening. Existing positions are not automatically reduced, and no instantaneous response time is guaranteed.
 > - **Toward Trust (Risk-Taking):** Slow, gated, and earned (`Slow-Release` volatility, upward `Floor` trailing on realized equity, time-and-profit-gated Canary unlock, and a configurable loosening timelock).
 
 ---
