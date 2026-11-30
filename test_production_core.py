@@ -10,6 +10,89 @@ from sidecar import SidecarEngine
 
 
 class FinancialBoundaryTests(unittest.TestCase):
+    def test_hedged_dollar_volatility_overflow_rejects_new_risk(self):
+        for alpha in (0.0, 0.25, 1.0):
+            with self.subTest(alpha=alpha):
+                core = RiskCore(RiskConfig(hedge_alpha=alpha))
+                core.register_sleeve("A", 10000.0)
+                positions = [
+                    Position("A", "BTC", "venue", "USDC", "long", 100.0),
+                    Position("A", "ETH", "venue", "USDC", "short", 100.0),
+                ]
+                core.on_snapshot(1000.0, 10000.0, positions,
+                                 sleeve_unrealized_pnl={"A": 0.0}, market_stress_mult=1e308)
+                decision = core.evaluate(
+                    TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1001.0
+                )
+                self.assertEqual(decision.action, "REJECT")
+                self.assertEqual(decision.reason, "NON_FINITE_PRICE_RISK")
+                self.assertEqual(core.in_flight, {})
+                self.assertEqual(core.positions, positions)
+
+    def test_nonfinite_or_underflowed_effective_volatility_rejects_new_risk(self):
+        for floor, stress, observed, horizon in (
+            (0.03, 1e308, 1e308, 1.0),
+            (5e-324, 1.0, 0.0, 1e-4),
+        ):
+            with self.subTest(floor=floor, stress=stress, horizon=horizon):
+                core = RiskCore(RiskConfig(vol_floor=floor))
+                core.register_sleeve("A", 10000.0)
+                core.on_snapshot(1000.0, 10000.0, [], {"BTC": observed},
+                                 market_stress_mult=stress)
+                decision = core.evaluate(
+                    TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0,
+                                horizon_days=horizon), 1001.0
+                )
+                self.assertEqual(decision.action, "REJECT")
+                self.assertEqual(decision.reason, "NON_FINITE_PRICE_RISK")
+                self.assertEqual(core.in_flight, {})
+
+    def test_underflowed_existing_dollar_volatility_rejects_new_risk(self):
+        core = RiskCore()
+        core.register_sleeve("A", 10000.0)
+        position = Position("A", "BTC", "venue", "USDC", "long", 5e-324)
+        core.on_snapshot(1000.0, 10000.0, [position],
+                         sleeve_unrealized_pnl={"A": 0.0})
+        decision = core.evaluate(
+            TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1001.0
+        )
+        self.assertEqual((decision.action, decision.reason), ("REJECT", "NON_FINITE_PRICE_RISK"))
+        self.assertEqual(core.in_flight, {})
+
+    def test_sidecar_audits_arithmetic_rejection_without_reserving(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, audit = root / "state.json", root / "audit.jsonl"
+            with SidecarEngine(state, audit, config=RiskConfig(hedge_alpha=0.0),
+                               clock=lambda: 1001.0) as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {
+                    "strategy_id": "A", "equity": 10000.0,
+                }, now=999.0)[0], 200)
+                positions = [
+                    {"strategy_id": "A", "asset": asset, "venue": "venue",
+                     "collateral": "USDC", "side": side, "notional": 100.0}
+                    for asset, side in (("BTC", "long"), ("ETH", "short"))
+                ]
+                self.assertEqual(engine.handle("/snapshot", {
+                    "total_equity": 10000.0, "positions": positions,
+                    "sleeve_unrealized_pnl": {"A": 0.0}, "market_stress_mult": 1e308,
+                }, now=1000.0)[0], 200)
+                code, decision = engine.handle("/evaluate", {"intent": {
+                    "strategy_id": "A", "asset": "BTC", "venue": "venue",
+                    "collateral": "USDC", "side": "long", "desired_notional": 1000.0,
+                }}, now=1001.0)
+                self.assertEqual(code, 200)
+                self.assertEqual((decision["action"], decision["reason"]),
+                                 ("REJECT", "NON_FINITE_PRICE_RISK"))
+                self.assertEqual(engine.core.in_flight, {})
+            with SidecarEngine(state, audit, clock=lambda: 1002.0) as restored:
+                self.assertIsNone(restored.startup_integrity_halt)
+                self.assertEqual(restored.core.in_flight, {})
+                self.assertEqual(len(restored.core.positions), 2)
+            records = [json.loads(line) for line in audit.read_text().splitlines()]
+            self.assertEqual(records[-1]["decision"]["action"], "REJECT")
+            self.assertEqual(records[-1]["decision"]["reason"], "NON_FINITE_PRICE_RISK")
+
     def test_subcent_structural_capacity_never_rounds_up(self):
         config = RiskConfig(max_s_struct=0.0000009999999995)
         core = RiskCore(config)

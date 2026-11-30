@@ -1075,10 +1075,28 @@ class RiskCore:
             0.25 * (1.0 - self.cfg.initial_floor_ratio) * equity,
         )
 
+    def _dollar_vol_buckets(self, positions: List[Position]) -> Tuple[float, float]:
+        long_vol = 0.0
+        short_vol = 0.0
+        for position in positions:
+            sigma = self.sigma_eff(position.asset, position.horizon_days)
+            contribution = position.notional * sigma
+            if not math.isfinite(sigma) or sigma <= 0.0 or not math.isfinite(contribution) or contribution <= 0.0:
+                raise ValueError("non-finite or underflowed dollar volatility")
+            if position.side == "long":
+                long_vol += contribution
+            else:
+                short_vol += contribution
+            if not math.isfinite(long_vol) or not math.isfinite(short_vol):
+                raise ValueError("non-finite dollar volatility bucket")
+        return long_vol, short_vol
+
     def _portfolio_dollar_vol(self, positions: List[Position]) -> float:
-        v_long = sum(p.notional * self.sigma_eff(p.asset, p.horizon_days) for p in positions if p.side == "long")
-        v_short = sum(p.notional * self.sigma_eff(p.asset, p.horizon_days) for p in positions if p.side == "short")
-        return max(v_long, v_short) + self.cfg.hedge_alpha * min(v_long, v_short)
+        long_vol, short_vol = self._dollar_vol_buckets(positions)
+        total = max(long_vol, short_vol) + self.cfg.hedge_alpha * min(long_vol, short_vol)
+        if not math.isfinite(total):
+            raise ValueError("non-finite portfolio dollar volatility")
+        return total
 
     def _fault_keys(self, asset: str, venue: str, collateral: str, risk_roots: Tuple[str, ...]) -> Tuple[str, ...]:
         canonical_asset = _canonical_asset(asset)
@@ -1121,18 +1139,14 @@ class RiskCore:
             return 0.0
         max_dollar_vol = cushion / self.cfg.min_s_price
         sig = self.sigma_eff(intent.asset, intent.horizon_days)
-        own = sum(
-            p.notional * self.sigma_eff(p.asset, p.horizon_days)
-            for p in sleeve_positions
-            if p.side == intent.side
-        )
-        opposite = sum(
-            p.notional * self.sigma_eff(p.asset, p.horizon_days)
-            for p in sleeve_positions
-            if p.side != intent.side
-        )
+        if not math.isfinite(max_dollar_vol) or max_dollar_vol <= 0.0 or not math.isfinite(sig) or sig <= 0.0:
+            raise ValueError("non-finite or underflowed price risk")
+        long_vol, short_vol = self._dollar_vol_buckets(sleeve_positions)
+        own, opposite = (long_vol, short_vol) if intent.side == "long" else (short_vol, long_vol)
         alpha = self.cfg.hedge_alpha
         base = max(own, opposite) + alpha * min(own, opposite)
+        if not math.isfinite(base):
+            raise ValueError("non-finite portfolio dollar volatility")
         if base >= max_dollar_vol:
             return 0.0
         # Adding to the smaller side keeps the portfolio in the hedged
@@ -1140,14 +1154,18 @@ class RiskCore:
         # becomes the larger side and the marginal cost changes from
         # alpha*sig to sig.  Solve both linear regimes and take the one the
         # cushion actually reaches.
-        if (
-            own <= opposite
-            and max_dollar_vol < (1.0 + alpha) * opposite
-            and alpha * sig > 0.0
-        ):
-            capacity = (max_dollar_vol - opposite - alpha * own) / (alpha * sig)
+        regime_boundary = (1.0 + alpha) * opposite
+        if not math.isfinite(regime_boundary):
+            raise ValueError("non-finite hedged regime boundary")
+        if own <= opposite and max_dollar_vol < regime_boundary:
+            denominator = alpha * sig
+            if not math.isfinite(denominator) or denominator <= 0.0:
+                raise ValueError("non-finite or underflowed hedge volatility")
+            capacity = (max_dollar_vol - opposite - alpha * own) / denominator
         else:
             capacity = (max_dollar_vol - own - alpha * opposite) / sig if sig > 0.0 else 0.0
+        if not math.isfinite(capacity):
+            raise ValueError("non-finite price capacity")
         return max(0.0, min(intent.desired_notional, capacity))
 
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:
@@ -1205,8 +1223,12 @@ class RiskCore:
         if cushion <= self._floor_breach_buffer(s.equity):
             self._check_floor_breach(s, self.last_snapshot_ts)
 
-        if s.in_canary:
+        try:
             cap_price = self._available_price_notional(intent, sleeve_active, cushion)
+        except ValueError:
+            return Decision("REJECT", 0.0, 0.0, 0.0, "NON_FINITE_PRICE_RISK")
+
+        if s.in_canary:
             if cap_price <= 1e-6:
                 return Decision(
                     "REJECT", 0.0, 0.0,
@@ -1231,7 +1253,6 @@ class RiskCore:
             action = "CANARY"
             reason = "SLEEVE_IN_CANARY_PROBATION"
         else:
-            cap_price = self._available_price_notional(intent, sleeve_active, cushion)
             approved = min(intent.desired_notional, cap_price, cap_struct)
             if approved <= 1e-6:
                 return Decision("REJECT", 0.0, 0.0, self._max_struct_ratio(active, self.total_equity), "PRICE_SURVIVAL_EXHAUSTED")
@@ -1267,13 +1288,17 @@ class RiskCore:
             intent.collateral, intent.side, approved_rounded, intent.horizon_days,
             intent.risk_roots
         )
-        self.in_flight[oid] = new_pos
-
         post_all = active + [new_pos]
         post_sleeve = sleeve_active + [new_pos]
-        dv = self._portfolio_dollar_vol(post_sleeve)
-        s_price = (cushion / dv) if dv > 0 else float("inf")
+        try:
+            dv = self._portfolio_dollar_vol(post_sleeve)
+            s_price = cushion / dv
+            if not math.isfinite(s_price):
+                raise ValueError("non-finite price survival")
+        except (ValueError, ZeroDivisionError):
+            return Decision("REJECT", 0.0, 0.0, 0.0, "NON_FINITE_PRICE_RISK")
         s_struct = self._max_struct_ratio(post_all, self.total_equity)
+        self.in_flight[oid] = new_pos
 
         return Decision(
             action, approved_rounded, round(s_price, 2), round(s_struct, 4), reason, oid
