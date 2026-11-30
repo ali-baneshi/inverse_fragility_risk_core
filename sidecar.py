@@ -260,7 +260,16 @@ class SidecarEngine:
             f.write(json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
+        dir_fd = os.open(self.audit_path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
         self.last_audit_hash = digest
+
+    def _latch_io_failure(self, reason: str) -> None:
+        self.core.mark_fault(reason)
+        self.startup_integrity_halt = "RUNTIME_IO_FAILURE"
 
     def _commit(
         self, pre_state: Dict[str, Any], event: str, payload: Dict[str, Any]
@@ -277,7 +286,7 @@ class SidecarEngine:
             self._persist_atomic()
         except Exception as exc:
             self.core.restore_runtime_state(pre_state)
-            self.core.mark_fault(f"COMMIT_FAILED:{event}")
+            self._latch_io_failure(f"COMMIT_FAILED:{event}")
             return 500, {"error": f"commit failed: {exc}"}
         return 200, {}
 
@@ -315,12 +324,12 @@ class SidecarEngine:
         try:
             self._audit(event, payload)
         except Exception as exc:
-            self.core.mark_fault(f"AUDIT_FAILED:{event}")
+            self._latch_io_failure(f"AUDIT_FAILED:{event}")
             return 500, {"error": f"reject audit failed: {exc}"}
         try:
             self._persist_atomic()
         except Exception as exc:
-            self.core.mark_fault(f"REJECT_PERSIST_FAILED:{event}")
+            self._latch_io_failure(f"REJECT_PERSIST_FAILED:{event}")
             return 500, {"error": f"reject persist failed: {exc}"}
         return 400, {"error": payload.get("error", "rejected")}
 
@@ -332,7 +341,7 @@ class SidecarEngine:
                 return 503, {"error": "sidecar engine is closed"}
             if self.startup_integrity_halt is not None:
                 return 503, {
-                    "error": "startup integrity halt",
+                    "error": "integrity halt",
                     "reason": self.startup_integrity_halt,
                 }
             return self._reject(
@@ -350,7 +359,7 @@ class SidecarEngine:
                 return 503, {"error": "sidecar engine is closed"}
             if self.startup_integrity_halt is not None:
                 return 503, {
-                    "error": "startup integrity halt",
+                    "error": "integrity halt",
                     "reason": self.startup_integrity_halt,
                 }
             if now is None:
@@ -392,7 +401,7 @@ class SidecarEngine:
                 return 503, {"error": "sidecar engine is closed"}
             if self.startup_integrity_halt is not None and route != "/health":
                 return 503, {
-                    "error": "startup integrity halt",
+                    "error": "integrity halt",
                     "reason": self.startup_integrity_halt,
                 }
             if now is None:
@@ -420,7 +429,11 @@ class SidecarEngine:
                     snapshot_age = None
                     reasons.append("SNAPSHOT_AGE_UNREPRESENTABLE")
                 if self.startup_integrity_halt is not None:
-                    reasons.append("STARTUP_INTEGRITY_HALT")
+                    reasons.append(
+                        "RUNTIME_INTEGRITY_HALT"
+                        if self.startup_integrity_halt == "RUNTIME_IO_FAILURE"
+                        else "STARTUP_INTEGRITY_HALT"
+                    )
                 if self.core.fault_halted:
                     reasons.append("FAULT_HALTED")
                 if self.core.recon_mismatch:

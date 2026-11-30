@@ -3193,6 +3193,9 @@ def test_reject_malformed_audit_io_failure_returns_500() -> None:
         assert "error" in payload
         assert engine.core.recon_mismatch is True
         assert analyze_audit_log(audit_path).chain_valid is True
+        assert engine.startup_integrity_halt == "RUNTIME_IO_FAILURE"
+        engine.close()
+        engine = SidecarEngine(state_path, audit_path)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(engine))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -3212,6 +3215,12 @@ def test_reject_malformed_audit_io_failure_returns_500() -> None:
                 connection.close()
             assert status == 500, body
             assert "error" in body
+            connection = http.client.HTTPConnection(host, port, timeout=3.0)
+            connection.request("POST", "/snapshot", body=b"{not json")
+            response = connection.getresponse()
+            assert response.status == 503
+            assert json.loads(response.read())["reason"] == "RUNTIME_IO_FAILURE"
+            connection.close()
             connection = http.client.HTTPConnection(host, port, timeout=3.0)
             connection.request("GET", "/health")
             response = connection.getresponse()
