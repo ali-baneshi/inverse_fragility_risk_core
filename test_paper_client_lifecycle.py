@@ -76,6 +76,13 @@ class PaperClientLifecycleTests(unittest.TestCase):
         self.assertTrue(client.closed)
         self.assert_locks_released()
 
+    def test_feed_gap_configuration_rejects_invalid_values(self):
+        for value in (0.0, -1.0, float("nan"), float("inf"), True):
+            with self.subTest(value=value):
+                self.args.max_feed_gap_sec = value
+                with self.assertRaisesRegex(ValueError, "max_feed_gap_sec"):
+                    hyperliquid_paper.run_paper_session(self.args)
+
     def test_session_failure_closes_client_and_preserves_error(self):
         client = TrackingClient()
         client.fail_context = True

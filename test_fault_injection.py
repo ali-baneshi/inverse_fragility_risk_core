@@ -385,7 +385,7 @@ def drill_frozen_book_lease(tmp: str) -> None:
         sleep=clock.sleep,
     )
     session.run()
-    assert session.error is None
+    assert "PAPER_FEED_DEGRADED_AT_SHUTDOWN" in session.error
     assert session.stale_book_ticks == 3
     assert engine.core.last_snapshot_ts == 1000.0
     blocked = engine.handle(

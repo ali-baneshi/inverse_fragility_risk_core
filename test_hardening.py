@@ -1528,7 +1528,7 @@ def test_paper_frozen_book_stops_lease_renewal() -> None:
             sleep=clock.sleep,
         )
         session.run()
-        assert session.error is None
+        assert "PAPER_FEED_DEGRADED_AT_SHUTDOWN" in session.error
         assert session.stale_book_ticks == 3
         assert all(
             tick.get("error") == "stale_frozen_book"

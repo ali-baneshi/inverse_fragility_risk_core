@@ -1038,6 +1038,7 @@ class PaperConfig:
     book_freshness_sec: float
     context_stale_sec: float
     out_dir: Path
+    max_feed_gap_sec: float = 60.0
 
 
 class PaperSession:
@@ -1080,6 +1081,11 @@ class PaperSession:
         self.stale_context_ticks = 0
         self.pending_expired = 0
         self.stale_book_ticks = 0
+        self.feed_reference_at: Optional[float] = None
+        self.feed_degraded = False
+        self.feed_last_error: Optional[str] = None
+        self.feed_rejected_ticks = 0
+        self.max_observed_feed_gap_sec = 0.0
         self.last_utc_day: Optional[int] = None
         self.day_start_ts: Optional[float] = None
         self.day_open_mid: Optional[float] = None
@@ -1097,6 +1103,29 @@ class PaperSession:
         self.ticks.append(record)
         ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
         ticks_file.flush()
+
+    def _mark_feed_fault(self, reason: str) -> None:
+        code, payload = self.engine.mark_fault(reason, now=self.clock())
+        if code != 200:
+            raise RuntimeError(f"{reason}: feed fault could not be recorded: {payload}")
+
+    def _check_feed_gap(self) -> None:
+        if self.feed_reference_at is None:
+            return
+        gap = max(0.0, self.clock() - self.feed_reference_at)
+        self.max_observed_feed_gap_sec = max(self.max_observed_feed_gap_sec, gap)
+        if gap >= self.cfg.max_feed_gap_sec:
+            self.feed_degraded = True
+            self.feed_last_error = "PAPER_FEED_GAP_EXCEEDED"
+            self._mark_feed_fault("PAPER_FEED_GAP_EXCEEDED")
+            raise RuntimeError(f"PAPER_FEED_GAP_EXCEEDED: {gap:.3f}s without an accepted book")
+
+    def _reject_book(self, ticks_file: Any, record: Dict[str, Any]) -> None:
+        self.feed_degraded = True
+        self.feed_last_error = record["error"]
+        self.feed_rejected_ticks += 1
+        self._record(ticks_file, record)
+        self._check_feed_gap()
 
     def _book_timestamp_issue(self, book: BookSnapshot) -> Optional[str]:
         age_sec = book.received_at - book.exchange_time_ms / 1000.0
@@ -1256,6 +1285,8 @@ class PaperSession:
 
     def run(self) -> None:
         self.started_at = self.clock()
+        if self.feed_reference_at is None:
+            self.feed_reference_at = self.started_at
         self.last_progress = self.started_at
         deadline = self.started_at + self.cfg.duration
         with open(self.ticks_path, "w", encoding="utf-8") as ticks_file:
@@ -1264,7 +1295,14 @@ class PaperSession:
                     tick_started = self.clock()
                     self._tick(ticks_file)
                     self.sleep(max(0.0, self.cfg.poll_sec - (self.clock() - tick_started)))
-                self._close_at_end(ticks_file)
+                self._check_feed_gap()
+                if self.feed_degraded:
+                    self._mark_feed_fault("PAPER_FEED_DEGRADED_AT_SHUTDOWN")
+                    reason = f"PAPER_FEED_DEGRADED_AT_SHUTDOWN: {self.feed_last_error}"
+                    self._close_at_end(ticks_file)
+                    self.error = f"{reason}; {self.error}" if self.error else reason
+                else:
+                    self._close_at_end(ticks_file)
             except Exception as exc:
                 self.error = f"{type(exc).__name__}: {exc}"
             finally:
@@ -1272,6 +1310,9 @@ class PaperSession:
 
     def _tick(self, ticks_file: Any) -> None:
         self.tick_index += 1
+        if self.feed_reference_at is None:
+            self.feed_reference_at = self.clock()
+        self._check_feed_gap()
         context_error: Optional[str] = None
         context_latency_ms: Optional[float] = None
         context_now = self.clock()
@@ -1292,7 +1333,7 @@ class PaperSession:
         try:
             book = self.client.fetch_book(self.cfg.coin)
         except Exception as exc:
-            self._record(
+            self._reject_book(
                 ticks_file,
                 {
                     "seq": self.tick_index,
@@ -1304,7 +1345,7 @@ class PaperSession:
             return
 
         if book.exchange_time_ms < self.last_exchange_time_ms:
-            self._record(
+            self._reject_book(
                 ticks_file,
                 {
                     "seq": self.tick_index,
@@ -1320,7 +1361,7 @@ class PaperSession:
             frozen_for = book.received_at - self.last_exchange_advance_at
             if frozen_for > self.cfg.book_freshness_sec:
                 self.stale_book_ticks += 1
-                self._record(
+                self._reject_book(
                     ticks_file,
                     {
                         "seq": self.tick_index,
@@ -1336,7 +1377,7 @@ class PaperSession:
         timestamp_issue = self._book_timestamp_issue(book)
         if timestamp_issue is not None:
             self.stale_book_ticks += 1
-            self._record(
+            self._reject_book(
                 ticks_file,
                 {
                     "seq": self.tick_index,
@@ -1349,6 +1390,10 @@ class PaperSession:
                 },
             )
             return
+        self._check_feed_gap()
+        self.feed_reference_at = self.clock()
+        self.feed_degraded = False
+        self.feed_last_error = None
         if book.exchange_time_ms != self.last_exchange_time_ms:
             self.last_exchange_time_ms = book.exchange_time_ms
             self.last_exchange_advance_at = book.received_at
@@ -1878,6 +1923,14 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
         raise ValueError("stale_action_sec and book_freshness_sec must be positive")
     if args.context_stale_sec <= 0.0:
         raise ValueError("context_stale_sec must be positive")
+    max_feed_gap_sec = getattr(args, "max_feed_gap_sec", 60.0)
+    if (
+        isinstance(max_feed_gap_sec, bool)
+        or not isinstance(max_feed_gap_sec, (int, float))
+        or not math.isfinite(max_feed_gap_sec)
+        or max_feed_gap_sec <= 0.0
+    ):
+        raise ValueError("max_feed_gap_sec must be positive and finite")
     if args.max_retries < 0 or args.backoff_base_sec <= 0.0 or args.backoff_max_sec <= 0.0:
         raise ValueError("retry and backoff parameters must be non-negative and positive")
     for field in (
@@ -1968,6 +2021,7 @@ def _run_paper_session_with_client(
         book_freshness_sec=args.book_freshness_sec,
         context_stale_sec=args.context_stale_sec,
         out_dir=out_dir,
+        max_feed_gap_sec=getattr(args, "max_feed_gap_sec", 60.0),
     )
     session = PaperSession(engine, client, cfg, ticks_path, clock=clock)
     session.run()
@@ -2057,6 +2111,7 @@ def _run_paper_session_with_client(
             "stale_action_sec": cfg.stale_action_sec,
             "book_freshness_sec": cfg.book_freshness_sec,
             "context_stale_sec": cfg.context_stale_sec,
+            "max_feed_gap_sec": cfg.max_feed_gap_sec,
             "fill_model": (
                 "displayed L2 book VWAP; exits walk by target quantity; "
                 "partial exits retry on subsequent ticks"
@@ -2095,6 +2150,10 @@ def _run_paper_session_with_client(
             "s_struct_on_decisions": _stats(s_struct_values),
             "ticks": len(session.ticks),
             "stale_book_ticks": session.stale_book_ticks,
+            "feed_rejected_ticks": session.feed_rejected_ticks,
+            "feed_degraded": session.feed_degraded,
+            "feed_last_error": session.feed_last_error,
+            "max_observed_feed_gap_sec": round(session.max_observed_feed_gap_sec, 3),
             "pending_expired": session.pending_expired,
             "canary_events": report.canary_triggers,
             "canary_fill_entries": report.canary_fill_entries,
@@ -2179,6 +2238,7 @@ def main() -> None:
     parser.add_argument("--stale-action-sec", type=float, default=10.0)
     parser.add_argument("--book-freshness-sec", type=float, default=5.0)
     parser.add_argument("--context-stale-sec", type=float, default=60.0)
+    parser.add_argument("--max-feed-gap-sec", type=float, default=60.0)
     parser.add_argument("--max-retries", type=int, default=3)
     parser.add_argument("--backoff-base-sec", type=float, default=0.5)
     parser.add_argument("--backoff-max-sec", type=float, default=8.0)
