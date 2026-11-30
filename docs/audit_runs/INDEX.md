@@ -6,3 +6,4 @@
 | 0002 | 2026-11-30 | 30-minute-live-baseline | Public feed, accounting, and telemetry | Baseline reviewed; post-fill telemetry fixed, readiness blockers remain | `fix(paper): snapshot account after simulated fills` |
 | 0003 | 2026-11-30 | 30-minute-post-fix-observation | Public feed, stress, accounting, and telemetry | Reviewed; exchange size precision and readiness blockers remain | `fix(paper): exclude rejected books from stress history` |
 | 0004 | 2026-11-30 | 30-minute-feed-and-funding-observation | Public feed, funding, accounting, and telemetry | Reviewed; quantity precision and readiness blockers remain | `fix(paper): fail sessions on sustained or terminal feed outages` |
+| 0005 | 2026-11-30 | 30-minute-precision-observation | Public feed, precision, accounting, and telemetry | Reviewed; misleading exit-count telemetry fixed, readiness blockers remain | `fix(paper): enforce observed instrument size precision` |

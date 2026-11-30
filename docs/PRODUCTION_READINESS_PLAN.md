@@ -22,6 +22,8 @@ A second 1,801.102-second public BTC observation is recorded in `docs/audit_runs
 
 A third 1,800.675-second observation at `631d90b` exited zero and included one modeled funding cashflow. It again exposed noncompliant quantity precision; details, independent reconciliation, artifact hashes, and later changes not exercised by the process are in `docs/audit_runs/0004-30-minute-feed-and-funding-observation.md`.
 
+A fourth 1,801.138-second observation at `d6d2cfa` exited zero, checked the observed size step, and exposed mislabeled exit counts. Its independent reconciliation, artifact hashes, overlaps, and limitations are in `docs/audit_runs/0005-30-minute-precision-observation.md`; it predates the exit-count fix and does not complete the soak milestone.
+
 A 20.003-second BTC public-data smoke at `4c8acec` exited zero, processed 10 ticks with no trades or recorded feed errors, and verified its audit chain and tamper check. It does not test the later milestone requirements.
 
 ## Ten-minute review: 2026-11-30
