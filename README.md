@@ -49,7 +49,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
    - Valid `reduce_only` intents bypass risk gates; the core cannot ensure an exchange accepts or fills an exit.
    - `In-Flight` order reservation stops millisecond concurrency bursts.
    - `Dead-Man's Lease` (`Fail-Closed`) + `Reconciliation Mismatch Guard` + `NaN/Inf` input guards.
-   - Atomic replacement for the sidecar's core checkpoint; it is not an atomic paper-broker ledger. New risk requires a fresh snapshot after restart.
+   - Atomic replacement for the sidecar's core checkpoint; it is not an atomic paper-broker ledger. New risk and closing-fill accounting require a fresh snapshot after restart; reduce-only intents remain allowed.
    - **Asymmetric Ulysses Timelock:** tightening applies immediately; the Python default loosening delay is configurable and is 24 hours.
    - **Vault Sweep Accounting** (`suggest_vault_sweep` / `record_capital_flow`) records external capital flows separately from trading PnL; it does not transfer assets.
 4. **Tamper-Evident Audit Trail & On-Chain Blueprint:**

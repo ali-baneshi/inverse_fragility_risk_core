@@ -23,6 +23,85 @@ class LegAccountingTests(unittest.TestCase):
                          sleeve_unrealized_pnl={"strategy": 0.0})
         return core
 
+    def test_opening_reservation_cannot_settle_a_phantom_close(self):
+        core = RiskCore()
+        core.register_sleeve("strategy", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [])
+        decision = core.evaluate(
+            TradeIntent("strategy", "BTC", "venue", "USDC", "long", 1000.0), 1001.0
+        )
+        with self.assertRaisesRegex(ValueError, "opening reservation"):
+            core.on_fill(decision.order_id, "strategy", 150.0, 0.05, 1002.0)
+        self.assertTrue(core.fault_halted)
+        self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
+        self.assertIn(decision.order_id, core.in_flight)
+        self.assertEqual(core.positions, [])
+
+    def test_unreserved_phantom_close_is_rejected(self):
+        core = RiskCore()
+        core.register_sleeve("strategy", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [])
+        with self.assertRaisesRegex(ValueError, "recorded position"):
+            core.on_fill(None, "strategy", 150.0, 0.05, 1001.0)
+        self.assertTrue(core.fault_halted)
+        self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
+
+    def test_restored_close_requires_new_snapshot(self):
+        restored = RiskCore.load_state(self.marked_core().dump_state())
+        with self.assertRaisesRegex(ValueError, "snapshot accepted since startup"):
+            restored.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+                             released_unrealized_pnl=100.0, position_id="gain")
+        self.assertTrue(restored.fault_halted)
+        self.assertEqual(restored.sleeves["strategy"].equity, 10000.0)
+        self.assertEqual(len(restored.positions), 2)
+        exit_intent = TradeIntent("strategy", "ETH", "venue", "USDC", "long", 100.0,
+                                  reduce_only=True)
+        self.assertEqual(restored.evaluate(exit_intent, 1002.0).action, "ALLOW")
+
+    def test_single_position_rejects_wrong_asset_or_closing_side(self):
+        for asset, side in (("ETH", "short"), ("BTC", "long")):
+            with self.subTest(asset=asset, side=side):
+                core = RiskCore()
+                core.register_sleeve("strategy", 10000.0)
+                position = Position("strategy", "BTC", "venue", "USDC", "long", 1000.0)
+                core.on_snapshot(1000.0, 10000.0, [position],
+                                 sleeve_unrealized_pnl={"strategy": 0.0})
+                with self.assertRaises(ValueError):
+                    core.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
+                                 asset=asset, side=side)
+                self.assertTrue(core.fault_halted)
+                self.assertEqual(core.sleeves["strategy"].equity, 10000.0)
+                self.assertEqual(core.positions, [position])
+
+    def test_sidecar_persists_rejected_phantom_close_and_reservation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state, audit = root / "state.json", root / "audit.jsonl"
+            with SidecarEngine(state, audit, clock=lambda: 1002.0) as engine:
+                self.assertEqual(engine.handle("/register_sleeve", {
+                    "strategy_id": "strategy", "equity": 10000.0,
+                }, now=999.0)[0], 200)
+                self.assertEqual(engine.handle("/snapshot", {
+                    "total_equity": 10000.0, "positions": [],
+                }, now=1000.0)[0], 200)
+                code, decision = engine.handle("/evaluate", {"intent": {
+                    "strategy_id": "strategy", "asset": "BTC", "venue": "venue",
+                    "collateral": "USDC", "side": "long", "desired_notional": 1000.0,
+                }}, now=1001.0)
+                self.assertEqual(code, 200)
+                code, _ = engine.handle("/fill", {
+                    "order_id": decision["order_id"], "strategy_id": "strategy",
+                    "realized_pnl": 150.0, "raw_return": 0.05,
+                }, now=1002.0)
+                self.assertEqual(code, 400)
+                self.assertTrue(engine.core.fault_halted)
+                self.assertEqual(engine.core.sleeves["strategy"].equity, 10000.0)
+                self.assertIn(decision["order_id"], engine.core.in_flight)
+            with SidecarEngine(state, audit, clock=lambda: 1003.0) as restored:
+                self.assertTrue(restored.core.fault_halted)
+                self.assertEqual(restored.core.sleeves["strategy"].equity, 10000.0)
+                self.assertIn(decision["order_id"], restored.core.in_flight)
+
     def test_zero_net_mark_allows_valid_identified_leg_release(self):
         core = self.marked_core()
         core.on_fill(None, "strategy", 100.0, 0.1, 1001.0,
@@ -141,6 +220,8 @@ class LegAccountingTests(unittest.TestCase):
         self.assertEqual(len(restored.positions), 1)
         self.assertEqual(restored.positions[0].position_id, "gain")
         self.assertEqual(restored.positions[0].unrealized_pnl, 100.0)
+        restored.on_snapshot(1002.0, 10000.0, restored.positions,
+                             sleeve_unrealized_pnl={"strategy": 100.0})
         restored.on_fill(None, "strategy", 100.0, 0.1, 1002.0,
                          released_unrealized_pnl=100.0, position_id="gain")
         self.assertEqual(restored.sleeves["strategy"].equity, 10000.0)
@@ -190,6 +271,9 @@ class LegAccountingTests(unittest.TestCase):
         restored = RiskCore.load_state(core.dump_state())
         self.assertEqual(len(restored.positions), 3)
         self.assertEqual(sum(position.position_id is None for position in restored.positions), 1)
+        with self.assertRaisesRegex(ValueError, "all positions in a marked sleeve"):
+            restored.on_snapshot(1002.0, 10000.0, restored.positions,
+                                 sleeve_unrealized_pnl={"strategy": 0.0})
         with self.assertRaises(ValueError):
             restored.on_fill(None, "strategy", -100.0, -0.1, 1002.0,
                              released_unrealized_pnl=-100.0, position_id="loss")
@@ -223,6 +307,11 @@ class LegAccountingTests(unittest.TestCase):
             with SidecarEngine(state, audit, clock=lambda: 1002.0) as restarted:
                 self.assertIsNone(restarted.core.last_snapshot_ts)
                 self.assertEqual(restarted.core.positions[0].position_id, "gain")
+                self.assertEqual(restarted.handle("/snapshot", {
+                    "total_equity": 10000.0,
+                    "positions": [positions[1]],
+                    "sleeve_unrealized_pnl": {"strategy": 100.0},
+                }, now=1002.0)[0], 200)
                 self.assertEqual(restarted.handle("/fill", {
                     "strategy_id": "strategy", "position_id": "gain",
                     "realized_pnl": 100.0, "raw_return": 0.1,

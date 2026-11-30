@@ -41,13 +41,14 @@ The Python modules use the Python 3.10+ standard library. State-file ownership u
 **Verified in code**
 
 - When the core holds multiple positions, closing fills require a `position_id` and a snapshot with unique per-position IDs and finite `unrealized_pnl` marks whose sum matches the sleeve mark within an absolute tolerance of `1e-8`. A partial close cannot release more than that leg's remaining mark; a completed close must release its full mark. A completed unidentified single-position close must also release the full sleeve mark. Invalid fills and snapshots fault-halt the core.
+- A closing fill requires a recorded position, a snapshot accepted since startup, and no opening `order_id`. For a single recorded position, any supplied asset must match and any supplied execution side must oppose the position. A valid `reduce_only` intent is still allowed while the gate is halted; the subsequent accounting fill can be rejected until reconciliation.
 - Canary entries respect the price-survival capacity as well as the Canary exposure cap. Completed-trade returns at or below -100% are accepted; positive cumulative returns saturate at the largest finite float. Sleeve realized equity is signed, and negative marked sleeve equity causes a persistent halt. A normal acknowledgement cannot clear unresolved insolvency.
 - Checkpoints use schema version 5 and include the last known positions and their supplied IDs and marks. Version 4 has no saved position list; loading it starts with no known positions and requires a fresh snapshot before new risk. A version 1–3 checkpoint with a positive sleeve may be read for inspection but is fault-halted as unverified because past clipped losses cannot be ruled out; the flag survives restart and cannot be acknowledged away. Legacy sleeves with zero equity or unresolved insolvency are rejected. Preserve such state and establish a new session from independently reconciled balances rather than treating it as verified continuity.
 - Aggregated marked and capacity equity, capital-flow scaling, and subsequent cash/mark values must remain finite. `cumulative_realized_pnl` is a running sum of supplied cashflows and starts at zero where older state omitted it.
 
 **Modeling assumption:** The adapter supplies truthful position identities, marks, completed-close status, and cashflows. The core checks internal consistency, not venue truth.
 
-**Out of scope / not guaranteed:** A mark is not independently verified against an exchange; an identified close does not independently prove executed quantity. Checkpointed positions are the last supplied view, not proof of current venue positions. A fresh snapshot is required for new risk after restart, but the core does not prevent a fill from being recorded first. The current paper runner does not atomically persist its independent broker alongside the core and is not a crash-safe or realistic production simulator; see `docs/PRODUCTION_READINESS_PLAN.md`.
+**Out of scope / not guaranteed:** A mark is not independently verified against an exchange; an identified close does not independently prove executed quantity. Checkpointed positions are the last supplied view, not proof of current venue positions. Opening and unkeyed cashflow fills can still be recorded before a post-restart snapshot. The current paper runner does not atomically persist its independent broker alongside the core and is not a crash-safe or realistic production simulator; see `docs/PRODUCTION_READINESS_PLAN.md`.
 
 ## 1b. Historical versions
 
@@ -112,30 +113,51 @@ decision = core.evaluate(
     now=1700000001.0,
 )
 
-# 3. Release In-Flight reservation upon fill (or call core.on_cancel(decision.order_id) on error)
+# 3. Record a confirmed complete entry (cancel only when no order remains live).
+assert decision.order_id is not None
+filled_qty = decision.approved_notional / 95000.0
+entry_price = 95050.0
 core.on_fill(
     order_id=decision.order_id,
     strategy_id="trend_A",
-    realized_pnl=150.0,
-    raw_return=0.05,
-    timestamp=1700086400.0,
+    realized_pnl=0.0,
+    raw_return=0.0,
+    timestamp=1700000002.0,
     expected_price=95000.0,
-    actual_price=95050.0,
+    actual_price=entry_price,
     asset="BTC",
-    side="long",  # execution side: long = buy, short = sell; inferred from the in-flight order when omitted
-    is_close=True,  # False for an opening/increasing fill
-    counts_for_canary=True,  # True only for a completed trade
-    released_unrealized_pnl=None,  # explicit mark release for partial exits; None releases the full mark only on a single-position final close
+    side="long",
+    is_close=False,
+    counts_for_canary=False,
+    filled_notional=filled_qty * entry_price,
 )
 
-# 4. One-Way Cold Vault Sweep (withdraw profits without triggering false drawdown/Canary)
+# 4. Record the later confirmed complete close (zero fees only for this example).
+exit_price = 100000.0
+pnl = filled_qty * (exit_price - entry_price)
+core.on_fill(
+    order_id=None,
+    strategy_id="trend_A",
+    realized_pnl=pnl,
+    raw_return=pnl / (filled_qty * entry_price),
+    timestamp=1700086400.0,
+    expected_price=exit_price,
+    actual_price=exit_price,
+    asset="BTC",
+    side="short",
+    is_close=True,
+    counts_for_canary=True,
+    released_unrealized_pnl=None,
+)
+
+# 5. One-Way Cold Vault Sweep (withdraw profits without triggering false drawdown/Canary)
 sweep = core.suggest_vault_sweep("trend_A", sweep_ratio=0.40, trigger_pct=0.10)
 if sweep > 0:
     # Execute withdrawal externally to cold wallet, then record flow:
     core.record_capital_flow("trend_A", -sweep, is_vault_sweep=True)
 
-# 5. Validate an intent at a boundary without evaluating it (public contract)
-core.validate_intent(TradeIntent(...))  # raises ValueError on malformed input
+# 6. Validate an intent at a boundary without evaluating it (public contract)
+core.validate_intent(TradeIntent("trend_A", "BTC", "binance", "USDC", "long", 100.0))
 ```
 
 Contract notes for the current core, including post-`v0.2.4` fixes:
@@ -171,7 +193,7 @@ Both tokens are required and must differ unless `--allow-insecure-local-dev` is 
 | `POST /register_sleeve` | `{"strategy_id": "A", "equity": 5000}` | Registered `SleeveState`. |
 | `POST /snapshot` | `{"total_equity": 10000, "positions": [...], "asset_daily_returns": {...}, "sleeve_unrealized_pnl": {...}, "market_stress_mult": 1.0}` | `{"ok": true, "recon_mismatch": false}`. The server clock is the lease timestamp. |
 | `POST /evaluate` | `{"intent": {"strategy_id": ..., "asset": ..., "venue": ..., "collateral": ..., "side": ..., "desired_notional": ...}}` | `Decision` JSON (`action`, `approved_notional`, `s_price`, `s_struct`, `reason`, `order_id`). |
-| `POST /fill` | `{"order_id": "...", "strategy_id": "A", "position_id": "...", "realized_pnl": 120.0, "raw_return": 0.04, "trade_realized_pnl": 120.0, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "long", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}`. |
+| `POST /fill` | `{"order_id": null, "strategy_id": "A", "position_id": "...", "realized_pnl": 120.0, "raw_return": 0.04, "trade_realized_pnl": 120.0, "expected_price": ..., "actual_price": ..., "asset": ..., "side": "short", "is_close": true, "counts_for_canary": true, "released_unrealized_pnl": null}` | `{"ok": true}` for a valid close of a recorded long position; `position_id` and mark release are required where applicable. |
 | `POST /cancel` | `{"order_id": "..."}` | Releases `In-Flight` reservation. |
 | `POST /capital_flow` | `{"strategy_id": "A", "delta_amount": -600.0, "is_vault_sweep": true}` | Updates sleeve equity/floor/vault HWM cleanly. Unknown sleeves, non-finite amounts, non-boolean sweep flags, and overdraft withdrawals return HTTP `400` and write `capital_flow_rejected`. |
 | `POST /config` | `{"updates": {"min_s_price": 12.0}}` | `APPLIED_IMMEDIATELY` (tighten) or `TIMELOCKED_UNTIL_<ts>` (loosen). |
@@ -245,7 +267,7 @@ Limitations of this runner: funding uses a recently polled rate for a single cro
 
 ## 7. Operational Runbook & Known Boundaries
 
-- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` with `last_snapshot_ts = None`. New entries remain rejected until a fresh `/snapshot`, while validated `reduce_only` intents remain allowed. A persisted ordinary fault requires an audited acknowledgement; unresolved insolvency and unverified legacy equity cannot be acknowledged away. Startup-integrity halts block all mutations. The paper runner has no durable broker resume.
+- **Crash Recovery:** On restart, `SidecarEngine` loads `state.json` with `last_snapshot_ts = None`. New entries and closing fill accounting require a fresh `/snapshot`, while validated `reduce_only` intents remain allowed. A persisted ordinary fault requires an audited acknowledgement; unresolved insolvency and unverified legacy equity cannot be acknowledged away. Startup-integrity halts block all mutations. The paper runner has no durable broker resume.
 - **Reconciliation Halt Recovery:** If `/health` reports `recon_mismatch: true`, preserve state and logs and independently inspect the source account for missed fills, funding, and capital movements. Record `/capital_flow` only for a genuine external deposit or withdrawal; do not invent a cashflow to force the ledgers to match. There is no automatic exchange-history reconciliation.
 - **Audit Integrity:** `SidecarEngine` verifies the existing `audit.jsonl` chain before appending. A tampered or structurally invalid log causes startup to fail closed. `forensics.py` requires `hash` and `prev_hash` on every non-empty record and reports missing hashes or malformed JSON as tampering.
 - **Invalid Inputs:** A malformed snapshot or fill is rejected with HTTP `400`, sets `recon_mismatch`, and does not mutate the last confirmed accounting state. Duplicate or already-settled order IDs are rejected; reconcile through a fresh snapshot rather than replaying a fill.

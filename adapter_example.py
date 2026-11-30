@@ -291,6 +291,7 @@ def _demo() -> None:
 
     # 4. Stale snapshot blocks new entry, yet reduce_only exit passes immediately!
     core, raw_ex, safe_ex = fresh()
+    safe_ex.create_order("BTC", "long", desired_notional=3000.0, expected_price=100000.0, now=5001.0)
     try:
         safe_ex.create_order("BTC", "long", desired_notional=500.0, expected_price=100000.0, now=5100.0)
         raise AssertionError("Should have been rejected!")

@@ -101,10 +101,12 @@ def test_invalid_and_duplicate_fills_fail_closed() -> None:
     core = _fresh_core()
     decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1001.0)
     assert decision.order_id is not None
-    core.on_fill(decision.order_id, "A", 100.0, 0.01, 1001.0)
+    core.on_fill(decision.order_id, "A", 100.0, 0.01, 1001.0,
+                 is_close=False, counts_for_canary=False, filled_notional=1000.0)
     assert core.sleeves["A"].equity == 10100.0
     try:
-        core.on_fill(decision.order_id, "A", 100.0, 0.01, 1001.0)
+        core.on_fill(decision.order_id, "A", 100.0, 0.01, 1001.0,
+                     is_close=False, counts_for_canary=False, filled_notional=1000.0)
     except ValueError:
         pass
     else:
@@ -128,8 +130,17 @@ def test_slippage_is_side_aware() -> None:
     ]
     for label, side, is_close, actual, expect_canary in cases:
         core = _fresh_core()
+        if is_close:
+            position_side = "short" if side == "long" else "long"
+            position = Position("A", "BTC", "venue", "USDC", position_side, 100.0)
+            core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
+            order_id = None
+        else:
+            decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", side, 100.0), 1000.0)
+            order_id = decision.order_id
+            assert order_id is not None
         core.on_fill(
-            None,
+            order_id,
             "A",
             0.0,
             0.0,
@@ -141,6 +152,7 @@ def test_slippage_is_side_aware() -> None:
             is_close=is_close,
             counts_for_canary=False,
             released_unrealized_pnl=0.0 if is_close else None,
+            filled_notional=100.0 * actual / 100.0 if not is_close else None,
         )
         assert core.sleeves["A"].in_canary is expect_canary, (label, actual)
 
@@ -237,6 +249,8 @@ def test_clock_spoof_cannot_backdate_or_fast_forward_gates() -> None:
     # A far-future fill may advance ordering evidence, but it cannot unlock
     # the Canary time gate; only confirmed snapshots can.
     core = _fresh_core()
+    position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+    core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     sleeve = core.sleeves["A"]
     sleeve.in_canary = True
     sleeve.canary_entered_at = 1000.0
@@ -248,7 +262,8 @@ def test_clock_spoof_cannot_backdate_or_fast_forward_gates() -> None:
 
 def test_closing_fill_releases_mark_without_double_count() -> None:
     core = _fresh_core()
-    core.on_snapshot(1001.0, 8500.0, [], {"BTC": 0.04}, sleeve_unrealized_pnl={"A": -1500.0})
+    position = Position("A", "BTC", "venue", "USDC", "long", 10000.0)
+    core.on_snapshot(1001.0, 8500.0, [position], {"BTC": 0.04}, sleeve_unrealized_pnl={"A": -1500.0})
     assert core.sleeves["A"].unrealized_pnl == -1500.0
     assert core.sleeves["A"].in_canary is False
 
@@ -378,6 +393,8 @@ def test_canary_slippage_shock_restarts_probation() -> None:
 
 def test_floor_breach_is_checked_on_partial_fills_and_empty_snapshot_marks() -> None:
     core = _fresh_core()
+    position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+    core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     sleeve = core.sleeves["A"]
     sleeve.equity = 8100.0
     sleeve.floor = 8000.0
@@ -414,7 +431,8 @@ def test_canary_unlock_respects_stricter_initial_floor() -> None:
         )
     )
     core.register_sleeve("A", 10000.0)
-    core.on_snapshot(1000.0, 10000.0, [], {"BTC": 0.04})
+    position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+    core.on_snapshot(1000.0, 10000.0, [position], {"BTC": 0.04}, sleeve_unrealized_pnl={"A": 0.0})
     sleeve = core.sleeves["A"]
     sleeve.in_canary = True
     sleeve.canary_entered_at = 1000.0
@@ -529,9 +547,11 @@ def test_opening_fill_does_not_count_for_canary() -> None:
     sleeve.canary_entered_at = 1000.0
     sleeve.ema_equity = 10000.0
 
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1001.0)
+    assert decision.order_id is not None
     core.on_fill(
-        None, "A", realized_pnl=-5.0, raw_return=0.0, timestamp=1001.0,
-        is_close=False, counts_for_canary=False,
+        decision.order_id, "A", realized_pnl=-5.0, raw_return=0.0, timestamp=1001.0,
+        is_close=False, counts_for_canary=False, filled_notional=100.0,
     )
     assert sleeve.canary_trades == 0
     assert sleeve.canary_cum_ret == 0.0
@@ -1793,8 +1813,10 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     # Slippage shock: an old heartbeat must not backdate canary_entered_at.
     core = _fresh_core()
     sleeve = core.sleeves["A"]
+    decision = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 1001.0)
+    assert decision.order_id is not None
     core.on_fill(
-        None,
+        decision.order_id,
         "A",
         0.0,
         0.0,
@@ -1805,17 +1827,20 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
         side="long",
         is_close=False,
         counts_for_canary=False,
+        filled_notional=103.0,
     )
     assert sleeve.in_canary is True
     assert sleeve.canary_entered_at == 100_000.0
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 20
-    core.on_snapshot(100_001.0, 10_000.0, [])
+    core.on_snapshot(100_001.0, 10_000.0, core.positions, sleeve_unrealized_pnl={"A": 0.0})
     core.on_fill(None, "A", 1.0, 0.01, 100_002.0)
     assert sleeve.in_canary is True, "stale snapshot backdated the Canary wall-time gate"
 
     # Floor breach: same rule via the heartbeat path.
     core = _fresh_core()
+    position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+    core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     sleeve = core.sleeves["A"]
     sleeve.equity = 8100.0
     sleeve.floor = 8000.0
@@ -1833,13 +1858,15 @@ def test_canary_stale_snapshot_does_not_unlock_early() -> None:
     assert sleeve.canary_entered_at == 100_000.0
     sleeve.canary_cum_ret = 0.20
     sleeve.canary_trades = 20
-    core.on_snapshot(100_001.0, 8050.0, [])
+    core.on_snapshot(100_001.0, 8050.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     core.on_fill(None, "A", 1.0, 0.01, 100_002.0)
     assert sleeve.in_canary is True, "floor-breach Canary was backdated by a stale snapshot"
 
 
 def test_conservative_total_equity_blocks_unconfirmed_gain_inflation() -> None:
     core = _fresh_core()
+    position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+    core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     try:
         core.on_fill(
             None,
@@ -2508,6 +2535,8 @@ def test_paper_end_of_run_retries_transient_fetch_errors() -> None:
 
 def test_partial_close_requires_explicit_released_upnl() -> None:
     core = _fresh_core()
+    position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+    core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
     try:
         core.on_fill(
             None,
@@ -2584,7 +2613,9 @@ def test_forensics_blank_lines_canary_entries_and_sizing_shave() -> None:
         audit_path = Path(tmp) / "audit.jsonl"
         engine = SidecarEngine(Path(tmp) / "state.json", audit_path)
         engine.handle("/register_sleeve", {"strategy_id": "A", "equity": 10000.0}, now=1000.0)
-        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": []}, now=1001.0)
+        engine.handle("/snapshot", {"total_equity": 10000.0, "positions": [{
+            "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+            "side": "long", "notional": 100.0}], "sleeve_unrealized_pnl": {"A": 0.0}}, now=1001.0)
         engine.handle(
             "/fill",
             {
@@ -4155,6 +4186,8 @@ def test_canary_geometric_compounding_and_sign_guard() -> None:
     sleeve.in_canary = True
     sleeve.canary_entered_at = 1000.0
     for ts in (1001.0, 1002.0):
+        position = Position("A", "BTC", "venue", "USDC", "long", 100.0)
+        core.on_snapshot(ts, core.total_equity, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.on_fill(
             None, "A", realized_pnl=10.0, raw_return=0.10, timestamp=ts,
             is_close=True, counts_for_canary=True,

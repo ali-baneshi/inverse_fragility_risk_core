@@ -8,7 +8,7 @@ clocks and books so the failure behavior is reproducible and fast.
 from __future__ import annotations
 
 import tempfile
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -154,7 +154,7 @@ def drill_canary_probation(tmp: str) -> None:
         "/evaluate", {"intent": _intent(desired_notional=200.0)}, now=1000.0
     )[1]
     assert entry["action"] in ("ALLOW", "RESIZE"), entry
-    engine.handle(
+    fill_code, fill_payload = engine.handle(
         "/fill",
         {
             "order_id": entry["order_id"],
@@ -171,6 +171,7 @@ def drill_canary_probation(tmp: str) -> None:
         },
         now=1000.0,
     )
+    assert fill_code == 200, fill_payload
     sleeve = engine.core.sleeves["A"]
     assert sleeve.in_canary is True
 
@@ -180,29 +181,46 @@ def drill_canary_probation(tmp: str) -> None:
     assert probation["action"] == "CANARY", probation
     assert probation["approved_notional"] <= 0.05 * 10000.0 + 1e-6
     assert probation["approved_notional"] < 1000.0
+    cancel_code, cancel_payload = engine.handle("/cancel", {"order_id": probation["order_id"]}, now=1001.0)
+    assert cancel_code == 200, cancel_payload
 
     returns = [0.05, 0.05, -0.20, 0.05, 0.05, 0.05]
     now = 1000.0
     for index, raw_return in enumerate(returns):
         now += 40.0
-        engine.handle(
+        positions = [asdict(engine.core.positions[0])] if index == 0 else []
+        snapshot_code, snapshot_payload = engine.handle(
             "/snapshot",
-            {"total_equity": engine.core.total_equity, "positions": []},
+            {"total_equity": engine.core.total_equity, "positions": positions,
+             "sleeve_unrealized_pnl": {"A": 0.0}},
             now=now,
         )
-        engine.handle(
+        assert snapshot_code == 200, snapshot_payload
+        if index > 0:
+            evaluate_code, approved = engine.handle(
+                "/evaluate", {"intent": _intent(desired_notional=200.0)}, now=now
+            )
+            assert evaluate_code == 200 and approved["order_id"], approved
+            entry_code, entry_payload = engine.handle("/fill", {
+                "order_id": approved["order_id"], "strategy_id": "A", "realized_pnl": 0.0,
+                "raw_return": 0.0, "is_close": False, "counts_for_canary": False,
+                "filled_notional": approved["approved_notional"],
+            }, now=now)
+            assert entry_code == 200, entry_payload
+        notional = engine.core.positions[0].notional
+        close_code, close_payload = engine.handle(
             "/fill",
             {
                 "strategy_id": "A",
-                # Keep realized PnL sign-consistent with the reported return so
-                # the drawdown slice (-0.20) books a loss, not a phantom gain.
-                "realized_pnl": 10.0 if raw_return >= 0 else -10.0,
+                "realized_pnl": notional * raw_return,
                 "raw_return": raw_return,
                 "is_close": True,
                 "counts_for_canary": True,
+                "asset": "BTC", "side": "short",
             },
             now=now,
         )
+        assert close_code == 200, close_payload
         if index < len(returns) - 1:
             assert sleeve.in_canary is True, f"unlocked too early at trade {index + 1}"
     assert sleeve.in_canary is False, "time and return gates never unlocked the sleeve"

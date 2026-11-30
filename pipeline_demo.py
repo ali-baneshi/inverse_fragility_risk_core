@@ -1,8 +1,9 @@
-"""End-to-end closed loop: Pre-Flight X-Ray -> Derived RiskCore Config -> Out-of-Sample Live Replay."""
+"""Synthetic out-of-sample replay through X-Ray and RiskCore."""
 
 from __future__ import annotations
 
 import random
+import math
 from dataclasses import dataclass
 from typing import List, Sequence, Tuple
 
@@ -80,7 +81,15 @@ def replay_oos(
     plan: DeploymentPlan,
     slippage_shock_step: int = -1,
 ) -> Tuple[float, float, float, float]:
-    """Compare Raw Unprotected 1.0x vs X-Ray + RiskCore Protected on Out-of-Sample returns."""
+    """Compare unprotected and protected long-only synthetic returns."""
+    for raw_return in oos_returns:
+        try:
+            valid = (not isinstance(raw_return, bool) and isinstance(raw_return, (int, float))
+                     and math.isfinite(raw_return) and raw_return >= -1.0)
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError("synthetic long-only returns must be finite and at least -1")
     # 1. Raw unprotected 1.0x
     raw_eq = 10000.0
     raw_peak = raw_eq
@@ -126,15 +135,29 @@ def replay_oos(
         slip = 0.03 if t == slippage_shock_step else 0.0
         eff_r = r - slip
         pnl = dec.approved_notional * eff_r
+        entry_notional = dec.approved_notional * (1.0 + slip)
         core.on_fill(
             order_id=dec.order_id,
             strategy_id="strat",
-            realized_pnl=pnl,
-            raw_return=eff_r,
+            realized_pnl=0.0,
+            raw_return=0.0,
             timestamp=now + 2.0,
             expected_price=100.0,
             actual_price=100.0 * (1.0 + slip),
             asset="ASSET",
+            side="long",
+            is_close=False,
+            counts_for_canary=False,
+            filled_notional=entry_notional,
+        )
+        core.on_fill(
+            order_id=None,
+            strategy_id="strat",
+            realized_pnl=pnl,
+            raw_return=pnl / entry_notional,
+            timestamp=now + 2.0,
+            asset="ASSET",
+            side="short",
         )
         new_eq = core.sleeves["strat"].equity
         prot_peak = max(prot_peak, new_eq)
@@ -152,14 +175,10 @@ def main() -> None:
     is_bomb = [-0.30 if rng.random() < 0.035 else rng.gauss(0.012, 0.003) for _ in range(250)]
     is_overfit = [rng.gauss(0.0018, 0.012) for _ in range(250)]
 
-    # Out-of-sample live reality (100 simulations each)
-    # 1. Honest Trend stays healthy, with a mid-flight volatility spike + slippage shock at t=100
-    # 2. Smooth Tail-Bomb explodes twice in live market (-35% hits)
-    # 3. Overfit Scalper had zero true edge in reality (-0.2% live slippage/fee bleed per trade!)
     cases = [
         ("1. Honest Trend (Healthy OOS + Vol Spike)", is_trend, 5, "trend"),
-        ("2. Smooth Tail-Bomb (2 Live Explosions)", is_bomb, 3, "bomb"),
-        ("3. Overfit Scalper (Zero True Edge Live)", is_overfit, 500, "overfit"),
+        ("2. Smooth Tail-Bomb (Random OOS Losses)", is_bomb, 3, "bomb"),
+        ("3. Overfit Scalper (Negative-Drift OOS)", is_overfit, 500, "overfit"),
     ]
 
     for title, is_rets, trials, kind in cases:

@@ -39,7 +39,8 @@ class EconomicAccountingTests(unittest.TestCase):
     def test_insolvent_cash_is_not_clipped_and_round_trips(self):
         core = RiskCore()
         core.register_sleeve("A", 10000.0)
-        core.on_snapshot(1000.0, 10000.0, [])
+        position = Position("A", "BTC", "venue", "USDC", "short", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
         self.assertEqual(core.sleeves["A"].equity, -5000.0)
         self.assertEqual(core.confirmed_total_equity, -5000.0)
@@ -55,9 +56,17 @@ class EconomicAccountingTests(unittest.TestCase):
     def test_credits_after_insolvency_do_not_erase_debt(self):
         core = RiskCore()
         core.register_sleeve("A", 10000.0)
-        core.on_snapshot(1000.0, 10000.0, [])
-        core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
-        core.on_fill(None, "A", 2000.0, 0.2, 1002.0)
+        positions = [
+            Position("A", "BTC", "venue", "USDC", "short", 10000.0,
+                     position_id="loss", unrealized_pnl=0.0),
+            Position("A", "ETH", "venue", "USDC", "long", 10000.0,
+                     position_id="gain", unrealized_pnl=0.0),
+        ]
+        core.on_snapshot(1000.0, 10000.0, positions, sleeve_unrealized_pnl={"A": 0.0})
+        core.on_fill(None, "A", -15000.0, -1.5, 1001.0,
+                     position_id="loss", released_unrealized_pnl=0.0)
+        core.on_fill(None, "A", 2000.0, 0.2, 1002.0,
+                     position_id="gain", released_unrealized_pnl=0.0)
         self.assertEqual(core.sleeves["A"].equity, -3000.0)
         self.assertEqual(core.confirmed_total_equity, -3000.0)
         self.assertTrue(core.fault_halted)
@@ -142,9 +151,11 @@ class EconomicAccountingTests(unittest.TestCase):
     def test_canary_compounding_does_not_overflow_checkpoint(self):
         core = RiskCore()
         core.register_sleeve("A", 10000.0)
-        core.on_snapshot(1000.0, 10000.0, [])
+        position = Position("A", "BTC", "venue", "USDC", "long", 1e-308)
+        core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.start_canary("A", 1000.0)
         core.on_fill(None, "A", 1.0, 1e308, 1001.0)
+        core.on_snapshot(1002.0, 10001.0, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.on_fill(None, "A", 1.0, 1e308, 1002.0)
         self.assertTrue(math.isfinite(core.sleeves["A"].canary_cum_ret))
         self.assertTrue(core.sleeves["A"].in_canary)
@@ -154,7 +165,8 @@ class EconomicAccountingTests(unittest.TestCase):
     def test_canary_cannot_enter_at_the_survival_floor(self):
         core = RiskCore()
         core.register_sleeve("A", 10000.0)
-        core.on_snapshot(1000.0, 10000.0, [])
+        position = Position("A", "BTC", "venue", "USDC", "long", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.on_fill(None, "A", -2000.0, -0.2, 1001.0)
         decision = core.evaluate(
             TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1002.0
@@ -167,7 +179,8 @@ class EconomicAccountingTests(unittest.TestCase):
     def test_canary_entry_obeys_price_survival_limit(self):
         core = RiskCore()
         core.register_sleeve("A", 10000.0)
-        core.on_snapshot(1000.0, 10000.0, [])
+        position = Position("A", "BTC", "venue", "USDC", "long", 10000.0)
+        core.on_snapshot(1000.0, 10000.0, [position], sleeve_unrealized_pnl={"A": 0.0})
         core.on_fill(None, "A", -1900.0, -0.19, 1001.0)
         decision = core.evaluate(
             TradeIntent("A", "BTC", "venue", "USDC", "long", 1000.0), 1002.0

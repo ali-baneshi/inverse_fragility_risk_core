@@ -678,6 +678,8 @@ class RiskCore:
         Multi-position closes require ``position_id`` and adapter-supplied
         per-position marks consistent with the latest snapshot. A partial close
         reduces that leg's mark; a completed close removes that position.
+        A close requires a position and a snapshot accepted since startup;
+        opening reservations cannot be used to authorize closing fills.
         """
         try:
             _require_text(strategy_id, "strategy_id")
@@ -722,6 +724,8 @@ class RiskCore:
             in_flight_position: Optional[Position] = None
             if order_id is not None:
                 _require_text(order_id, "order_id")
+                if is_close:
+                    raise ValueError("opening reservation cannot authorize a closing fill")
                 in_flight_position = self.in_flight.get(order_id)
                 if in_flight_position is None:
                     raise ValueError(f"Unknown or already-settled order_id: {order_id}")
@@ -769,6 +773,16 @@ class RiskCore:
                 position for position in self.positions if position.strategy_id == strategy_id
             ]
             open_positions = len(sleeve_positions)
+            if is_close and self.last_snapshot_ts is None:
+                raise ValueError("closing fill requires a snapshot accepted since startup")
+            if is_close and not sleeve_positions:
+                raise ValueError("closing fill requires a recorded position")
+            if is_close and open_positions == 1:
+                only_position = sleeve_positions[0]
+                if asset is not None and _canonical_asset(asset) != _canonical_asset(only_position.asset):
+                    raise ValueError("fill asset does not match the recorded position")
+                if side is not None and side == only_position.side:
+                    raise ValueError("closing fill side must oppose the recorded position")
             target_position = None
             identified_single = (
                 open_positions == 1 and sleeve_positions[0].position_id is not None

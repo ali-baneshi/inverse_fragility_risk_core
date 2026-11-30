@@ -38,21 +38,21 @@ Starting equity: `$10,000`. Comparing a fair fixed exposure (`0.6x`), `Two-Numbe
 
 ---
 
-## Experiment 3 — Closed-Loop `X-Ray -> RiskCore -> Out-of-Sample Live Replay` (100 Runs × 250 Trades)
+## Experiment 3 — Synthetic `X-Ray -> RiskCore` Replay
 
-Implemented in `pipeline_demo.py`. `xray.py` inspects backtest returns + user's `25%` ruin boundary + trial count `M`, automatically derives `RiskConfig`, and deploys into unseen out-of-sample live markets:
+**Verified in code:** `pipeline_demo.py` generates 250 synthetic in-sample returns and 100 separately seeded synthetic out-of-sample paths of 250 returns per case. It derives a `RiskConfig` with a 25% ruin boundary, then models long-only entries and closes without actual exchange orders. Only the preceding completed return is supplied to the next risk snapshot. The trend case has a simulated volatility spike and a 3% entry-slippage shock. Tail-bomb losses occur randomly with 4% probability per step, not exactly twice.
 
-| Strategy | X-Ray Decision | Raw Unprotected `1.0x` (Med Final / MaxDD) | Protected `X-Ray + RiskCore` (Med Final / MaxDD) |
+One observed `python3 pipeline_demo.py` run produced:
+
+| Synthetic case | X-Ray decision | Raw `1.0x` (median final / median max drawdown) | Protected (median final / median max drawdown) |
 | :--- | :--- | :---: | :---: |
-| **1. Honest Trend** (5 trials, OOS vol spike + 3% slip shock) | `DEPLOY_ACTIVE` (`min_s_price=7.6`, `vol_floor=5.8%`) | `$134,729` / `38.1%` | `$64,578` (`p10=$23,459`) / **`28.3%`** |
-| **2. Smooth Tail-Bomb** (95% win rate, 2 live `-35%` hits) | **`BLOCKED_PRE_FLIGHT`** (`DANGEROUS`) | `$2,378` (`p10=$398`) / `89.3%` | **`$10,000`** / **`0.0%`** |
-| **3. Overfit Scalper** (500 trials, zero live edge, `-0.2%` bleed) | **`DEPLOY_COLD_START_CANARY`** (`0.15x` / 5% canary) | `$5,954` / `44.5%` | **`$9,744`** / **`2.9%`** |
+| Honest trend | `DEPLOY_ACTIVE` (`min_s_price=6.92`, `vol_floor=5.8%`) | `$134,729` / `38.1%` | `$72,187` (`p10=$25,001`) / `29.7%` |
+| Tail bomb | `BLOCKED_PRE_FLIGHT` (`DANGEROUS`) | `$2,378` (`p10=$398`) / `89.3%` | `$10,000` / `0.0%` |
+| Negative-drift scalper | `DEPLOY_COLD_START_CANARY` (`0.15x` / 5% Canary) | `$5,954` / `44.5%` | `$9,744` / `2.9%` |
 
-**Key Finding:** Discovering live that an overfit scalper was illusory cost only **`$256`** (`-2.6%`) instead of **`$4,046`** (`-40.5%`).
+**Modeling assumption:** The synthetic protected replay uses the supplied returns and a one-step 3% entry-slippage shock; completed-trade return divides net PnL by actual entry notional. It has no live feed, venue execution, funding, margin, liquidation, or crash recovery. The demonstration explicitly uses `max_s_struct=0.90`; the configuration default is `0.30`, not a validated safety recommendation.
 
-The protected replay feeds `RiskCore` only the previous step's completed return. An earlier revision passed the current step's return into `on_snapshot` before trading it, which inflated the volatility estimate and over-tightened the protected Honest Trend result (`$27,872`). The corrected run is `$64,578`; the raw unprotected result is unchanged.
-
-The deployment bridge used `max_s_struct=0.90` for these single-strategy demonstrations so the price-survival constraint was visible. The current default `0.30` is a configuration value, not a validated safety recommendation or approval for live use.
+**Out of scope / not guaranteed:** These simulated outcomes do not demonstrate a real strategy edge or expected live loss. Earlier historical revisions reported `$27,872` and `$64,578` for protected trend; their inputs and implementation differed and should not be substituted for the observed current run.
 
 ---
 

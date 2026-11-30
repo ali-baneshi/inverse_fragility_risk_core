@@ -39,7 +39,8 @@ class FinancialBoundaryTests(unittest.TestCase):
     def test_short_return_at_and_below_negative_one_is_valid(self):
         for raw_return in (-1.0, -1.5):
             with self.subTest(raw_return=raw_return):
-                core = self.core_with_mark([], 0.0)
+                position = Position("A", "BTC", "venue", "USDC", "short", 1000.0)
+                core = self.core_with_mark([position], 0.0)
                 core.start_canary("A", 1000.0)
                 core.on_fill(None, "A", raw_return * 1000.0, raw_return, 1001.0)
                 self.assertEqual(core.sleeves["A"].equity, 10000.0 + raw_return * 1000.0)
@@ -71,7 +72,8 @@ class FinancialBoundaryTests(unittest.TestCase):
         self.assertFalse(core.fault_halted)
 
     def test_insolvency_preserves_realized_loss_and_halts_across_restart(self):
-        core = self.core_with_mark([], 0.0)
+        position = Position("A", "BTC", "venue", "USDC", "short", 10000.0)
+        core = self.core_with_mark([position], 0.0)
         core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
         self.assertEqual(core.sleeves["A"].equity, -5000.0)
         self.assertEqual(core.sleeves["A"].cumulative_realized_pnl, -15000.0)
@@ -93,7 +95,8 @@ class FinancialBoundaryTests(unittest.TestCase):
         self.assertEqual(restored.sleeves["A"].cumulative_realized_pnl, 0.0)
 
     def test_unhalted_insolvency_checkpoint_is_rejected(self):
-        core = self.core_with_mark([], 0.0)
+        position = Position("A", "BTC", "venue", "USDC", "short", 10000.0)
+        core = self.core_with_mark([position], 0.0)
         core.on_fill(None, "A", -15000.0, -1.5, 1001.0)
         state = json.loads(core.dump_state())
         state["fault_halted"] = False
@@ -118,7 +121,10 @@ class FinancialBoundaryTests(unittest.TestCase):
                 self.assertEqual(engine.handle("/register_sleeve", {
                     "strategy_id": "A", "equity": 10000.0}, now=999.0)[0], 200)
                 self.assertEqual(engine.handle("/snapshot", {
-                    "total_equity": 10000.0, "positions": []}, now=1000.0)[0], 200)
+                    "total_equity": 10000.0,
+                    "positions": [{"strategy_id": "A", "asset": "BTC", "venue": "venue",
+                                   "collateral": "USDC", "side": "short", "notional": 10000.0}],
+                    "sleeve_unrealized_pnl": {"A": 0.0}}, now=1000.0)[0], 200)
                 code, _ = engine.handle("/fill", {
                     "strategy_id": "A", "realized_pnl": -15000.0,
                     "raw_return": -1.5}, now=1001.0)

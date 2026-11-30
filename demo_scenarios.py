@@ -41,7 +41,8 @@ def run_demos() -> None:
 
     # 4. Unrealized loss shrinks cushion immediately (without waiting for close!)
     # trend_A has -$500 unrealized PnL -> effective cushion drops from $1,000 to $500 -> max BTC drops from $2,500 to $1,250
-    core.on_snapshot(t + 10, 9500.0, [], {"BTC": 0.04}, sleeve_unrealized_pnl={"trend_A": -500.0})
+    loss_pos = Position("trend_A", "ETH", "venue_A", "USDC", "short", 1e-8)
+    core.on_snapshot(t + 10, 9500.0, [loss_pos], {"BTC": 0.04}, sleeve_unrealized_pnl={"trend_A": -500.0})
     d4 = core.evaluate(TradeIntent("trend_A", "BTC", "venue_A", "USDC", "long", 2500.0), now=t + 11)
     assert d4.action == "RESIZE" and abs(d4.approved_notional - 1250.0) < 1.0
     print(f"[4]  Unrealized -$500 loss     -> {d4.action:6s} | size=${d4.approved_notional:7.2f} (cut in half!) | S_price={d4.s_price:5.2f}")
@@ -61,7 +62,9 @@ def run_demos() -> None:
     print(f"[6]  Reconciliation mismatch   -> {d6.action:6s} | {d6.reason}")
 
     # 7. Isolated sleeve failure: meanrev_B dies into Canary, trend_A stays untouched
-    core.on_snapshot(t + 80, 10000.0, [], {"BTC": 0.04})
+    b_position = Position("meanrev_B", "SOL", "venue_B", "USDT", "long", 5000.0)
+    core.on_snapshot(t + 80, 10000.0, [b_position], {"BTC": 0.04},
+                     sleeve_unrealized_pnl={"meanrev_B": 0.0})
     core.on_fill(None, "meanrev_B", realized_pnl=-950.0, raw_return=-0.19, timestamp=t + 80)
     d7_b = core.evaluate(TradeIntent("meanrev_B", "SOL", "venue_B", "USDT", "long", 2000.0), now=t + 81)
     d7_a = core.evaluate(TradeIntent("trend_A", "BTC", "venue_A", "USDC", "long", 1500.0), now=t + 81)
@@ -71,13 +74,20 @@ def run_demos() -> None:
     core.on_cancel(d7_b.order_id); core.on_cancel(d7_a.order_id)
 
     # 8. Reality-Gap slippage brake + Time-gated Canary unlock
+    a_short = Position("trend_A", "BTC", "venue_A", "USDC", "short", 1000.0)
+    core.on_snapshot(t + 85, core.total_equity, [a_short], {"BTC": 0.04},
+                     sleeve_unrealized_pnl={"trend_A": 0.0})
     core.on_fill(None, "trend_A", realized_pnl=-10.0, raw_return=-0.01, timestamp=t + 85,
                  expected_price=100.0, actual_price=103.0, asset="BTC", side="long")
     assert core.sleeves["trend_A"].in_canary is True
+    canary_position = Position("trend_A", "BTC", "venue_A", "USDC", "long", 300.0)
     for i in range(15):
+        core.on_snapshot(t + 90 + i * 30, core.total_equity, [canary_position],
+                         sleeve_unrealized_pnl={"trend_A": 0.0})
         core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90 + i * 30)
     assert core.sleeves["trend_A"].in_canary is True  # blocked by 24h time gate
-    core.on_snapshot(t + 90000, core.total_equity, [], {"BTC": 0.04})
+    core.on_snapshot(t + 90000, core.total_equity, [canary_position], {"BTC": 0.04},
+                     sleeve_unrealized_pnl={"trend_A": 0.0})
     core.on_fill(None, "trend_A", realized_pnl=3.0, raw_return=0.01, timestamp=t + 90000)
     assert core.sleeves["trend_A"].in_canary is False
     print(f"[8]  Slippage->Canary->24h OK  -> unlocked={not core.sleeves['trend_A'].in_canary}")
@@ -102,6 +112,9 @@ def run_demos() -> None:
     print(f"[10] Ulysses Timelock          -> tighten={r_tight}, loosen={r_loose} -> activated after 24h!")
 
     # 11. One-Way Cold Vault Sweep & Capital Flow: withdraw realized profit without false Canary or Recon Halt!
+    sweep_position = Position("trend_A", "BTC", "venue_A", "USDC", "long", 5000.0)
+    reborn.on_snapshot(now2 + 90005, reborn.total_equity, [sweep_position],
+                       sleeve_unrealized_pnl={"trend_A": 0.0})
     reborn.on_fill(None, "trend_A", realized_pnl=2000.0, raw_return=0.40, timestamp=now2 + 90005)
     sweep_amt = reborn.suggest_vault_sweep("trend_A", sweep_ratio=0.50, trigger_pct=0.10)
     assert sweep_amt > 500.0

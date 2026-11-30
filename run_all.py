@@ -22,6 +22,8 @@ def _run_script(cmd: list[str], label: str) -> None:
         print(f"[FAIL] {label} ({dt:.0f} ms)\n{res.stdout}\n{res.stderr}")
         sys.exit(1)
     print(f"[PASS] {label:38s} ({dt:6.0f} ms)")
+    if res.stderr:
+        print(f"[STDERR] {label}:\n{res.stderr}", file=sys.stderr, end="")
 
 
 def _check_sidecar_hash_chain() -> None:
@@ -30,6 +32,9 @@ def _check_sidecar_hash_chain() -> None:
         audit_p = Path(d) / "audit.jsonl"
         eng = SidecarEngine(Path(d) / "state.json", audit_p)
         eng.handle("/register_sleeve", {"strategy_id": "A", "equity": 5000})
+        eng.handle("/snapshot", {"total_equity": 5000, "positions": [{
+            "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+            "side": "long", "notional": 5000}], "sleeve_unrealized_pnl": {"A": 0}})
         eng.handle("/fill", {"strategy_id": "A", "realized_pnl": 1200.0, "raw_return": 0.24})
         _, h = eng.handle("/health", {})
         sweep = h["suggested_vault_sweeps"]["A"]
@@ -41,7 +46,8 @@ def _check_sidecar_hash_chain() -> None:
         # Tamper detection test
         audit_p.write_text(audit_p.read_text(encoding="utf-8").replace("1200.0", "9200.0"), encoding="utf-8")
         rep_bad = analyze_audit_log(audit_p)
-        assert rep_bad.chain_valid is False and rep_bad.tamper_line == 2
+        assert rep_bad.chain_valid is False and rep_bad.tamper_line == 3
+        eng.close()
     dt = (time.perf_counter() - t0) * 1000.0
     print(f"[PASS] {'Sidecar + VaultSweep + SHA256 Tamper':38s} ({dt:6.0f} ms)")
 
@@ -49,7 +55,7 @@ def _check_sidecar_hash_chain() -> None:
 def main() -> None:
     py = sys.executable
     _run_script([py, "demo_scenarios.py"], "12 Hardened Production Scenarios")
-    _run_script([py, "-m", "unittest", "test_adapter_order_failures", "test_trade_realized_pnl", "test_filled_notional", "test_cli_init_safety", "test_sidecar_ownership", "test_volatility_identity", "test_production_core", "test_economic_accounting", "test_leg_accounting", "test_operational_health", "test_paper_tick_accounting", "test_paper_freshness", "test_paper_funding_guard", "test_paper_close_outcome", "test_paper_rate_limit", "test_paper_client_lifecycle", "test_paper_candle_integrity", "test_documentation_contract"], "Adapter, Accounting and CLI Checks")
+    _run_script([py, "-m", "unittest", "test_adapter_order_failures", "test_trade_realized_pnl", "test_filled_notional", "test_cli_init_safety", "test_sidecar_ownership", "test_volatility_identity", "test_production_core", "test_economic_accounting", "test_leg_accounting", "test_operational_health", "test_paper_tick_accounting", "test_paper_freshness", "test_paper_funding_guard", "test_paper_close_outcome", "test_paper_rate_limit", "test_paper_client_lifecycle", "test_paper_candle_integrity", "test_documentation_contract", "test_verification_runner", "test_pipeline_replay"], "Adapter, Accounting and CLI Checks")
     _run_script([py, "test_invariants.py"], "5,000-Step Adversarial Fuzzer")
     _run_script([py, "test_hardening.py"], "Core Hardening Regressions")
     _run_script([py, "test_fault_injection.py"], "Fault-Injection Stress Drill")
@@ -59,7 +65,7 @@ def main() -> None:
     _check_sidecar_hash_chain()
     _run_script([py, "research/test_research.py"], "Path A Real-Data Research (offline)")
     _run_script([py, "test_hygiene.py"], "Repository Hygiene & Doc-Drift Gate")
-    print(f"\nALL {SUITE_COUNT} VERIFICATION SUITES PASSED CLEANLY.")
+    print(f"\nALL {SUITE_COUNT} VERIFICATION SUITES PASSED.")
 
 
 if __name__ == "__main__":

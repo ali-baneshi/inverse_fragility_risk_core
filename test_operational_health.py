@@ -19,12 +19,13 @@ class OperationalHealthTests(unittest.TestCase):
         self.engine = SidecarEngine(self.state, self.audit)
         self.addCleanup(self.engine.close)
 
-    def register_and_snapshot(self):
+    def register_and_snapshot(self, positions=None):
         self.assertEqual(self.engine.handle("/register_sleeve", {
             "strategy_id": "A", "equity": 10000.0,
         }, now=999.0)[0], 200)
         self.assertEqual(self.engine.handle("/snapshot", {
-            "total_equity": 10000.0, "positions": [],
+            "total_equity": 10000.0, "positions": positions or [],
+            "sleeve_unrealized_pnl": {"A": 0.0},
         }, now=1000.0)[0], 200)
 
     def test_health_distinguishes_liveness_from_gate_readiness(self):
@@ -67,10 +68,16 @@ class OperationalHealthTests(unittest.TestCase):
         json.dumps(health, allow_nan=False)
 
     def test_insolvency_is_visible_in_health_and_forensics_once(self):
-        self.register_and_snapshot()
-        for timestamp, pnl in ((1001.0, -15000.0), (1002.0, 1000.0)):
+        positions = [
+            {"strategy_id": "A", "asset": asset, "venue": "venue", "collateral": "USDC",
+             "side": side, "notional": 10000.0, "position_id": identity, "unrealized_pnl": 0.0}
+            for asset, side, identity in (("BTC", "short", "loss"), ("ETH", "long", "gain"))
+        ]
+        self.register_and_snapshot(positions)
+        for timestamp, pnl, identity in ((1001.0, -15000.0, "loss"), (1002.0, 1000.0, "gain")):
             self.assertEqual(self.engine.handle("/fill", {
                 "strategy_id": "A", "realized_pnl": pnl, "raw_return": pnl / 10000.0,
+                "position_id": identity, "released_unrealized_pnl": 0.0,
             }, now=timestamp)[0], 200)
         _, health = self.engine.handle("/health", {}, now=1002.0)
         self.assertEqual(health["status"], "halted")
@@ -135,7 +142,10 @@ class OperationalHealthTests(unittest.TestCase):
         self.assertEqual(analyze_audit_log(self.audit).fault_halts, 1)
 
     def test_restart_keeps_halt_visible(self):
-        self.register_and_snapshot()
+        self.register_and_snapshot([{
+            "strategy_id": "A", "asset": "BTC", "venue": "venue", "collateral": "USDC",
+            "side": "short", "notional": 10000.0,
+        }])
         self.assertEqual(self.engine.handle("/fill", {
             "strategy_id": "A", "realized_pnl": -15000.0, "raw_return": -1.5,
         }, now=1001.0)[0], 200)

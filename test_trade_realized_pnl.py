@@ -61,6 +61,12 @@ class CompletedTradeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             engine, _ = _paper_engine(tmp)
             self.addCleanup(engine.close)
+            self.assertEqual(engine.handle("/snapshot", {
+                "total_equity": 10000.0,
+                "positions": [{"strategy_id": "A", "asset": "BTC", "venue": "venue",
+                               "collateral": "USDC", "side": "long", "notional": 100.0}],
+                "sleeve_unrealized_pnl": {"A": 0.0},
+            }, now=1000.0)[0], 200)
             guarded = GuardedExchange(Exchange(equity=10000.0), engine.core, "A", "venue", "USDC")
             guarded.create_order("BTC", "short", 100.0, 100.0, reduce_only=True, now=1001.0)
             self.assertEqual(engine.core.sleeves["A"].equity, 9999.0)
