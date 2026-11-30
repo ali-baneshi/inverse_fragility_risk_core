@@ -5,14 +5,14 @@ described in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md` and summarized below.
 
 ## The Problem
 
-`RiskCore` gates every new order against a live view of exposure:
+`RiskCore` evaluates non-reduce-only entry intents against its supplied exposure view:
 
 ```
 active = self.positions + list(self.in_flight.values())
 ```
 
 `self.in_flight` holds an order from `evaluate()` until the exchange confirms it.
-`self.positions` is the confirmed book, refreshed by `on_snapshot()`.
+`self.positions` is the adapter-supplied book, refreshed by `on_snapshot()`; it is not independently verified venue truth.
 
 The gap was at the fill boundary. `on_fill()` released the in-flight reservation
 but never moved the now-confirmed entry into `self.positions`. Between the fill
@@ -64,7 +64,7 @@ if not is_close and in_flight_position is not None:
     ))
 ```
 
-The next authoritative `on_snapshot()` replaces `self.positions` wholesale, so
+The next adapter-supplied `on_snapshot()` replaces `self.positions` wholesale, so
 there is no double counting. The in-flight reservation now bridges
 `evaluate -> fill`, and the fill bridges into the confirmed book.
 
