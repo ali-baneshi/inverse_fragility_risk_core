@@ -25,7 +25,7 @@ $$\sigma_{\text{eff}}(a, H) = \max\big(\sigma_{\text{fast}},\; \sigma_{\text{slo
 - $M_{\text{stress}} \ge 1.0$: Optional external market-fragility multiplier (default `1.0`; e.g., populated by `market_stress.py`).
 - Before an asset has an observation, its daily base is `max(0.05, vol_floor)`. On the first observation, both estimates initialize to `max(abs(return), vol_floor)` rather than applying the recurrences above.
 
-Volatility estimates use stripped, uppercased asset identities, matching structural asset identity. Snapshot return maps reject duplicate canonical identities. Legacy state aliases are merged at load by taking the maximum of each fast and slow estimate; this may temporarily restrict sizing but avoids discarding a higher stored estimate.
+Volatility estimates use canonical asset identities; legacy alias merging and duplicate rejection are specified in the core API reference in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`. Maximum-based merging can temporarily restrict sizing.
 
 ### 3.2 Heuristic Portfolio Dollar-Volatility Aggregation
 $$V_{\text{long}} = \sum_{i \in \text{Long}} N_i\,\sigma_{\text{eff}}(a_i, H_i), \qquad V_{\text{short}} = \sum_{j \in \text{Short}} N_j\,\sigma_{\text{eff}}(a_j, H_j)$$
@@ -48,22 +48,15 @@ $$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot 
    Every position expands into a set of fault-domain keys, including its implicit asset root:
    $$K(p) = \{\text{asset}:a,\; \text{venue}:v,\; \text{coll}:c,\;\text{root}:a\} \cup \{\text{root}:r \mid r \in p.\text{risk\_roots}\}$$
    $$S_{\text{struct}} = \max_{k} \left(\frac{\sum_{p:\, k \in K(p)} N_p}{\text{Total Equity}}\right) \;\le\; S_{\text{struct,max}}$$
-   This catches hidden DeFi composability overlap (e.g., `ETH_PERP` on Binance/USDT + `stETH` on a DEX/USDC sharing `root:ETH`). Before reserving a new entry, the core checks the unrounded post-decision ratio across all domains. An existing breach in an unrelated domain also blocks new entries; validated `reduce_only` intents still bypass the gate. Floating-point boundary cases can be rejected rather than resized.
+   This catches hidden DeFi composability overlap (e.g., `ETH_PERP` on Binance/USDT + `stETH` on a DEX/USDC sharing `root:ETH`). See the core API reference for post-decision and floating-point boundary checks.
 
 ---
 
 ## 4. Guards Against Six Failure Modes
 
-| Failure Trap | What Goes Wrong in Real Bots | Defense Built Into `RiskCore` |
-| :--- | :--- | :--- |
-| **1. Burning-Building Trap** | Stale telemetry or breached caps block closing an existing position. | **Rule 0:** a validated `reduce_only` intent bypasses risk gates; exchange execution is not guaranteed. |
-| **2. Concurrency Burst** | A bug fires 20 orders in 10ms before exchange confirms fills; risk engine thinks account is empty. | **In-Flight Reservation:** Approved orders immediately reserve capacity until `on_fill` or `on_cancel`. Direct `RiskCore` access requires external synchronization; `SidecarEngine` serializes only cooperating calls through that engine. |
-| **3. Split-Brain / Ledger Drift** | Unlogged funding, manual trades, or rogue bots cause virtual sleeves to diverge from exchange balance. | **Reconciliation Guard:** `on_snapshot` gates new entries with `RECONCILIATION_MISMATCH_HALT`; see the core API reference for tolerance. A paper ledger is not exchange truth or crash-safe recovery. |
-| **4. Crash Amnesia** | Bot crashes mid-drawdown and restarts with fresh memory, forgetting `Floor` and `Canary`. | Sidecar checkpoint writes use a temporary file, `fsync`, and replacement; the core reloads with `last_snapshot_ts = None`. This does not atomically include the paper broker. |
-| **5. NaN / Inf Poisoning** | Indicator divide-by-zero passes `NaN` notional; IEEE-754 comparisons evaluate `False`, bypassing gates! | **Finiteness Guard:** Intent and snapshot numeric fields are range- and finiteness-checked. Validated `reduce_only` intents bypass the clock gate. |
-| **6. Operator Tilt & External Withdrawals** | Panicked operator loosens rules at 3 AM; or withdrawing profits triggers false drawdown/Canary. | **Ulysses Timelock** (immediate tightening; configurable loosening delay, 24h by default) + **`record_capital_flow`** (rescales `Floor`/`EMA` for external flows). |
+Valid `reduce_only` bypasses core risk and clock gates, not sidecar integrity halts or exchange execution. Approved orders reserve capacity until `on_fill` or `on_cancel`; direct `RiskCore` access requires external synchronization, and `SidecarEngine` serializes only cooperating calls through that engine. Reconciliation mismatch gates entries with `RECONCILIATION_MISMATCH_HALT`. Sidecar checkpoints use temporary-file replacement and `fsync`; reload clears `last_snapshot_ts`, and the paper broker is not included atomically. Intent and snapshot numeric fields are range- and finiteness-checked. Tightening applies immediately, loosening is timelocked (24h default), and `record_capital_flow` rescales floor/EMA. See the API reference for exact validation and recovery boundaries.
 
-Backdated snapshots, new fills, capital flows and config requests fail the high-water check, subject to the retry exceptions in the API reference. Price capacity first adds to the smaller side at `hedge_alpha * sigma` until sides meet, then at `sigma`. Canary subtracts committed sleeve exposure and respects capacity. The sidecar audits before replacing the core checkpoint; this does not atomically include the paper broker. Verification drills do not establish unattended production readiness. Exact APIs, identity and clock boundaries, accounting, recovery and paper assumptions are in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+Backdated snapshots, new fills, capital flows and config requests fail the high-water check, subject to the retry exceptions in the API reference. Price capacity first adds to the smaller side at `hedge_alpha * sigma` until sides meet, then at `sigma`; Canary subtracts committed sleeve exposure and respects capacity. The sidecar audits before replacing the checkpoint. Verification drills do not establish unattended production readiness. Exact APIs, identity and clock boundaries, accounting, recovery and paper assumptions are in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
 ---
 

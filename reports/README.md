@@ -1,23 +1,10 @@
 # Reports — historical summaries and retention
 
-The tracked summaries describe particular past runs; they are not updated by
-every new run and do not establish the current system's readiness. The operator
-must choose an output directory, verify and retain its raw evidence, and manage
-disk capacity. The runner does not automatically rotate or purge logs, create a
-tracked report, or independently verify exchange execution. `artifacts/`,
-`research/data/*.json`, and the listed `research/results/` outputs are
-git-ignored, but an arbitrary user-selected output directory need not be.
-The `--clean` options can delete prior evidence; see the relevant runbook before
-using them. Retain raw evidence securely for as long as the evaluation requires.
+Summaries are historical, not automatically updated or proof of readiness. Choose an output directory, verify and securely retain evidence, and manage capacity: the runner does not rotate or purge logs, create tracked reports, or independently verify execution. `artifacts/`, `research/data/*.json`, and listed `research/results/` outputs are git-ignored; arbitrary paths may not be. `--clean` can delete evidence; consult the runbook first.
 
 Tracked summaries:
 
-- `path_a_summary.json` — a historical Path A real-data 5-stage study.
-- `live_paper_summary.json` — a historical public-data paper session.
+- `path_a_summary.json`: Path A 5-stage real-data study.
+- `live_paper_summary.json`: public-data paper session.
 
-`test_hygiene.py` (wired into `run_all.py`) enforces that no tracked file
-exceeds 250 KiB, that no files named `ticks.jsonl` or `audit.jsonl` are tracked,
-that no home-directory
-absolute paths leak into tracked JSON/Markdown, and that the whole tracked
-working-tree file total is below 1,200,000 bytes. It does not verify the factual
-accuracy of all reports, the integrity of external data, or untracked artifacts.
+`test_hygiene.py` in `run_all.py` checks the 250-KiB tracked per-file and <1,200,000-byte total limits, excludes tracked `ticks.jsonl`/`audit.jsonl`, and checks home paths in tracked JSON/Markdown. It does not verify report accuracy, external data or untracked artifacts. Previous text: `git show 4afa9b6:reports/README.md`.
