@@ -1,0 +1,113 @@
+"""Stale or future venue timestamps must not renew leases or simulate fills."""
+
+import io
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from hyperliquid_paper import PaperSession
+from sidecar import SidecarEngine
+from test_fault_injection import _FakeClock, _paper_config
+from test_paper_tick_accounting import DepthClient
+
+
+class TimestampClient(DepthClient):
+    def __init__(self, clock):
+        super().__init__(clock)
+        self.offset_ms = 0
+
+    def fetch_book(self, coin):
+        book = super().fetch_book(coin)
+        return replace(book, exchange_time_ms=book.exchange_time_ms + self.offset_ms)
+
+
+class PaperFreshnessTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.engine = SidecarEngine(root / "state.json", root / "audit.jsonl")
+        self.addCleanup(self.engine.close)
+        self.assertEqual(self.engine.handle("/register_sleeve", {
+            "strategy_id": "A", "equity": 10000.0,
+        }, now=999.0)[0], 200)
+        self.clock = _FakeClock(1000.0)
+        self.client = TimestampClient(self.clock)
+        self.session = PaperSession(
+            self.engine, self.client, _paper_config(self.temporary.name),
+            root / "ticks.jsonl", clock=self.clock, sleep=self.clock.sleep,
+        )
+        self.output = io.StringIO()
+        self.session.pending_action = {
+            "kind": "entry", "side": "long", "decision_mid": 100.0,
+            "decision_ts": 1000.0,
+        }
+
+    def test_advancing_old_books_never_refresh_lease_or_fill(self):
+        self.client.offset_ms = -600000
+        self.session.last_exchange_time_ms = 399000
+        for _ in range(2):
+            self.session._tick(self.output)
+            self.assertEqual(self.session.ticks[-1]["error"], "stale_book_timestamp")
+            self.assertIsNone(self.engine.core.last_snapshot_ts)
+            self.assertIsNone(self.session.broker.position)
+            self.assertEqual(self.session.last_exchange_time_ms, 399000)
+            self.clock.now += 1.0
+        self.clock.now = 1012.0
+        self.client.offset_ms = 0
+        self.session._tick(self.output)
+        self.assertEqual(self.session.ticks[-1]["action"]["reason"], "STALE_PENDING_ACTION")
+        self.assertIsNone(self.session.broker.position)
+
+    def test_future_book_never_refreshes_lease_or_fills(self):
+        for offset_ms in (1, 6000):
+            with self.subTest(offset_ms=offset_ms):
+                self.client.offset_ms = offset_ms
+                self.session._tick(self.output)
+                self.assertEqual(self.session.ticks[-1]["error"], "future_book_timestamp")
+                self.assertIsNone(self.engine.core.last_snapshot_ts)
+                self.assertIsNone(self.session.broker.position)
+                self.assertEqual(self.session.last_exchange_time_ms, 0)
+
+    def test_freshness_boundary_is_inclusive(self):
+        self.client.offset_ms = -5000
+        self.session._tick(self.output)
+        self.assertNotIn("error", self.session.ticks[-1])
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(self.engine.core.last_snapshot_ts, 1000.0)
+
+    def test_end_of_run_does_not_fill_against_advancing_old_books(self):
+        self.session._tick(self.output)
+        self.assertIsNotNone(self.session.broker.position)
+        self.clock.now = 2000.0
+        self.client.offset_ms = -600000
+        self.session._close_at_end(self.output)
+        self.assertIsNotNone(self.session.error)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(self.session.trades, [])
+        self.assertEqual(len([tick for tick in self.session.ticks if tick.get("end_of_run")]), 3)
+
+    def test_end_of_run_does_not_fill_against_future_books(self):
+        self.session._tick(self.output)
+        self.assertIsNotNone(self.session.broker.position)
+        self.clock.now += 1.0
+        self.client.offset_ms = 6000
+        self.session._close_at_end(self.output)
+        self.assertIsNotNone(self.session.error)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(self.session.trades, [])
+
+    def test_end_of_run_does_not_fill_against_frozen_book(self):
+        self.session._tick(self.output)
+        self.clock.now += 6.0
+        self.client.offset_ms = -6000
+        self.session._close_at_end(self.output)
+        self.assertIn("frozen", self.session.ticks[-3]["error"])
+        self.assertIsNotNone(self.session.error)
+        self.assertIsNotNone(self.session.broker.position)
+        self.assertEqual(self.session.trades, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1033,6 +1033,14 @@ class PaperSession:
         ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
         ticks_file.flush()
 
+    def _book_timestamp_issue(self, book: BookSnapshot) -> Optional[str]:
+        age_sec = book.received_at - book.exchange_time_ms / 1000.0
+        if age_sec > self.cfg.book_freshness_sec:
+            return "stale_book_timestamp"
+        if age_sec < 0.0:
+            return "future_book_timestamp"
+        return None
+
     def _observe_market_volatility(self, book: BookSnapshot) -> Optional[float]:
         """Return a new volatility observation, or ``None`` on a calm tick.
 
@@ -1244,7 +1252,23 @@ class PaperSession:
                     },
                 )
                 return
-        else:
+        timestamp_issue = self._book_timestamp_issue(book)
+        if timestamp_issue is not None:
+            self.stale_book_ticks += 1
+            self._record(
+                ticks_file,
+                {
+                    "seq": self.tick_index,
+                    "local_ts": _local_iso(book.received_at),
+                    "utc_ts": _utc_iso(book.received_at),
+                    "error": timestamp_issue,
+                    "exchange_time_ms": book.exchange_time_ms,
+                    "book_age_sec": round(book.received_at - book.exchange_time_ms / 1000.0, 3),
+                    "book_freshness_sec": self.cfg.book_freshness_sec,
+                },
+            )
+            return
+        if book.exchange_time_ms != self.last_exchange_time_ms:
             self.last_exchange_time_ms = book.exchange_time_ms
             self.last_exchange_advance_at = book.received_at
 
@@ -1565,7 +1589,12 @@ class PaperSession:
                     frozen_for = final_book.received_at - self.last_exchange_advance_at
                     if frozen_for > self.cfg.book_freshness_sec:
                         self.stale_book_ticks += 1
-                else:
+                        raise RuntimeError("end-of-run book timestamp is frozen")
+                timestamp_issue = self._book_timestamp_issue(final_book)
+                if timestamp_issue is not None:
+                    self.stale_book_ticks += 1
+                    raise RuntimeError(f"end-of-run {timestamp_issue}")
+                if final_book.exchange_time_ms != self.last_exchange_time_ms:
                     self.last_exchange_time_ms = final_book.exchange_time_ms
                     self.last_exchange_advance_at = final_book.received_at
                 # Book any funding hour crossed since the last tick before the
@@ -1618,8 +1647,6 @@ class PaperSession:
                     "decision_mid": decision_mid,
                     "stale_delay_sec": round(stale_delay, 3),
                 }
-                if frozen_for > self.cfg.book_freshness_sec:
-                    action_record["frozen_book_sec"] = round(frozen_for, 3)
                 if outage_gap_bps is not None:
                     action_record["outage_gap_bps"] = round(outage_gap_bps, 6)
                 remaining, trade, fill_info = _apply_exit(
@@ -1915,10 +1942,11 @@ def _run_paper_session_owned(args: argparse.Namespace, ownership: Any) -> Dict[s
                 "partial exits retry on subsequent ticks"
             ),
             "funding_payments": (
-                "hourly Hyperliquid funding applied on each crossed UTC hour; "
-                "long pays positive funding, short receives it; booked to the "
-                "broker ledger and mirrored through /fill with "
-                "is_close=False, counts_for_canary=False"
+                "estimated from the latest polled rate on a single crossed UTC "
+                "hour; long pays positive funding, short receives it. A gap "
+                "of multiple hours with exposure marks a fault and advances "
+                "the cursor without reconstructing missed funding. Rates are "
+                "not verified as finalized settlement."
             ),
             "broker_ledger": "independent cash ledger updated only by paper fills, fees, and injected drift",
             "stress_neutral_fields": {
