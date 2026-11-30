@@ -68,7 +68,7 @@ Executes all 12 production scenarios, the `GuardedExchange` adapter checks, the 
 
 ### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
 ```bash
-# 1. X-Ray a CSV of trade returns and derive a safe deployment plan
+# 1. X-Ray a CSV of trade returns and derive an exploratory modeled plan
 python3 cli.py xray sample_trades.csv --column return --ruin-dd 0.25 --trials 5 --out plan.json
 
 # 2. Initialize RiskCore persistent state from the plan

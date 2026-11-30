@@ -43,10 +43,10 @@ def derive_deployment_plan(
     vol_floor = max(report.std_ret, 0.03)
     min_s_price = max(6.0, ruin_dd / (report.safe_left_f * vol_floor))
     cfg = RiskConfig(
-        min_s_price=round(min_s_price, 2),
+        min_s_price=min_s_price,
         max_s_struct=max_s_struct,
         initial_floor_ratio=1.0 - ruin_dd,
-        vol_floor=round(vol_floor, 4),
+        vol_floor=vol_floor,
         canary_ratio=0.05,
         canary_unlock_ret=0.12,
         canary_unlock_trades=15,

@@ -250,6 +250,12 @@ python3 cli.py forensics audit.jsonl
 
 `cli.py eval` is a one-shot state transition: it writes the updated state JSON atomically but does not create an `audit.jsonl`. Approved entry reservations remain in the state file across invocations and reduce later capacity, but this CLI provides no fill or cancellation command to settle them. Treat this command as a diagnostic, not a complete execution integration; use a fresh disposable state for experiments and the audited sidecar for an actual order lifecycle. Do not delete or reset a reservation if a corresponding order might still execute. The `forensics` command analyzes a log produced by the sidecar or another writer that follows the same hash-chain format.
 
+**Verified in code:** For a deployable X-Ray report, the exploratory bridge sets `vol_floor = max(report.std_ret, 0.03)`, `min_s_price = max(6.0, ruin_dd / (report.safe_left_f * vol_floor))`, and `initial_floor_ratio = 1 - ruin_dd`, retaining the computed floating-point values. Other caps and Canary can reduce sizing.
+
+**Modeling assumption:** This illustrative calibration treats the standard deviation of supplied per-trade returns as a daily asset-volatility proxy and maps `safe_left_f` to a neutral-stress, one-day, single-position starting notional fraction. That dimensional equivalence is not established by the data.
+
+**Out of scope / not guaranteed:** `safe_left_f` is not enforced as an independent position cap. Different horizons, hedge credit, equity, prices, fees, and rounding can change actual sizing; historical bootstrap outcomes do not establish future risk, executable liquidity, or profitability.
+
 ---
 
 ## 6. Live Public-Data Paper Runner (`hyperliquid_paper.py`)
