@@ -14,6 +14,8 @@ Focused core-accounting, checkpoint, and health changes are tracked separately; 
 
 Current regression evidence: `python3 -m unittest -v test_economic_accounting test_leg_accounting test_production_core` passed 38 tests, `python3 -m unittest -v test_operational_health` passed eight tests, `python3 run_all.py` passed 11 suites, and `~/.foundry/bin/forge test` passed 46 tests. The default `forge` on this machine is a different program. Earlier completed-trade tests emitted file-handle `ResourceWarning`s; these results are not evidence of a clean long-running lifecycle.
 
+The 1,800.17-second public BTC baseline and its limitations are recorded in `docs/audit_runs/0002-30-minute-live-baseline.md`. It ran code loaded before the post-fill telemetry and documentation changes and does not satisfy the planned post-remediation soak.
+
 ## Ten-minute review: 2026-11-30
 
 A 600.81-second BTC live-data paper run processed 301 ticks and three trades, finished flat with zero broker/core reconciliation difference, and passed its audit hash check. Reported net PnL was -$9.39971377, including $8.99883044 in modeled fees. This short run is not a soak test or evidence that fills, margin, or recovery are realistic.
