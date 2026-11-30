@@ -49,61 +49,9 @@ The Python modules use the Python 3.10+ standard library. State-file ownership u
 
 **Out of scope / not guaranteed:** A mark is not independently verified against an exchange; an identified close does not independently prove executed quantity. Checkpointed positions are the last supplied view, not proof of current venue positions. A fresh snapshot is required for new risk after restart, but the core does not prevent a fill from being recorded first. The current paper runner does not atomically persist its independent broker alongside the core and is not a crash-safe or realistic production simulator; see `docs/PRODUCTION_READINESS_PLAN.md`.
 
-## 1b. Frozen core `v0.2.1` notes
+## 1b. Historical versions
 
-`v0.2.1` (tag on top of `v0.2.0`) freezes the core after the post-audit remediation. Behavioural changes since `v0.2.0`:
-
-- **Canary is a total-exposure cap.** In Canary the sleeve's already-committed exposure is subtracted before sizing a new order (`remaining_canary = eff_eq * canary_ratio - used_canary`), so a dying sleeve cannot stack multiple orders up to a multiple of `canary_ratio`.
-- **Monotonic HTTP sidecar clock.** `SidecarEngine` uses `LocalMonotonicClock` (wall anchor + `time.monotonic`) by default, so an NTP step-back cannot reject `/snapshot` or `/fill`. Deterministic callers still pass an explicit `now=`.
-- **Post-write audit hash.** `_audit` writes, flushes, and `fsync`s before advancing `last_audit_hash`, so a disk error cannot desync the chain.
-- **`clock_skew_rejects` surfaced.** `forensics.py` counts and prints `CLOCK_SKEW_DETECTED` rejections.
-- **`market_stress` non-negative bounds.** Negative telemetry and non-positive `spread_vs_normal` raise `ValueError`.
-- **`cli.py init --now`.** Deterministic Canary initialization for historical replays.
-
-## 1c. Frozen core `v0.2.2` notes
-
-`v0.2.2` froze the core on top of `v0.2.1`; `v0.2.3` and `v0.2.4` supersede it (see §1d and §1e). Behavioural changes introduced by `v0.2.2`:
-
-- **Close fills must release their mark.** `on_fill` requires an explicit finite `released_unrealized_pnl` for every partial close and every close that does not count for Canary. The only omission allowed is a completed Canary-counting close on a sleeve with at most one confirmed position. A missing release sets `recon_mismatch=True`.
-- **Full UUID order IDs.** `evaluate` uses `uuid.uuid4().hex`, so an active `in_flight` reservation cannot be overwritten by a truncated-prefix collision.
-- **Audit-first sidecar writes.** Every mutating route snapshots the pre-mutation core, appends and `fsync`s the audit record, then persists state atomically. If either step fails, the core is restored, `recon_mismatch=True` is set, and the route returns HTTP `500`. The guarantee is audit-first: after a persist failure the audit log may be ahead of `state.json`, never behind a persisted mutation.
-- **Strict RFC 8259 JSON and socket timeout.** The HTTP sidecar rejects bare `NaN`, `Infinity`, and `-Infinity`, and uses a 10-second handler timeout. Loading an existing state with a conflicting explicit `RiskConfig` raises `ValueError`.
-- **Forensics detail.** Internal blank audit lines invalidate the chain at the exact line. `canary_fill_entries`, `sizing_shaved_pct`, `total_rejected_notional`, and `blank_lines` are reported alongside the retained `canary_triggers`.
-- **X-Ray trim and zero-loss flag.** The top-three trim keeps at least three observations, and an all-positive return stream receives `NO_LOSING_TRADES_OBSERVED`.
-
-This describes the historical `v0.2.2` research freeze, not the current working tree.
-
----
-
-## 1d. Frozen core `v0.2.3` notes
-
-`v0.2.3` froze the core on top of `v0.2.2`; `v0.2.4` supersedes it (see §1e). Behavioural changes since `v0.2.2`:
-
-- **Atomic return seeding.** `RiskCore.observe_returns` validates the whole batch before applying any observation, so `[0.05, 0.08, NaN]` leaves the volatility estimate untouched. `SidecarEngine.handle("/seed_returns", ...)` restores the captured pre-state before returning HTTP `400`.
-- **Persisted reconciliation halt.** `dump_state` serializes `recon_mismatch` and `load_state` restores it, so a malformed `/snapshot` or `/fill` keeps the sidecar halted across a restart until a reconciled snapshot clears it. Legacy state without the field loads as `False`; a non-boolean value raises `ValueError`.
-- **Strict state JSON.** `RiskCore.load_state` rejects bare `NaN`, `Infinity`, and `-Infinity` tokens.
-- **Reject-path I/O safety.** A fail-closed rejection audits first, then persists the halt flag. If either write fails, the in-memory core stays halted and the route returns a clean HTTP `500` JSON payload instead of crashing the handler thread.
-- **Partial-mutation rollback.** Every mutating route passes its captured pre-state into `_reject`, so a mid-mutation `ValueError` cannot leave half-applied accounting state behind.
-- **Forensics first-fill Canary.** `analyze_audit_log` initializes `last_canary[sid]=False` on `register_sleeve`, so a sleeve whose very first `/fill` trips Canary is counted in `canary_fill_entries`. Consecutive fills inside Canary are not double-counted, and a sleeve already shown in Canary by an earlier `CANARY` evaluation is not falsely counted.
-
-This describes the historical `v0.2.3` research freeze, not the current working tree.
-
----
-
-## 1e. Frozen core `v0.2.4` notes
-
-`v0.2.4` was a historical frozen core (tag on top of `v0.2.3`). Behavioural changes introduced since `v0.2.3`:
-
-- **Runtime rollback preserves live state.** `SidecarEngine._commit` and `_reject` restore an in-memory `snapshot_runtime_state()` checkpoint instead of reloading `dump_state()`. A rejected `/cancel`, `/config`, `/capital_flow`, `/register_sleeve`, or `/seed_returns` therefore leaves `positions`, `in_flight`, `last_snapshot_ts`, `market_stress_mult`, sleeves, vols, config, and `clock_high_water` byte-for-byte unchanged. Disk `dump_state` / `load_state` remain fail-closed for cold restarts.
-- **Sticky fault halt.** `fault_halted` and `fault_reason` are persisted separately from transient `recon_mismatch`. `on_snapshot` may update reconciliation drift but never clears a fault halt. Non-`reduce_only` intents are rejected with `FAULT_HALT_OPERATOR_RESET_REQUIRED`; `reduce_only=True` remains always allowed. Recovery requires the audited `POST /acknowledge_fault` route with a non-empty reason.
-- **Lock-ordered HTTP clock.** When `now` is omitted, `SidecarEngine.handle` acquires `self.lock` before reading `self.clock()`. Concurrent HTTP requests therefore receive timestamps in lock-acquisition order and cannot trip a spurious `CLOCK_SKEW_DETECTED`.
-- **Canonical look-through roots.** Fault-key tokens are canonicalized before matching: asset, collateral, and root tokens are stripped and uppercased, venue tokens are stripped and lowercased. A `risk_roots` entry containing `:` is used verbatim; a bare name is prefixed once with `root:`. `("ETH",)` and `("root:ETH",)` map to the same fault domain. Crucially, every asset implicitly joins its own `root:ASSET` domain, so a spot position with `asset="BTC"` and a derivative with `asset="BTC_CARRY", risk_roots=("BTC",)` collide in the same structural bulkhead. Deduplication via `set(...)` prevents a single position from being double-counted inside one bucket.
-- **Scale-safe floor buffer.** The Canary floor-breach buffer is `min(0.02 * equity, 0.25 * (1 - initial_floor_ratio) * equity)`, so a high `initial_floor_ratio` cannot trap a healthy sleeve in permanent Canary.
-- **Un-stressed slippage brake.** The Reality-Gap brake compares realized slippage to `max(sigma_fast, sigma_slow, vol_floor)`, so market stress cannot make the brake more permissive during a liquidity vacuum.
-- **Pending config activation first.** `request_config_update` activates any matured `pending_cfg` before deciding whether a new request loosens or tightens.
-- **Forensics and X-Ray exit semantics.** `forensics.py` exits `1` on an invalid chain and `0` on a valid chain. X-Ray caps `safe_left_f` at `0.15` when no losing trades were observed.
-
-The current working tree includes subsequent changes and is not the frozen `v0.2.4` core.
+`v0.2.4` and earlier release notes describe historical versions, not the current core. Their dated audit history remains in `docs/06_IMPLEMENTATION_LOG.md`; current behavior and limitations are documented here and in `docs/PRODUCTION_READINESS_PLAN.md`.
 
 ---
 

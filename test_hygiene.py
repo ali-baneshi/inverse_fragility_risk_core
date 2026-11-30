@@ -137,11 +137,11 @@ def run_hygiene_tests() -> None:
             "docs/05 still claims the paper runner does not model funding payments"
         )
     if "v0.2.4" not in guide:
-        problems.append("docs/05 does not document the current frozen core v0.2.4")
+        problems.append("docs/05 does not identify historical core v0.2.4")
     if "/acknowledge_fault" not in guide:
         problems.append("docs/05 does not document the /acknowledge_fault recovery route")
     if "v0.2.4" not in readme:
-        problems.append("README does not document the current frozen core v0.2.4")
+        problems.append("README does not identify historical core v0.2.4")
     if "/acknowledge_fault" not in readme:
         problems.append("README does not document the /acknowledge_fault recovery route")
     if "Authorization: Bearer" not in readme or "operator token" not in readme:
