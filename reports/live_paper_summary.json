@@ -1,346 +1,346 @@
 {
-  "generated_utc": "2026-11-28T13:39:57.606918+00:00",
-  "generated_local": "2026-11-28T17:09:57.606930+03:30",
-  "command": "python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean",
-  "core_freeze": "v0.2.4",
-  "run": {
-    "started_local": "2026-11-28T16:52:49.809109+03:30",
-    "started_utc": "2026-11-28T13:22:49.809109+00:00",
-    "ended_local": "2026-11-28T17:07:50.420491+03:30",
-    "ended_utc": "2026-11-28T13:37:50.420491+00:00",
-    "requested_duration_sec": 900.0,
-    "actual_duration_sec": 900.611,
-    "coin": "BTC",
-    "strategy_id": "paper_btc_momentum",
-    "venue": "hyperliquid",
-    "collateral": "USDC",
-    "endpoint": "https://api.hyperliquid.xyz/info",
-    "public_read_only": true,
-    "private_keys_used": false,
-    "real_orders_placed": false,
-    "error": null
-  },
-  "metrics": {
-    "ticks": 451,
-    "valid_books": 451,
-    "audit_events": 474,
-    "evaluations": 10,
-    "s_struct_on_decisions_n": 10,
-    "evals_match": true,
-    "sigma_eff": {
-      "n": 450,
-      "min": 0.03,
-      "median": 0.03,
-      "p95": 0.03,
-      "max": 0.03,
-      "mean": 0.03
-    },
-    "latest_daily_return": null,
-    "s_price_on_decisions": {
-      "n": 5,
-      "min": 22.13,
-      "median": 22.2,
-      "p95": 22.218,
-      "max": 22.22,
-      "mean": 22.19
-    },
-    "s_struct_on_decisions": {
-      "n": 10,
-      "min": 0.0,
-      "median": 0.15,
-      "p95": 0.3,
-      "max": 0.3,
-      "mean": 0.15
-    },
-    "spread_bps": {
-      "n": 450,
-      "min": 0.168556,
-      "median": 0.168955,
-      "p95": 0.16918,
-      "max": 2.533591,
-      "mean": 0.185453
-    },
-    "book_latency_ms": {
-      "n": 450,
-      "min": 337.965,
-      "median": 399.4335,
-      "p95": 547.00225,
-      "max": 1105.107,
-      "mean": 420.93824
-    },
-    "context_latency_ms": {
-      "n": 75,
-      "min": 465.103,
-      "median": 909.279,
-      "p95": 1010.7688,
-      "max": 1083.747,
-      "mean": 889.77368
-    },
-    "context_age_sec": {
-      "n": 450,
-      "min": 0.341,
-      "median": 4.6885,
-      "p95": 9.58465,
-      "max": 10.048,
-      "mean": 4.681011
-    },
-    "max_inter_tick_gap_sec": 3.357,
-    "market_stress_mult": {
-      "n": 450,
-      "min": 1.0,
-      "median": 1.0,
-      "p95": 1.0,
-      "max": 1.0,
-      "mean": 1.0
-    },
-    "trades": 5,
-    "wins": 1,
-    "gross_pnl": 4.91655022,
-    "fees": 14.99352731,
-    "net_pnl": -10.07697709,
-    "exit_slippage_bps": [
-      0.08447,
-      0.084395,
-      0.084352,
-      0.084454,
-      0.084537
-    ],
-    "levels_consumed_entries": [
-      2,
-      1,
-      1,
-      1,
-      1
-    ],
-    "levels_consumed_exits": [
-      1,
-      1,
-      1,
-      1,
-      1
-    ],
-    "funding_total": 0.0,
-    "funding_fills": 0,
-    "broker_cash": 9989.9230229,
-    "core_sleeve_equity": 9989.9230229,
-    "broker_ledger_gap": 0.0,
-    "recon_mismatch": false,
-    "canary_events": 0,
-    "canary_fill_entries": 0,
-    "clock_skew_rejects": 0,
-    "stale_rejects": 0,
-    "http": {
-      "requests": 528,
-      "retries": 0,
-      "reconnects": 0,
-      "last_latency_ms": 393.333,
-      "connection_reuse": true,
-      "max_retries": 3,
-      "backoff_base_sec": 0.5,
-      "backoff_max_sec": 8.0
-    }
-  },
-  "trades": [
-    {
-      "side": "long",
-      "entry_ts": "2026-11-28T16:57:58.334150+03:30",
-      "exit_ts": "2026-11-28T17:00:03.257812+03:30",
-      "hold_sec": 124.924,
-      "entry_price": 59169.99467470048,
-      "exit_vwap": 59192.0,
-      "entry_notional": 3000.0,
-      "exit_notional": 3001.1157,
-      "entry_slippage_bps": 0.252613,
-      "exit_slippage_bps": 0.08447,
-      "gross_pnl": 1.11570022,
-      "fees": 3.00055785,
-      "funding": 0.0,
-      "net_pnl": -1.88485763,
-      "return_pct": -0.062829,
-      "exit_reason": "MAX_HOLD",
-      "partial_exit_fills": 1,
-      "entry_levels_consumed": 2,
-      "exit_levels_consumed": 1
-    },
-    {
-      "side": "long",
-      "entry_ts": "2026-11-28T17:00:24.312949+03:30",
-      "exit_ts": "2026-11-28T17:02:27.187790+03:30",
-      "hold_sec": 122.875,
-      "entry_price": 59193.0,
-      "exit_vwap": 59245.0,
-      "entry_notional": 2999.43,
-      "exit_notional": 3002.064946,
-      "entry_slippage_bps": 0.08447,
-      "exit_slippage_bps": 0.084395,
-      "gross_pnl": 2.63494602,
-      "fees": 3.00074747,
-      "funding": 0.0,
-      "net_pnl": -0.36580145,
-      "return_pct": -0.012196,
-      "exit_reason": "MAX_HOLD",
-      "partial_exit_fills": 1,
-      "entry_levels_consumed": 1,
-      "exit_levels_consumed": 1
-    },
-    {
-      "side": "long",
-      "entry_ts": "2026-11-28T17:02:32.307951+03:30",
-      "exit_ts": "2026-11-28T17:04:34.363276+03:30",
-      "hold_sec": 122.055,
-      "entry_price": 59246.0,
-      "exit_vwap": 59275.0,
-      "entry_notional": 2999.32,
-      "exit_notional": 3000.788121,
-      "entry_slippage_bps": 0.084395,
-      "exit_slippage_bps": 0.084352,
-      "gross_pnl": 1.46812072,
-      "fees": 3.00005406,
-      "funding": 0.0,
-      "net_pnl": -1.53193334,
-      "return_pct": -0.051076,
-      "exit_reason": "MAX_HOLD",
-      "partial_exit_fills": 1,
-      "entry_levels_consumed": 1,
-      "exit_levels_consumed": 1
-    },
-    {
-      "side": "long",
-      "entry_ts": "2026-11-28T17:04:36.351136+03:30",
-      "exit_ts": "2026-11-28T17:05:44.363658+03:30",
-      "hold_sec": 68.013,
-      "entry_price": 59276.0,
-      "exit_vwap": 59203.0,
-      "entry_notional": 2998.86,
-      "exit_notional": 2995.166823,
-      "entry_slippage_bps": 0.084352,
-      "exit_slippage_bps": 0.084454,
-      "gross_pnl": -3.69317734,
-      "fees": 2.99701341,
-      "funding": 0.0,
-      "net_pnl": -6.69019075,
-      "return_pct": -0.223091,
-      "exit_reason": "MOMENTUM_FLIP",
-      "partial_exit_fills": 1,
-      "entry_levels_consumed": 1,
-      "exit_levels_consumed": 1
-    },
-    {
-      "side": "short",
-      "entry_ts": "2026-11-28T17:05:52.492923+03:30",
-      "exit_ts": "2026-11-28T17:07:50.407093+03:30",
-      "hold_sec": 117.914,
-      "entry_price": 59213.0,
-      "exit_vwap": 59146.0,
-      "entry_notional": 2996.85,
-      "exit_notional": 2993.459039,
-      "entry_slippage_bps": 0.08444,
-      "exit_slippage_bps": 0.084537,
-      "gross_pnl": 3.3909606,
-      "fees": 2.99515452,
-      "funding": 0.0,
-      "net_pnl": 0.39580608,
-      "return_pct": 0.013207,
-      "exit_reason": "END_OF_RUN",
-      "partial_exit_fills": 1,
-      "entry_levels_consumed": 1,
-      "exit_levels_consumed": 1
-    }
-  ],
-  "exit_slippage_recomputation": [
-    {
-      "trade_side": "long",
-      "trade_exit_slippage_bps": 0.08447,
-      "fill_slippage_bps": 0.08447,
-      "recomputed_bps": 0.08447,
-      "levels_consumed": 1
-    },
-    {
-      "trade_side": "long",
-      "trade_exit_slippage_bps": 0.084395,
-      "fill_slippage_bps": 0.084395,
-      "recomputed_bps": 0.084395,
-      "levels_consumed": 1
-    },
-    {
-      "trade_side": "long",
-      "trade_exit_slippage_bps": 0.084352,
-      "fill_slippage_bps": 0.084352,
-      "recomputed_bps": 0.084352,
-      "levels_consumed": 1
-    },
-    {
-      "trade_side": "long",
-      "trade_exit_slippage_bps": 0.084454,
-      "fill_slippage_bps": 0.084454,
-      "recomputed_bps": 0.084454,
-      "levels_consumed": 1
-    },
-    {
-      "trade_side": "short",
-      "trade_exit_slippage_bps": 0.084537,
-      "fill_slippage_bps": 0.084537,
-      "recomputed_bps": 0.084537,
-      "levels_consumed": 1
-    }
-  ],
-  "audit_fill_recomputation": [
-    {
-      "side": "short",
-      "expected_price": 59192.5,
-      "actual_price": 59192.00000000001,
-      "recomputed_bps": 0.08447,
-      "raw_return": -0.0006282858777020975
-    },
-    {
-      "side": "short",
-      "expected_price": 59245.5,
-      "actual_price": 59245.0,
-      "recomputed_bps": 0.084395,
-      "raw_return": -0.00012195698815738343
-    },
-    {
-      "side": "short",
-      "expected_price": 59275.5,
-      "actual_price": 59275.00000000001,
-      "recomputed_bps": 0.084352,
-      "raw_return": -0.0005107602200991244
-    },
-    {
-      "side": "short",
-      "expected_price": 59203.5,
-      "actual_price": 59203.0,
-      "recomputed_bps": 0.084454,
-      "raw_return": -0.0022309113300492613
-    },
-    {
-      "side": "long",
-      "expected_price": 59145.5,
-      "actual_price": 59146.0,
-      "recomputed_bps": 0.084537,
-      "raw_return": 0.00013207403779575436
-    }
-  ],
-  "forensics": {
-    "chain_valid": true,
-    "head_hash": "df7a94863af475301658aba6e2c545bfd8ca291ae033b6f8f84c5bfa9736a46b",
-    "tamper_detected": true,
-    "tamper_line": 159,
-    "tamper_exit_code": 1,
-    "clock_skew_rejects": 0,
-    "recon_halts": 0,
-    "blank_lines": 0,
-    "canary_fill_entries": 0
-  },
-  "sha256": {
-    "audit.jsonl": "4f2d707198adc77dee0519def57ff42ca1379f037c34bbc2bd2f5e446eebed73",
-    "ticks.jsonl": "01b7f6fa9f1fe36a4111daa9a8703e9e6502987d854c79c39151ac6993f2b6f2",
-    "state.json": "097ac26f093a6b83ebfdd11ff2a5830a8c54e87c845561eb74cadd6550f60be4",
-    "live_run_summary.json": "b3f747ed63d39d456182b8fd72aef6a49a2738ef653f8ddaf2045ed2845a3f96"
-  },
-  "non_claims": [
-    "One 15-minute calm window on public read-only data; not evidence of an edge or tail resilience.",
-    "Paper fills assume displayed depth is executable and ignore queue position, hidden liquidity, intra-hour funding changes, cross-margin, and liquidation.",
-    "The momentum probe is a plumbing exercise, not a strategy claim."
-  ]
+"generated_utc": "2026-11-28T13:39:57.606918+00:00",
+"generated_local": "2026-11-28T17:09:57.606930+03:30",
+"command": "python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/live_latest --clean",
+"core_freeze": "v0.2.4",
+"run": {
+"started_local": "2026-11-28T16:52:49.809109+03:30",
+"started_utc": "2026-11-28T13:22:49.809109+00:00",
+"ended_local": "2026-11-28T17:07:50.420491+03:30",
+"ended_utc": "2026-11-28T13:37:50.420491+00:00",
+"requested_duration_sec": 900.0,
+"actual_duration_sec": 900.611,
+"coin": "BTC",
+"strategy_id": "paper_btc_momentum",
+"venue": "hyperliquid",
+"collateral": "USDC",
+"endpoint": "https://api.hyperliquid.xyz/info",
+"public_read_only": true,
+"private_keys_used": false,
+"real_orders_placed": false,
+"error": null
+},
+"metrics": {
+"ticks": 451,
+"valid_books": 451,
+"audit_events": 474,
+"evaluations": 10,
+"s_struct_on_decisions_n": 10,
+"evals_match": true,
+"sigma_eff": {
+"n": 450,
+"min": 0.03,
+"median": 0.03,
+"p95": 0.03,
+"max": 0.03,
+"mean": 0.03
+},
+"latest_daily_return": null,
+"s_price_on_decisions": {
+"n": 5,
+"min": 22.13,
+"median": 22.2,
+"p95": 22.218,
+"max": 22.22,
+"mean": 22.19
+},
+"s_struct_on_decisions": {
+"n": 10,
+"min": 0.0,
+"median": 0.15,
+"p95": 0.3,
+"max": 0.3,
+"mean": 0.15
+},
+"spread_bps": {
+"n": 450,
+"min": 0.168556,
+"median": 0.168955,
+"p95": 0.16918,
+"max": 2.533591,
+"mean": 0.185453
+},
+"book_latency_ms": {
+"n": 450,
+"min": 337.965,
+"median": 399.4335,
+"p95": 547.00225,
+"max": 1105.107,
+"mean": 420.93824
+},
+"context_latency_ms": {
+"n": 75,
+"min": 465.103,
+"median": 909.279,
+"p95": 1010.7688,
+"max": 1083.747,
+"mean": 889.77368
+},
+"context_age_sec": {
+"n": 450,
+"min": 0.341,
+"median": 4.6885,
+"p95": 9.58465,
+"max": 10.048,
+"mean": 4.681011
+},
+"max_inter_tick_gap_sec": 3.357,
+"market_stress_mult": {
+"n": 450,
+"min": 1.0,
+"median": 1.0,
+"p95": 1.0,
+"max": 1.0,
+"mean": 1.0
+},
+"trades": 5,
+"wins": 1,
+"gross_pnl": 4.91655022,
+"fees": 14.99352731,
+"net_pnl": -10.07697709,
+"exit_slippage_bps": [
+0.08447,
+0.084395,
+0.084352,
+0.084454,
+0.084537
+],
+"levels_consumed_entries": [
+2,
+1,
+1,
+1,
+1
+],
+"levels_consumed_exits": [
+1,
+1,
+1,
+1,
+1
+],
+"funding_total": 0.0,
+"funding_fills": 0,
+"broker_cash": 9989.9230229,
+"core_sleeve_equity": 9989.9230229,
+"broker_ledger_gap": 0.0,
+"recon_mismatch": false,
+"canary_events": 0,
+"canary_fill_entries": 0,
+"clock_skew_rejects": 0,
+"stale_rejects": 0,
+"http": {
+"requests": 528,
+"retries": 0,
+"reconnects": 0,
+"last_latency_ms": 393.333,
+"connection_reuse": true,
+"max_retries": 3,
+"backoff_base_sec": 0.5,
+"backoff_max_sec": 8.0
+}
+},
+"trades": [
+{
+"side": "long",
+"entry_ts": "2026-11-28T16:57:58.334150+03:30",
+"exit_ts": "2026-11-28T17:00:03.257812+03:30",
+"hold_sec": 124.924,
+"entry_price": 59169.99467470048,
+"exit_vwap": 59192.0,
+"entry_notional": 3000.0,
+"exit_notional": 3001.1157,
+"entry_slippage_bps": 0.252613,
+"exit_slippage_bps": 0.08447,
+"gross_pnl": 1.11570022,
+"fees": 3.00055785,
+"funding": 0.0,
+"net_pnl": -1.88485763,
+"return_pct": -0.062829,
+"exit_reason": "MAX_HOLD",
+"partial_exit_fills": 1,
+"entry_levels_consumed": 2,
+"exit_levels_consumed": 1
+},
+{
+"side": "long",
+"entry_ts": "2026-11-28T17:00:24.312949+03:30",
+"exit_ts": "2026-11-28T17:02:27.187790+03:30",
+"hold_sec": 122.875,
+"entry_price": 59193.0,
+"exit_vwap": 59245.0,
+"entry_notional": 2999.43,
+"exit_notional": 3002.064946,
+"entry_slippage_bps": 0.08447,
+"exit_slippage_bps": 0.084395,
+"gross_pnl": 2.63494602,
+"fees": 3.00074747,
+"funding": 0.0,
+"net_pnl": -0.36580145,
+"return_pct": -0.012196,
+"exit_reason": "MAX_HOLD",
+"partial_exit_fills": 1,
+"entry_levels_consumed": 1,
+"exit_levels_consumed": 1
+},
+{
+"side": "long",
+"entry_ts": "2026-11-28T17:02:32.307951+03:30",
+"exit_ts": "2026-11-28T17:04:34.363276+03:30",
+"hold_sec": 122.055,
+"entry_price": 59246.0,
+"exit_vwap": 59275.0,
+"entry_notional": 2999.32,
+"exit_notional": 3000.788121,
+"entry_slippage_bps": 0.084395,
+"exit_slippage_bps": 0.084352,
+"gross_pnl": 1.46812072,
+"fees": 3.00005406,
+"funding": 0.0,
+"net_pnl": -1.53193334,
+"return_pct": -0.051076,
+"exit_reason": "MAX_HOLD",
+"partial_exit_fills": 1,
+"entry_levels_consumed": 1,
+"exit_levels_consumed": 1
+},
+{
+"side": "long",
+"entry_ts": "2026-11-28T17:04:36.351136+03:30",
+"exit_ts": "2026-11-28T17:05:44.363658+03:30",
+"hold_sec": 68.013,
+"entry_price": 59276.0,
+"exit_vwap": 59203.0,
+"entry_notional": 2998.86,
+"exit_notional": 2995.166823,
+"entry_slippage_bps": 0.084352,
+"exit_slippage_bps": 0.084454,
+"gross_pnl": -3.69317734,
+"fees": 2.99701341,
+"funding": 0.0,
+"net_pnl": -6.69019075,
+"return_pct": -0.223091,
+"exit_reason": "MOMENTUM_FLIP",
+"partial_exit_fills": 1,
+"entry_levels_consumed": 1,
+"exit_levels_consumed": 1
+},
+{
+"side": "short",
+"entry_ts": "2026-11-28T17:05:52.492923+03:30",
+"exit_ts": "2026-11-28T17:07:50.407093+03:30",
+"hold_sec": 117.914,
+"entry_price": 59213.0,
+"exit_vwap": 59146.0,
+"entry_notional": 2996.85,
+"exit_notional": 2993.459039,
+"entry_slippage_bps": 0.08444,
+"exit_slippage_bps": 0.084537,
+"gross_pnl": 3.3909606,
+"fees": 2.99515452,
+"funding": 0.0,
+"net_pnl": 0.39580608,
+"return_pct": 0.013207,
+"exit_reason": "END_OF_RUN",
+"partial_exit_fills": 1,
+"entry_levels_consumed": 1,
+"exit_levels_consumed": 1
+}
+],
+"exit_slippage_recomputation": [
+{
+"trade_side": "long",
+"trade_exit_slippage_bps": 0.08447,
+"fill_slippage_bps": 0.08447,
+"recomputed_bps": 0.08447,
+"levels_consumed": 1
+},
+{
+"trade_side": "long",
+"trade_exit_slippage_bps": 0.084395,
+"fill_slippage_bps": 0.084395,
+"recomputed_bps": 0.084395,
+"levels_consumed": 1
+},
+{
+"trade_side": "long",
+"trade_exit_slippage_bps": 0.084352,
+"fill_slippage_bps": 0.084352,
+"recomputed_bps": 0.084352,
+"levels_consumed": 1
+},
+{
+"trade_side": "long",
+"trade_exit_slippage_bps": 0.084454,
+"fill_slippage_bps": 0.084454,
+"recomputed_bps": 0.084454,
+"levels_consumed": 1
+},
+{
+"trade_side": "short",
+"trade_exit_slippage_bps": 0.084537,
+"fill_slippage_bps": 0.084537,
+"recomputed_bps": 0.084537,
+"levels_consumed": 1
+}
+],
+"audit_fill_recomputation": [
+{
+"side": "short",
+"expected_price": 59192.5,
+"actual_price": 59192.00000000001,
+"recomputed_bps": 0.08447,
+"raw_return": -0.0006282858777020975
+},
+{
+"side": "short",
+"expected_price": 59245.5,
+"actual_price": 59245.0,
+"recomputed_bps": 0.084395,
+"raw_return": -0.00012195698815738343
+},
+{
+"side": "short",
+"expected_price": 59275.5,
+"actual_price": 59275.00000000001,
+"recomputed_bps": 0.084352,
+"raw_return": -0.0005107602200991244
+},
+{
+"side": "short",
+"expected_price": 59203.5,
+"actual_price": 59203.0,
+"recomputed_bps": 0.084454,
+"raw_return": -0.0022309113300492613
+},
+{
+"side": "long",
+"expected_price": 59145.5,
+"actual_price": 59146.0,
+"recomputed_bps": 0.084537,
+"raw_return": 0.00013207403779575436
+}
+],
+"forensics": {
+"chain_valid": true,
+"head_hash": "df7a94863af475301658aba6e2c545bfd8ca291ae033b6f8f84c5bfa9736a46b",
+"tamper_detected": true,
+"tamper_line": 159,
+"tamper_exit_code": 1,
+"clock_skew_rejects": 0,
+"recon_halts": 0,
+"blank_lines": 0,
+"canary_fill_entries": 0
+},
+"sha256": {
+"audit.jsonl": "4f2d707198adc77dee0519def57ff42ca1379f037c34bbc2bd2f5e446eebed73",
+"ticks.jsonl": "01b7f6fa9f1fe36a4111daa9a8703e9e6502987d854c79c39151ac6993f2b6f2",
+"state.json": "097ac26f093a6b83ebfdd11ff2a5830a8c54e87c845561eb74cadd6550f60be4",
+"live_run_summary.json": "b3f747ed63d39d456182b8fd72aef6a49a2738ef653f8ddaf2045ed2845a3f96"
+},
+"non_claims": [
+"One 15-minute calm window on public read-only data; not evidence of an edge or tail resilience.",
+"Paper fills assume displayed depth is executable and ignore queue position, hidden liquidity, intra-hour funding changes, cross-margin, and liquidation.",
+"The momentum probe is a plumbing exercise, not a strategy claim."
+]
 }

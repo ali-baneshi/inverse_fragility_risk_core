@@ -28,28 +28,18 @@ One observed `python3 pipeline_demo.py` run at `0e12ecb` produced:
 
 ---
 
-## Experiments 4–10 — Historical Synthetic Design Studies
+## Experiments 4–10 — Historical Synthetic Studies
 
-These reported simulations used harnesses and raw data that are no longer retained; none establishes live behavior. Full original assumptions, tables and figures are preserved at `git show 4d11ea2:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`.
-
-- Pairing reduced modeled drawdown, but blind rebalancing into a dead strategy reduced terminal wealth. Virtual sleeves cannot isolate custody or shared faults.
-- A 45%-win-rate adverse-selection model assumed 55% maker fills for winners and 98% for losers; those execution assumptions were not validated.
-- Removing three top trades moved reported holdout mean from +15.07% to −12.96%; parameter sensitivity and multiple testing mattered.
-- Assumed sweep, stress-multiplier and AMM-auction benefits do not prove custody protection, stress performance, or executable LP alpha.
-- A flash-crash table labeled a change from $1,000 to $1,050 as −21%; −21% would instead produce $790. The missing data cannot resolve the discrepancy.
+Unretained harnesses reported pairing, adverse-selection, holdout, sweep, stress, AMM and lending results. Key caveats: virtual sleeves do not isolate custody; modeled maker-fill assumptions are unvalidated; removing three top trades moved holdout mean from +15.07% to −12.96%; and a flash-crash table incorrectly labeled $1,000 to $1,050 as −21% (which would yield $790). Full assumptions, results and tables: `git show 4d11ea2:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`.
 
 ## Experiments 11–13 — Historical Public-Data Sessions
 
-The 2026-11-27 v1–v3 sessions simulated orders with 5-bps-per-side fees. Their durations and reported outcomes are indexed in `LIVE_AUDIT_REPORT.md`; raw logs were purged, so depth, slippage and reconciliation cannot be independently reconstructed. Historical tables and commands are in `git show ae47806:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`; the old `--clean` command must not be used on evidence to preserve.
+The 2026-11-27 v1–v3 sessions simulated orders with 5-bps-per-side fees; `LIVE_AUDIT_REPORT.md` indexes their results. Raw logs were purged. Historical tables and commands: `git show ae47806:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. The old `--clean` deletes evidence.
 
-## Experiment 14 — Historical Path A Real-Data Study
+## Experiment 14 — Historical Path A Study
 
-`reports/path_a_summary.json` is a historical compact result, not automatically refreshed; absent raw inputs prevent independent reconstruction. Methodology, parameter tables, split dates, outputs and hashes are at `git show 4d11ea2:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. Current code is not frozen; see `research/README.md` for commands and destructive-cleanup boundaries.
-
-The study used BTC, ETH and SOL, chronological 70/30 splits, 18 in-sample trials, 2,001 daily trend candles including zero-volume backfill, and funding data from 2023-06-08. It assumed taker fees, slippage and a carry exit basis shock, but not margin, liquidation or actual spot-perpetual basis.
-
-Every trend candidate failed an in-sample outlier-removal gate. Six carry cells passed the modeled gates; 19.5% entry / 5.0% exit was selected on in-sample mean. At an assumed 100-bps basis shock its mean without the top three trades fell to −8.7 bps. The in-sample-derived plan did not use holdout diagnostics. The trend diagnostic had nine holdout trades and −13.88% raw return, versus −3.41% for its historical protected replay. Carry had zero holdout trades in 381 days; the historical shared-window replay returned +0.59% trend and 0.00% carry. These modeled results do not establish deployable edge, venue settlement, or current behavior.
+`reports/path_a_summary.json` is a historical summary, not a current report. No trend candidate passed in-sample gates; six carry cells passed, but the selected 19.5% entry / 5.0% exit candidate had zero holdout trades in 381 days. These outcomes do not establish a deployable edge. Original methods, inputs, results and hashes: `git show 4d11ea2:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. Raw inputs are absent and the current core is not frozen; see `research/README.md`.
 
 ## Experiments 15–18 — Historical Public-Data Sessions
 
-The 2026-11-28 v5–v8 sessions are indexed in `LIVE_AUDIT_REPORT.md`; raw logs were purged and no real orders were placed. The v8 `reports/live_paper_summary.json` reports 5 round trips (3 `MAX_HOLD`, 1 `MOMENTUM_FLIP`, 1 `END_OF_RUN` close), one win and net −$10.08; its `partial_exit_fills` counted all exit fills. Detailed historical metrics, commands and truncated hashes are in `git show ae47806:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. They cannot prove profitability, venue settlement, depth, tail resilience or restart safety; the old `--clean` command deletes evidence.
+The 2026-11-28 v5–v8 simulations are indexed in `LIVE_AUDIT_REPORT.md`; raw logs were purged. The v8 `reports/live_paper_summary.json` reports 5 round trips (3 `MAX_HOLD`, 1 `MOMENTUM_FLIP`, 1 `END_OF_RUN` close), one win and net −$10.08; its `partial_exit_fills` counted all exit fills. Historical metrics, commands and hashes: `git show ae47806:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. They do not establish realistic execution, profitability or recovery.
