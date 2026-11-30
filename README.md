@@ -53,7 +53,7 @@ A minimal, **zero-dependency**, market- and strategy-agnostic **Pre-Flight Risk 
    - **Asymmetric Ulysses Timelock:** tightening applies immediately; the Python default loosening delay is configurable and is 24 hours.
    - **Vault Sweep Accounting** (`suggest_vault_sweep` / `record_capital_flow`) records external capital flows separately from trading PnL; it does not transfer assets.
 4. **Tamper-Evident Audit Trail & On-Chain Blueprint:**
-   - `sidecar.py` writes a `SHA-256` hash-chained `audit.jsonl` verifiable by `forensics.py`.
+   - `sidecar.py` writes a `SHA-256` hash-chained `audit.jsonl` and binds each new event to the core checkpoint contents. The chain is unkeyed and unanchored, so it cannot authenticate a writer or detect a coordinated rewrite or rollback. Older unbound audit/checkpoint pairs halt on startup; see the operations guide.
    - `ExAnteRiskGuard.sol` provides a minimal Solidity blueprint for keeping strategy alpha private off-chain while demonstrating on-chain survival limits and a 48h Timelock. It currently checks venue and asset exposure only, uses operator-supplied equity and volatility, and does not transfer vault funds; see the production caveats in `docs/02`.
 
 ---

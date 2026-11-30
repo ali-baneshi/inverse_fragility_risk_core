@@ -6,6 +6,15 @@ import math
 from typing import Any
 
 
+def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
 def json_safe(value: Any) -> Any:
     """Replace non-finite floats with explicit strings for strict JSON output."""
     if isinstance(value, float):

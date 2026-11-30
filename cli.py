@@ -17,6 +17,7 @@ from typing import List
 from forensics import analyze_audit_log, print_report
 from file_ownership import OwnershipError, acquire_file_ownership
 from json_utils import json_safe as _json_safe
+from json_utils import reject_duplicate_keys
 from pipeline_demo import derive_deployment_plan
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from xray import run_xray
@@ -77,7 +78,10 @@ def _reject_nonfinite_constant(value: str) -> None:
 
 def _strict_json_loads(text: str, label: str) -> object:
     try:
-        return json.loads(text, parse_constant=_reject_nonfinite_constant)
+        return json.loads(
+            text, parse_constant=_reject_nonfinite_constant,
+            object_pairs_hook=reject_duplicate_keys,
+        )
     except json.JSONDecodeError as exc:
         raise ValueError(f"{label} is not valid JSON: {exc}") from exc
 

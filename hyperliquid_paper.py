@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from forensics import analyze_audit_log, print_report
 from file_ownership import acquire_file_ownership
 from json_utils import json_safe as _json_safe
+from json_utils import reject_duplicate_keys
 from json_utils import reject_nonfinite_constant as _reject_nonfinite_json
 from market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from risk_core import Position
@@ -37,15 +38,6 @@ from sidecar import LocalMonotonicClock, SidecarEngine
 
 INFO_URL = "https://api.hyperliquid.xyz/info"
 _INFO_PARTS = urlsplit(INFO_URL)
-
-
-def _unique_json_object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
-    result: Dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON object key: {key}")
-        result[key] = value
-    return result
 
 
 def _local_iso(ts: float) -> str:
@@ -317,7 +309,7 @@ class HyperliquidPublicClient:
                 try:
                     data = json.loads(
                         raw.decode("utf-8"), parse_constant=_reject_nonfinite_json,
-                        object_pairs_hook=_unique_json_object,
+                        object_pairs_hook=reject_duplicate_keys,
                     )
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                     self._close()

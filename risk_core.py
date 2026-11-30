@@ -10,6 +10,8 @@ import uuid
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from json_utils import reject_duplicate_keys
+
 
 def _require_finite(value: Any, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -1346,7 +1348,10 @@ class RiskCore:
     def load_state(cls, raw_json: str) -> "RiskCore":
         """Restore state safely: last_snapshot_ts stays None (Fail-Closed until live snapshot arrives)."""
         try:
-            data = json.loads(raw_json, parse_constant=_reject_json_constant)
+            data = json.loads(
+                raw_json, parse_constant=_reject_json_constant,
+                object_pairs_hook=reject_duplicate_keys,
+            )
         except json.JSONDecodeError as exc:
             raise ValueError(f"state is not valid JSON: {exc}") from exc
         if not isinstance(data, dict):

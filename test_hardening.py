@@ -755,6 +755,10 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
 
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         audit_path = Path(tmp) / "audit.jsonl"
+        state_payload = json.loads(RiskCore().dump_state())
+        state_hash = hashlib.sha256(json.dumps(
+            state_payload, sort_keys=True, ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")).hexdigest()
         records = [
             {
                 "ts": 1.0,
@@ -766,6 +770,7 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
                 "ts": 2.0,
                 "event": "fill",
                 "realized_pnl": "bad",
+                "state_hash": state_hash,
             },
         ]
         previous = "0" * 64
@@ -792,7 +797,6 @@ def test_forensics_rejects_unhashed_and_malformed_records() -> None:
         # engine fails closed (AUDIT_STATE_MISSING).  Provide the checkpoint so
         # this test still proves the sidecar can append to a hash-valid log
         # that also contains malformed (but correctly hashed) records.
-        state_payload = json.loads(RiskCore().dump_state())
         state_payload["_sidecar"] = {
             "schema_version": 1,
             "last_audit_hash": report.head_hash,

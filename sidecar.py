@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from forensics import analyze_audit_log
 from file_ownership import acquire_file_ownership
 from json_utils import json_safe as _json_safe
+from json_utils import reject_duplicate_keys
 from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 
 
@@ -84,6 +85,11 @@ class AuthConfig:
 
 def _reject_nonfinite_json(value: str) -> None:
     raise ValueError(f"non-finite JSON constant is forbidden: {value}")
+
+
+def _state_digest(payload: Dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class LocalMonotonicClock:
@@ -156,12 +162,15 @@ class SidecarEngine:
         self.state_path = state_path
         self.audit_path = audit_path
         self.clock = clock if clock is not None else LocalMonotonicClock()
-        self.last_audit_hash = self._recover_last_hash()
+        self.last_audit_hash, audit_state_hash = self._recover_audit_head()
         self.startup_integrity_halt: Optional[str] = None
         if state_path.exists():
             raw_state = state_path.read_text(encoding="utf-8")
             try:
-                state_payload = json.loads(raw_state, parse_constant=_reject_nonfinite_json)
+                state_payload = json.loads(
+                    raw_state, parse_constant=_reject_nonfinite_json,
+                    object_pairs_hook=reject_duplicate_keys,
+                )
             except (json.JSONDecodeError, ValueError) as exc:
                 raise ValueError(f"state is not valid JSON: {exc}") from exc
             if not isinstance(state_payload, dict):
@@ -196,6 +205,14 @@ class SidecarEngine:
                 self.startup_integrity_halt = "AUDIT_STATE_CHECKPOINT_MISSING"
             elif checkpoint_hash is not None and checkpoint_hash != self.last_audit_hash:
                 self.startup_integrity_halt = "AUDIT_STATE_SPLIT_BRAIN"
+            elif audit_has_entries and audit_state_hash is None:
+                self.startup_integrity_halt = "AUDIT_STATE_CONTENT_UNBOUND"
+            elif audit_has_entries:
+                checkpoint_content = {
+                    key: value for key, value in state_payload.items() if key != "_sidecar"
+                }
+                if _state_digest(checkpoint_content) != audit_state_hash:
+                    self.startup_integrity_halt = "AUDIT_STATE_CONTENT_MISMATCH"
         else:
             self.core = RiskCore(config) if config is not None else RiskCore()
             if self.audit_path and self.audit_path.exists() and self.audit_path.stat().st_size > 0:
@@ -209,16 +226,16 @@ class SidecarEngine:
         if self.startup_integrity_halt is not None:
             self.core.mark_fault(self.startup_integrity_halt)
 
-    def _recover_last_hash(self) -> str:
+    def _recover_audit_head(self) -> Tuple[str, Optional[str]]:
         if not self.audit_path or not self.audit_path.exists():
-            return "0" * 64
+            return "0" * 64, None
         report = analyze_audit_log(self.audit_path)
         if not report.chain_valid:
             raise RuntimeError(
                 f"Refusing to append to tampered audit log: {self.audit_path} "
                 f"(line {report.tamper_line})"
             )
-        return report.head_hash
+        return report.head_hash, report.head_state_hash
 
     def _persist_atomic(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -250,7 +267,11 @@ class SidecarEngine:
         if not self.audit_path:
             return
         body = _json_safe(
-            {"ts": round(self.clock(), 3), "event": event, **payload, "prev_hash": self.last_audit_hash}
+            {
+                "ts": round(self.clock(), 3), "event": event, **payload,
+                "state_hash": _state_digest(json.loads(self.core.dump_state())),
+                "prev_hash": self.last_audit_hash,
+            }
         )
         canonical = json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -920,6 +941,7 @@ def make_handler(engine: SidecarEngine, auth: Optional[AuthConfig] = None):
                 body = json.loads(
                     raw.decode("utf-8"),
                     parse_constant=_reject_nonfinite_json,
+                    object_pairs_hook=reject_duplicate_keys,
                 )
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                 code, res = engine.reject_malformed(path, f"invalid JSON body: {exc}")

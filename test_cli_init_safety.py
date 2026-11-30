@@ -80,6 +80,23 @@ class CliInitSafetyTests(unittest.TestCase):
             self.assertEqual(rejected["reason"], "STRUCTURAL_BULKHEAD_FULL")
             self.assertIn(approved["order_id"], json.loads(state.read_text())["in_flight"])
 
+    def test_cli_rejects_duplicate_snapshot_keys_without_mutating_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "state.json"
+            initialized = self.run_init(state)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            before = state.read_bytes()
+            result = subprocess.run(
+                [sys.executable, str(CLI), "eval", "--state", str(state), "--now", "1001",
+                 "--snapshot", '{"total_equity":10000,"total_equity":20000,"positions":[]}',
+                 "--intent", json.dumps({"strategy_id": "A", "asset": "BTC", "venue": "venue",
+                                          "collateral": "USDC", "side": "long", "desired_notional": 1})],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("duplicate JSON object key", result.stderr)
+            self.assertEqual(state.read_bytes(), before)
+
     def test_existing_sidecar_state_and_audit_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             state, audit = Path(tmp) / "state.json", Path(tmp) / "audit.jsonl"

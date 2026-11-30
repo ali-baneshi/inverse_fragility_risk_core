@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from json_utils import reject_duplicate_keys
+
 
 def _is_sha256(value: object) -> bool:
     if not isinstance(value, str) or len(value) != 64:
@@ -28,15 +30,6 @@ def _finite_number(value: object) -> Optional[float]:
         return None
     number = float(value)
     return number if math.isfinite(number) else None
-
-
-def _reject_duplicate_pairs(pairs: List[tuple[str, object]]) -> Dict[str, object]:
-    result: Dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
 
 
 def _reject_nonfinite(value: str) -> object:
@@ -71,6 +64,7 @@ class ForensicsReport:
     fault_acknowledgements: int = 0
     capital_flows: int = 0
     config_activations: int = 0
+    head_state_hash: Optional[str] = None
 
 
 def analyze_audit_log(audit_path: Path) -> ForensicsReport:
@@ -102,6 +96,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     expected_prev = "0" * 64
     chain_valid = True
     tamper_line: Optional[int] = None
+    head_state_hash: Optional[str] = None
 
     with open(audit_path, "r", encoding="utf-8") as f:
         for idx, line in enumerate(f, start=1):
@@ -117,7 +112,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
             try:
                 rec = json.loads(
                     line,
-                    object_pairs_hook=_reject_duplicate_pairs,
+                    object_pairs_hook=reject_duplicate_keys,
                     parse_constant=_reject_nonfinite,
                 )
             except (json.JSONDecodeError, ValueError):
@@ -173,6 +168,8 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                         tamper_line = idx
             if _is_sha256(rec_hash):
                 expected_prev = rec_hash
+            state_hash = rec.get("state_hash")
+            head_state_hash = state_hash if _is_sha256(state_hash) else None
 
             ev = rec.get("event")
             if isinstance(ev, str) and ev.endswith("_rejected"):
@@ -295,6 +292,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         fault_acknowledgements=fault_acknowledgements,
         capital_flows=capital_flows,
         config_activations=config_activations,
+        head_state_hash=head_state_hash,
     )
 
 

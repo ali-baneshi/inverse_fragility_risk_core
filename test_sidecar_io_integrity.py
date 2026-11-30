@@ -1,15 +1,20 @@
 """I/O ambiguity must not be hidden by later sidecar transactions."""
 
+import hashlib
+import http.client
 import json
 import os
 import stat
 import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from forensics import analyze_audit_log
-from sidecar import SidecarEngine
+from risk_core import RiskCore
+from sidecar import SidecarEngine, make_handler
 
 
 class SidecarIOIntegrityTests(unittest.TestCase):
@@ -118,6 +123,100 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assertEqual(len(directories), 2)
         self.assertTrue(analyze_audit_log(self.audit).chain_valid)
         self.assertEqual(json.loads(self.state.read_text())["sleeves"]["A"]["equity"], 9997.0)
+
+    def test_valid_checkpoint_content_change_halts_after_restart(self):
+        self.engine.close()
+        payload = json.loads(self.state.read_text())
+        payload["cfg"]["max_s_struct"] = 1.0
+        self.state.write_text(json.dumps(payload))
+        self.assertTrue(analyze_audit_log(self.audit).chain_valid)
+        self.engine = self.open_engine()
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_CONTENT_MISMATCH")
+        self.assertEqual(self.engine.handle("/snapshot", {
+            "total_equity": 10000.0, "positions": [],
+        }, now=1001.0)[0], 503)
+        self.assertEqual(self.engine.handle("/health", {}, now=1001.0)[1]["status"], "halted")
+
+    def test_old_checkpoint_cannot_be_paired_with_newer_audit_head(self):
+        previous = json.loads(self.state.read_text())
+        self.assertEqual(self.engine.handle("/fill", self.cashflow(), now=1001.0)[0], 200)
+        current = json.loads(self.state.read_text())
+        self.engine.close()
+        previous["_sidecar"]["last_audit_hash"] = current["_sidecar"]["last_audit_hash"]
+        self.state.write_text(json.dumps(previous))
+        self.engine = self.open_engine()
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_CONTENT_MISMATCH")
+        self.assertEqual(self.engine.core.sleeves["A"].equity, 10000.0)
+
+    def test_legacy_unbound_audit_halts_without_writing(self):
+        self.engine.close()
+        event = json.loads(self.audit.read_text())
+        del event["state_hash"]
+        del event["hash"]
+        event["hash"] = hashlib.sha256(json.dumps(
+            event, sort_keys=True, ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")).hexdigest()
+        self.audit.write_text(json.dumps(event, sort_keys=True, ensure_ascii=False) + "\n")
+        state = json.loads(self.state.read_text())
+        state["_sidecar"]["last_audit_hash"] = event["hash"]
+        self.state.write_text(json.dumps(state))
+        state_before, audit_before = self.state.read_bytes(), self.audit.read_bytes()
+        self.assertTrue(analyze_audit_log(self.audit).chain_valid)
+        self.engine = self.open_engine()
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_CONTENT_UNBOUND")
+        self.assertEqual(self.engine.handle("/acknowledge_fault", {"reason": "retry"}, now=1001.0)[0], 503)
+        self.assertEqual(self.state.read_bytes(), state_before)
+        self.assertEqual(self.audit.read_bytes(), audit_before)
+
+    def test_clean_checkpoint_is_bound_to_latest_audit_event(self):
+        self.assertEqual(self.engine.handle("/fill", self.cashflow(), now=1001.0)[0], 200)
+        state = json.loads(self.state.read_text())
+        del state["_sidecar"]
+        expected = hashlib.sha256(json.dumps(
+            state, sort_keys=True, ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")).hexdigest()
+        self.assertEqual(analyze_audit_log(self.audit).head_state_hash, expected)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.assertIsNone(self.engine.startup_integrity_halt)
+        self.assertEqual(self.engine.core.sleeves["A"].equity, 9997.0)
+
+    def test_duplicate_checkpoint_keys_refuse_loading(self):
+        self.engine.close()
+        raw = self.state.read_text()
+        duplicate = raw.replace('"max_s_struct": 0.3',
+                                '"max_s_struct": 1.0, "max_s_struct": 0.3', 1)
+        self.assertNotEqual(raw, duplicate)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON object key"):
+            RiskCore.load_state(duplicate)
+        self.state.write_text(duplicate)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON object key"):
+            self.open_engine()
+
+    def test_duplicate_snapshot_keys_fail_closed_over_http(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.engine))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=2.0)
+        try:
+            connection.request("POST", "/snapshot", body=(
+                '{"total_equity": 10000, "total_equity": 20000, "positions": []}'
+            ), headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            payload = json.loads(response.read())
+            self.assertEqual(response.status, 400)
+            self.assertIn("duplicate JSON object key", payload["error"])
+            self.assertTrue(self.engine.core.fault_halted)
+            self.assertIsNone(self.engine.core.last_snapshot_ts)
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.assertIsNone(self.engine.startup_integrity_halt)
+        self.assertTrue(self.engine.core.fault_halted)
 
     def test_error_after_checkpoint_publication_is_an_ambiguous_outcome(self):
         persist = self.engine._persist_atomic
