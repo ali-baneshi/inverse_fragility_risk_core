@@ -1,72 +1,103 @@
 # Inverse Fragility Risk Core
 
-A zero-dependency, market- and strategy-agnostic risk X-Ray, gate, sidecar and forensic toolkit.
+**Research project, not production trading software.** This explores risk gates,
+accounting and paper simulation. It is not an exchange, trading service,
+recommendation, guarantee or custody system. Do not use it for live orders or
+unattended strict paper trading.
 
-> **Current status:** Research only. The public-data paper runner is **not** suitable for unattended strict paper trading or live orders. See `docs/PRODUCTION_READINESS_PLAN.md`; past runs do not certify this tree.
+## What it does
 
-> **Core Thesis:** Edges can decay. Modeled risk limits, virtual sleeves and withdrawal accounting cannot guarantee performance, custody isolation or survival.
+**Verified in code:** `xray.py` analyzes returns; `risk_core.py` gates intents
+using modeled price, concentration, reservations and a telemetry lease.
+`sidecar.py` serves HTTP and writes an audit analyzed by `forensics.py`.
+`hyperliquid_paper.py` simulates fills on public data without keys or real
+orders. `ExAnteRiskGuard.sol` is an unaudited blueprint.
 
----
+**Modeling assumption:** Inputs describe positions, equity, volatility, returns
+and executions truthfully. Sleeves are not separate accounts; examples and
+defaults are not validated strategies or recommendations.
 
-## Architecture Overview
+**Out of scope / not guaranteed:** The gate cannot verify venue truth, prevent
+execution or liquidation, flatten positions, move assets or bound losses. Tests
+cannot prove security or profitability. Reduce-only approval is
+not a close; integrity halts can block sidecar calls.
 
-- `xray.py` derives a modeled `RiskConfig`; `risk_core.py` gates intents using risk, reservations, a telemetry lease and virtual sleeves. `risk_roots` add `root:ASSET` look-through buckets. Valid `reduce_only` intents bypass ordinary risk gates but do not guarantee execution.
-- `sidecar.py` serializes requests and binds a SHA-256 audit chain to checkpoints; `forensics.py` checks evidence. The unkeyed, unanchored chain cannot authenticate writers or detect coordinated replacement or rollback.
-- `adapter_example.py` illustrates integration; `hyperliquid_paper.py` simulates fills. The Solidity contract is a conceptual, unaudited blueprint.
+## Important limitations
 
-Venue truth, custody, solvency and atomic paper-broker recovery are not guaranteed. Details: `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+- **Paper:** Displayed L2, lot flooring and taker fees are simulated, not venue
+  fills. Approval and execution share a book. Queue, hidden liquidity,
+  post-approval movement, venue minimums, margin and liquidation are unmodeled.
+  An hourly funding crossing with exposure halts the strict CLI unbooked.
+- **Durability:** Paper broker/core persistence is not atomic; paper cannot
+  resume after a crash. Exceptions or failed closes can leave exposure open.
+  Tick, trade, equity and audit history are unbounded.
+- **Integrity:** Unkeyed, unanchored hashes cannot authenticate writers, stop
+  coordinated replacement or detect matching rollback. Event deduplication is
+  bounded and identity-dependent. `adapter_example.py` is not production-ready.
+- **Transport:** HTTP is plaintext; use authenticated TLS outside a trusted
+  local environment. `/health` does not verify the feed, venue or broker.
+  Feed checks cannot detect every stale or incorrect price.
 
----
+Blockers: `docs/PRODUCTION_READINESS_PLAN.md`; architecture and formulas:
+`docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`; interfaces and limits:
+`docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
-## Quickstart (Zero External Dependencies — Python 3.10+)
+## Offline quickstart
 
-### 1. Run 11-Suite Verification
+Python 3.10+ and POSIX `fcntl` are required; Python uses the standard library.
+Separate Solidity tests require Foundry.
+
 ```bash
 python3 run_all.py
 ```
-Scenarios, invariant/fault drills and regressions; not a readiness certification.
 
-### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
+The 11-Suite runner exercises offline scenarios and regressions, not readiness.
+This example creates disposable files and submits no orders:
+
 ```bash
-python3 cli.py xray sample_trades.csv --column return --ruin-dd 0.25 --trials 5 --out plan.json
-python3 cli.py init --state state.json --plan plan.json --sleeve trend_A:10000
-python3 cli.py eval --state state.json \
-  --snapshot '{"total_equity": 10000, "positions": [], "asset_daily_returns": {"BTC": 0.04}}' \
-  --intent '{"strategy_id": "trend_A", "asset": "BTC", "venue": "binance", "collateral": "USDC", "side": "long", "desired_notional": 8000}'
-
-python3 cli.py forensics sidecar_audit.jsonl
-```
-`eval` persists reservations without fill/cancel or audit; use disposable state and never reset while an order might execute. The final command needs an existing sidecar audit.
-
-### 3. Isolated Local HTTP Sidecar
-See the operations guide for `GET /health`, `/acknowledge_fault`, routes, recovery and file-lock safety. `Authorization: Bearer` needs distinct operator token and trader token unless disabled for disposable loopback testing. Non-loopback binds need authenticated TLS/mTLS; CLI state is separate.
-
-### 4. Example Exchange Adapter (`adapter_example.py`)
-Illustrative, not drop-in CCXT; its close-ID mapping is not crash-safe. See the operations guide.
-
-### 5. 1-Year Dual-Sleeve Bot & OOS Pipeline
-```bash
-python3 reference_bot.py
-python3 pipeline_demo.py
+work=$(mktemp -d)
+python3 cli.py xray sample_trades.csv --column return --ruin-dd 0.25 --trials 5 --out "$work/plan.json"
+python3 cli.py init --state "$work/state.json" --plan "$work/plan.json" --sleeve trend_A:10000
+python3 cli.py eval --state "$work/state.json" \
+  --snapshot '{"total_equity":10000,"positions":[],"asset_daily_returns":{"BTC":0.04}}' \
+  --intent '{"strategy_id":"trend_A","asset":"BTC","venue":"example","collateral":"USDC","side":"long","desired_notional":8000}'
 ```
 
-### 5b. Path A — Real-Data Structural-Edge Research
-See `research/README.md`. Fetching and research overwrite outputs; `--clean` deletes more. Preserve evidence first. Raw data is ignored; `reports/path_a_summary.json` is historical.
+`eval` can persist reservations but has no fill/cancel or audit. Never reset a
+reservation while an order might execute. The guide covers operator token and
+trader tokens, `Authorization: Bearer`, `/health`, `/acknowledge_fault`, locks
+and recovery. `risk_roots` add `root:ASSET` look-through buckets.
 
-### 6. Live Public-Data Paper (Read-Only, No Keys)
+## Public-data paper example
+
+Network and system CA certificates are required. Use a fresh directory;
+`--clean` deletes evidence, not resumes.
+
 ```bash
-python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/paper_001
+mkdir -p artifacts
+run_dir=$(mktemp -d artifacts/paper_XXXXXXXX)
+python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir "$run_dir" > "$run_dir/console.log" 2>&1 &&
+python3 forensics.py "$run_dir/audit.jsonl"
 ```
-The ignored directory holds state, ticks, audit and optional execution evidence; redirect console separately. `--clean` deletes artifacts, not resumes them. `reports/live_paper_summary.json` is historical. No real orders are placed; execution realism and profitability are unproven. See the operations guide for feed, fill, funding, shutdown and recovery limitations.
 
----
+Inspect exit status and artifacts; failures can prevent a summary. A short run
+cannot establish edge, execution realism or recovery. See the guide for stop,
+restart, output, funding, feed and shutdown boundaries.
 
-## Documentation Suite
+## Research and sharing
 
-Limitations and milestones: `docs/PRODUCTION_READINESS_PLAN.md`; architecture: `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`; runbook: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`. Historical runs through core `v0.2.4`: `LIVE_AUDIT_REPORT.md`; later runs: `docs/audit_runs/INDEX.md`. Persian principles: `MANIFESTO.md`.
+`reference_bot.py` and `pipeline_demo.py` are synthetic. `research/README.md`
+describes a historical-data study; fetching/research can overwrite data.
+`reports/`, `LIVE_AUDIT_REPORT.md` and `docs/audit_runs/INDEX.md` summarize
+past runs through core `v0.2.4` and later. `MANIFESTO.md` is in Persian.
 
----
+Git history retains old data, logs and author metadata. Review history, privacy
+and data rights before publishing; ignored files are not automatically safe.
+A tree-only archive omits history, breaks historical `git show` references and
+does not establish redistribution rights.
 
-## Disclaimer
+## License and disclaimer
 
-For research and engineering only. No repository-wide license file is included; the Solidity source and test carry MIT SPDX identifiers. `ExAnteRiskGuard.sol` is an unaudited conceptual blueprint, not for real funds.
+Original contributions use the MIT License in `LICENSE`; third-party material
+may have separate rights. No warranty is provided. Users are responsible for
+independent validation, security, compliance and decisions or losses.

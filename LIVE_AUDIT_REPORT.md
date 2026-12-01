@@ -1,6 +1,6 @@
 # Historical Live Public-API Audit
 
-Historical observations, not a current specification or readiness certificate. The complete pre-consolidation index is `git show 0435293:LIVE_AUDIT_REPORT.md`; the original dated report, commands and hashes are `git show 792c1c9:LIVE_AUDIT_REPORT.md`. All runs used public Hyperliquid data and simulated orders, without private keys or authenticated orders. Raw v1–v8 logs were purged; summaries cannot be checked against them. Dates are Asia/Tehran.
+Historical observations, not a current specification or readiness certificate. The complete pre-consolidation index is `git show 0435293:LIVE_AUDIT_REPORT.md`; the original dated report, commands and hashes are `git show 792c1c9:LIVE_AUDIT_REPORT.md`. Runs used public Hyperliquid data and simulated orders, without private keys or authenticated orders. V1–v4 raw logs were removed from the current tree but remain in Git history at `8ef1d59`; v5–v8 raw logs are not tracked in the current tree. Dates are Asia/Tehran.
 
 | Run | Date | Duration seconds | Ticks / audit / closed trades | Net USD |
 | --- | --- | ---: | --- | ---: |
@@ -13,4 +13,4 @@ Historical observations, not a current specification or readiness certificate. T
 | v7 | 2026-11-28 | 900.08 | 450 / 456 / 1 | -3.9055 |
 | v8 | 2026-11-28 | 900.611 | 451 / 474 / 5 | -10.08 |
 
-The report associates v4–v8 with frozen cores `v0.2.0`–`v0.2.4`; v1–v3 preceded the freeze. `reports/live_paper_summary.json` contains the v8 summary; `docs/audit_runs/INDEX.md` indexes later runs. Fees, displayed-depth fills and funding models varied by version. Internal reconciliation does not prove exchange truth, realistic fills, settlement, liquidation protection, profitability or recovery. An unkeyed chain cannot detect truncation without a retained expected head. Current blockers are in `docs/PRODUCTION_READINESS_PLAN.md`.
+The report associates v4–v8 with frozen cores `v0.2.0`–`v0.2.4`; v1–v3 preceded the freeze. `reports/live_paper_summary.json` contains v8; `docs/audit_runs/INDEX.md` indexes later runs. Fees, depth fills and funding models varied. Reconciliation does not prove exchange truth, realistic fills, settlement, liquidation protection, profitability or recovery. An unkeyed chain cannot detect truncation without a retained expected head. Blockers: `docs/PRODUCTION_READINESS_PLAN.md`.

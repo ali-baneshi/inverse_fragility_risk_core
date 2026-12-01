@@ -22,7 +22,7 @@ Unretained pairing, adverse-selection, holdout, sweep, stress, AMM and lending s
 
 ## Experiments 11–13 — Historical Public-Data Sessions
 
-2026-11-27 v1–v3 simulated 5-bps-per-side fees; logs were purged. Results: `LIVE_AUDIT_REPORT.md`; old tables and commands: `git show ae47806:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. The old `--clean` deletes evidence.
+2026-11-27 v1–v3 simulated 5-bps-per-side fees. Logs were removed from the current tree but remain in Git at `8ef1d59`. Results: `LIVE_AUDIT_REPORT.md`; old tables and commands: `git show ae47806:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`. The old `--clean` deletes evidence.
 
 ## Experiment 14 — Historical Path A Study
 
@@ -30,4 +30,4 @@ Unretained pairing, adverse-selection, holdout, sweep, stress, AMM and lending s
 
 ## Experiments 15–18 — Historical Public-Data Sessions
 
-2026-11-28 v5–v8 are indexed in `LIVE_AUDIT_REPORT.md`; logs were purged. V8 `reports/live_paper_summary.json` reports 5 round trips (3 `MAX_HOLD`, 1 `MOMENTUM_FLIP`, 1 `END_OF_RUN` close), one win and net −$10.08; `partial_exit_fills` counted all exits. Metrics, commands and hashes are in the old tables above. Execution realism, profitability and recovery are unproven.
+2026-11-28 v5–v8 are indexed in `LIVE_AUDIT_REPORT.md`; raw logs are not tracked in the current tree. V8 `reports/live_paper_summary.json` reports 5 round trips (3 `MAX_HOLD`, 1 `MOMENTUM_FLIP`, 1 `END_OF_RUN` close), one win and net −$10.08; `partial_exit_fills` counted all exits. Metrics, commands and hashes are in the old tables above. Execution realism, profitability and recovery are unproven.

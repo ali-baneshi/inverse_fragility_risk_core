@@ -10,7 +10,7 @@ python3 research/strategy_research.py            # full 5-stage study
 python3 research/test_research.py                # fast offline check (synthetic fixture)
 ```
 
-Fetching uses Hyperliquid's public `info` endpoint without keys and overwrites named datasets and manifest in `research/data/`; `--clean` deletes **all JSON files** there first. The runner overwrites named state and audit outputs; its `--clean` deletes matching JSONL and state files in the results directory. Preserve evidence elsewhere first. Default raw data and results are git-ignored; counts and outcomes depend on data and code. `reports/path_a_summary.json` is historical. The offline test runs the harness twice on a deterministic synthetic fixture; `run_all.py` needs no fetched data.
+Fetching uses Hyperliquid's public `info` endpoint without keys and overwrites named datasets and manifest in `research/data/`; `--clean` first deletes **all JSON files** there. The runner overwrites named state/audit outputs; its `--clean` deletes matching JSONL and state files in the results directory. Preserve evidence first. Default raw data/results are ignored, but older datasets remain in Git history. Their six candle/funding hashes do not match `reports/path_a_summary.json`; those blobs do not establish its inputs. Counts and outcomes depend on data and code. The offline test runs twice on a deterministic synthetic fixture; `run_all.py` needs no fetched data.
 
 ## Stages
 

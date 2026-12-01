@@ -3,6 +3,12 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

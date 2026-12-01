@@ -2,13 +2,31 @@
 
 This document records the design and its evolution. It is not a production certification: runtime gaps and current verification status are in `docs/PRODUCTION_READINESS_PLAN.md`. The modeled factors do not guarantee limits on losses, prevent venue liquidations, or guarantee strategy outcomes.
 
+## Runtime architecture and trust boundaries
+
+```text
+CSV -> cli.py xray (xray.py + pipeline_demo.py) -> plan.json -> cli.py init -> state
+adapter -> sidecar HTTP -> SidecarEngine -> RiskCore -> decision/reservation
+public HTTPS -> HyperliquidPublicClient -> PaperSession -> SidecarEngine/RiskCore
+                                           |                |
+                                    simulated broker   audit + checkpoint
+                                           |                |
+                                    ticks/fill evidence  forensics.py
+```
+
+**Verified in code:** These are alternative paths. CLI evaluation saves state without audit or fill/cancel. Sidecar serializes mutations, locks state/audit paths and appends audit before checkpoint; paper calls it in-process with a separate broker. A sleeve needs a snapshot before new risk passes the lease. Approval reserves capacity until reported fill or cancellation; snapshots and flows update state. Sequenced event deduplication is bounded. Restart checks audit/checkpoint binding; ordinary faults need reconciliation and acknowledgement, while integrity faults restrict mutations. Contracts: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+
+**Modeling assumption:** Adapters provide truthful data, identities and risk roots. Sample volatility may not represent future daily volatility; displayed depth may not be fillable.
+
+**Out of scope / not guaranteed:** Core cannot verify venue truth or force execution. HTTP is plaintext, locks cover cooperating processes, and hashes cannot authenticate or prevent coordinated rollback. Writes can be ambiguous; changed identities can defeat deduplication. Paper broker/core recovery is not atomic, paper cannot resume, and funding, feed or shutdown failures can halt exposed. Logs and histories are unbounded.
+
 ---
 
 ## 1–2. Design constraints and tradeoffs
 
-The core uses asymmetric volatility, price-survival and structural-concentration checks rather than a complete loss distribution. Same-side risk is aggregated conservatively; limited opposite-side hedge credit may under-credit diversification. Reservations bridge approval and fill; a telemetry lease gates new risk. Reduce-only approval does not guarantee venue reduction.
+The core uses asymmetric volatility, price-survival and concentration checks, not a complete loss distribution. Same-side risk is aggregated; limited hedge credit may under-credit diversification. Reservations bridge approval and fill; a telemetry lease gates new risk. Reduce-only approval does not guarantee venue reduction.
 
-Canary probation, trailing floors and asymmetric configuration timing do not guarantee edge preservation. Paper fills do not measure real slippage. Automatic position TTL and allocation are outside the core; virtual sleeves do not isolate custody, global faults or venue exposure. Admission checks cannot bound losses or automatically flatten positions.
+Canary probation, trailing floors and asymmetric configuration timing do not guarantee edge. Paper fills do not measure real slippage. Automatic position TTL and allocation are outside the core; virtual sleeves do not isolate custody, global faults or venue exposure. Admission checks cannot bound losses or flatten positions.
 
 The original design exploration is preserved at `git show 2bd50f4f2f4d6c94c35b1e1c37605ac3218e2022:docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`.
 
@@ -61,12 +79,12 @@ Price capacity first adds to the smaller side at `hedge_alpha * sigma` until sid
 ## 5. Verifiable Proof-of-Risk & On-Chain Enforcement
 
 ### Off-Chain Tamper-Evident Audit Chain (`sidecar.py` + `forensics.py`)
-The sidecar verifies the existing chain at startup, not before each append; concurrent modifications may remain undetected until forensics or restart. An independently trusted external anchor could help detect modification or truncation before that anchor; none is provided. Audit JSON represents non-finite decisions such as reduce-only `S_price = Infinity` as strings. Chain validation, state binding and limitations: the sidecar reference.
+The sidecar verifies the chain at startup, not before each append; concurrent modifications may remain undetected until forensics or restart. A trusted external anchor could help detect earlier modification or truncation; none is provided. Audit JSON represents non-finite decisions such as reduce-only `S_price = Infinity` as strings. Chain validation, state binding and limitations: the sidecar reference.
 
 ### On-Chain Guard Blueprint (`ExAnteRiskGuard.sol`)
 `ExAnteRiskGuard.sol` illustrates an **Off-Chain Secret Alpha + On-Chain Survival Gate** pattern; it does not close the root-bypass or exchange-truth gaps on its own:
 - Strategy logic can remain off-chain, but calls and `TradeApproved` events disclose submitted trade parameters. The contract does not transfer custody; assigning the same address to owner and operator also grants that address owner privileges.
 - `S_price`, `S_struct`, `reduceOnly`, `StaleOracle`, immutable `coldVault` destination, and the **48-hour Ulysses Timelock** are enforced in integer Solidity math on-chain.
-- **Mainnet Production Caveats:** Before deploying real funds, `ExAnteRiskGuard.sol` must read equity/volatility directly from manipulation-resistant on-chain oracles (Chainlink/Pyth + TWAP) instead of operator-supplied arguments, verify post-transaction exposure deltas on `reduceOnly` calls, and undergo a full security audit with Foundry invariant tests.
+- **Not deployment-ready:** Independent price/equity inputs, verified `reduceOnly` exposure changes and a security audit are necessary, not sufficient, for real funds.
 
 The contract's structural check covers only `venueExposure` and `assetExposure`, not collateral or `risk_roots`. `totalEquity`, `oracleSigmaBps` and timestamps are operator-supplied. `requestVaultSweep` and `executeVaultSweep` only update bookkeeping and emit events. `positionExposure` aggregates entry notional and dollar-vol by `(venue, asset, side)`. A partial reduction removes proportional recorded dollar-vol rounded down; a full reduction removes the remainder regardless of closing sigma. Exposure is not revalued with volatility and does not verify venue positions or individual lots. Arithmetic, authorization or invalid inputs can still make reductions revert. The blueprint has owner-only immediate tightening via `raiseSurvivalFloor`, `cancelVaultSweep` and a `StaleVaultSweep` guard for a since-ratcheted floor, an oversized `reduceOnly` revert, configurable `hedgeAlphaBps` (loosening timelocked, tightening immediate), timelocked `maxOracleAge` loosening, zero-address-rejecting `setVenueApproval` with `VenueApprovalUpdated`, and two-step `transferOwnership` / `acceptOwnership`. None replaces oracle, execution or custody work.
