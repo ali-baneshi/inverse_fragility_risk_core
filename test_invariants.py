@@ -705,6 +705,8 @@ class _Fuzzer:
 
 
 def run_invariant_fuzzer(steps: int = 6000, seed: int = 12345) -> None:
+    if not __debug__:
+        raise RuntimeError("Verification requires Python assertions; disable optimization")
     _check_ulysses_all_fields()
     _check_clock_attacks()
     _check_binding_paths()

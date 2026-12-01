@@ -621,6 +621,8 @@ def drill_funding_fill_failure_preserves_broker_ledger(tmp: str) -> None:
 
 
 def run_fault_injection_drills() -> None:
+    if not __debug__:
+        raise RuntimeError("Verification requires Python assertions; disable optimization")
     drills = (
         drill_s_price_binding,
         drill_reconciliation_drift,

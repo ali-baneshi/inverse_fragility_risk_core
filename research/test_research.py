@@ -513,6 +513,8 @@ def test_duplicate_close_does_not_change_research_cash() -> None:
 
 
 def run_research_tests() -> None:
+    if not __debug__:
+        raise RuntimeError("Verification requires Python assertions; disable optimization")
     test_last_bar_exit_no_indexerror()
     test_t_stat_matches_xray_formula()
     test_same_day_collision_is_clock_clean()

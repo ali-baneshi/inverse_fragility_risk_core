@@ -2,6 +2,8 @@
 
 import contextlib
 import io
+import os
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,33 @@ from run_all import _run_script, main
 
 
 class VerificationRunnerTests(unittest.TestCase):
+    def test_assertion_suites_refuse_optimized_python(self):
+        entries = (
+            ("run_all.py", "run_all", "main"),
+            (None, "run_all", "_check_sidecar_hash_chain"),
+            ("demo_scenarios.py", "demo_scenarios", "run_demos"),
+            ("test_invariants.py", "test_invariants", "run_invariant_fuzzer"),
+            ("test_hardening.py", "test_hardening", "run_hardening_tests"),
+            ("test_fault_injection.py", "test_fault_injection", "run_fault_injection_drills"),
+            ("research/test_research.py", "research.test_research", "run_research_tests"),
+            ("adapter_example.py", "adapter_example", "_demo"),
+        )
+        for script, module, function in entries:
+            for environment in (False, True):
+                with self.subTest(module=module, function=function, environment=environment):
+                    env = os.environ.copy()
+                    env.pop("PYTHONOPTIMIZE", None)
+                    flags = [] if environment else ["-O"]
+                    if environment:
+                        env["PYTHONOPTIMIZE"] = "1"
+                    command = [sys.executable, *flags]
+                    command += [script] if script else ["-c", f"import {module}; {module}.{function}()"]
+                    result = subprocess.run(command, env=env, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("disable optimization", result.stderr)
+                    self.assertNotIn("PASSED", result.stdout)
+                    self.assertNotIn("[PASS]", result.stdout)
+
     def test_runner_includes_feed_and_http_boundary_regressions(self):
         with patch("run_all._run_script") as run_script, patch(
             "run_all._check_sidecar_hash_chain"

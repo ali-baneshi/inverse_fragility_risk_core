@@ -4449,6 +4449,8 @@ def test_hyperliquid_live_spread_feeds_stress() -> None:
 
 
 def run_hardening_tests() -> None:
+    if not __debug__:
+        raise RuntimeError("Verification requires Python assertions; disable optimization")
     test_invalid_snapshots_fail_closed()
     test_invalid_and_duplicate_fills_fail_closed()
     test_slippage_is_side_aware()

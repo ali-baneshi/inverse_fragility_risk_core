@@ -28,7 +28,10 @@ def _is_sha256(value: object) -> bool:
 def _finite_number(value: object) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -65,6 +68,7 @@ class ForensicsReport:
     capital_flows: int = 0
     config_activations: int = 0
     head_state_hash: Optional[str] = None
+    numeric_errors: int = 0
 
 
 def analyze_audit_log(audit_path: Path) -> ForensicsReport:
@@ -97,6 +101,25 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
     chain_valid = True
     tamper_line: Optional[int] = None
     head_state_hash: Optional[str] = None
+    numeric_errors = 0
+
+    def add_finite(total: float, amount: float) -> float:
+        nonlocal numeric_errors
+        result = total + amount
+        if not math.isfinite(result):
+            numeric_errors += 1
+            return total
+        return result
+
+    def shaved_percent(desired: float, approved: float) -> float:
+        nonlocal numeric_errors
+        if desired <= 0:
+            return 0.0
+        result = (1.0 - approved / desired) * 100.0
+        if not math.isfinite(result):
+            numeric_errors += 1
+            return 0.0
+        return result
 
     with open(audit_path, "r", encoding="utf-8") as f:
         for idx, line in enumerate(f, start=1):
@@ -202,14 +225,20 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     if isinstance(reduce_only, bool) and not reduce_only:
                         desired = _finite_number(intent.get("desired_notional"))
                         approved = _finite_number(dec.get("approved_notional"))
-                        if desired is not None and approved is not None:
-                            desired_sum += desired
-                            approved_sum += approved
+                        if desired is not None and desired > 0 and approved is not None and approved >= 0:
+                            desired_sum = add_finite(desired_sum, desired)
+                            approved_sum = add_finite(approved_sum, approved)
                             if act == "REJECT":
-                                rejected_notional += desired
+                                rejected_notional = add_finite(rejected_notional, desired)
                             else:
-                                sizing_desired += desired
-                                sizing_approved += approved
+                                sizing_desired = add_finite(sizing_desired, desired)
+                                sizing_approved = add_finite(sizing_approved, approved)
+                        else:
+                            numeric_errors += 1
+                    elif not isinstance(reduce_only, bool):
+                        numeric_errors += 1
+                else:
+                    numeric_errors += 1
                 if rsn == "RECONCILIATION_MISMATCH_HALT":
                     recon_halts += 1
                 elif rsn == "STALE_TELEMETRY_LEASE_EXPIRED":
@@ -222,7 +251,9 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
             elif ev == "fill":
                 pnl = _finite_number(rec.get("realized_pnl"))
                 if pnl is not None:
-                    pnl_sum += pnl
+                    pnl_sum = add_finite(pnl_sum, pnl)
+                else:
+                    numeric_errors += 1
                 sid = rec.get("strategy_id")
                 in_canary = rec.get("in_canary")
                 if isinstance(sid, str) and isinstance(in_canary, bool):
@@ -263,12 +294,8 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
             elif ev == "capital_flow":
                 capital_flows += 1
 
-    shaved = ((desired_sum - approved_sum) / desired_sum * 100.0) if desired_sum > 0 else 0.0
-    sizing_shaved = (
-        ((sizing_desired - sizing_approved) / sizing_desired * 100.0)
-        if sizing_desired > 0
-        else 0.0
-    )
+    shaved = shaved_percent(desired_sum, approved_sum)
+    sizing_shaved = shaved_percent(sizing_desired, sizing_approved)
     return ForensicsReport(
         total_events=total_events,
         total_evaluations=total_evals,
@@ -297,22 +324,27 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         capital_flows=capital_flows,
         config_activations=config_activations,
         head_state_hash=head_state_hash,
+        numeric_errors=numeric_errors,
     )
 
 
 def print_report(rep: ForensicsReport) -> None:
     print("=== POST-FLIGHT RISK FORENSICS ===")
-    chain_msg = f"VERIFIED (head={rep.head_hash[:12]}...)" if rep.chain_valid else f"TAMPERED at line #{rep.tamper_line}!"
+    chain_msg = (f"TAMPERED at line #{rep.tamper_line}!" if not rep.chain_valid else
+                 f"VERIFIED (head={rep.head_hash[:12]}...)" if rep.total_events else "EMPTY (no audit events)")
     print(f"Audit Hash Chain        : {chain_msg}")
     print(f"Total Audit Events      : {rep.total_events} ({rep.total_evaluations} trade evaluations)")
     print(f"Action Breakdown        : {rep.actions}")
     print(f"Top Gate Reasons        : {rep.reasons}")
-    print(f"Notional Requested/Appr : ${rep.total_desired_notional:,.2f} -> ${rep.total_approved_notional:,.2f} ({rep.risk_shaved_pct:.1f}% risk shaved)")
-    print(
-        f"Sizing Shave / Rejects  : {rep.sizing_shaved_pct:.1f}% sizing shaved; "
-        f"${rep.total_rejected_notional:,.2f} rejected notional"
-    )
-    print(f"Net Realized PnL        : ${rep.realized_pnl_total:+,.2f}")
+    if rep.numeric_errors:
+        print(f"Numeric Metrics         : INCOMPLETE ({rep.numeric_errors} invalid values or overflows)")
+    else:
+        print(f"Notional Requested/Appr : ${rep.total_desired_notional:,.2f} -> ${rep.total_approved_notional:,.2f} ({rep.risk_shaved_pct:.1f}% risk shaved)")
+        print(
+            f"Sizing Shave / Rejects  : {rep.sizing_shaved_pct:.1f}% sizing shaved; "
+            f"${rep.total_rejected_notional:,.2f} rejected notional"
+        )
+        print(f"Net Realized PnL        : ${rep.realized_pnl_total:+,.2f}")
     print(
         "Infra / Health Alerts   : "
         f"stale_rejects={rep.stale_rejects}, recon_halts={rep.recon_halts}, "
@@ -338,8 +370,10 @@ def main() -> None:
     args = parser.parse_args()
     rep = analyze_audit_log(Path(args.audit_log))
     print_report(rep)
-    if not rep.chain_valid:
+    if not rep.chain_valid or rep.numeric_errors:
         sys.exit(1)
+    if not rep.total_events:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

@@ -2574,6 +2574,8 @@ def _run_paper_session_with_client(
 
     report = analyze_audit_log(audit_path)
     print_report(report)
+    if not report.chain_valid or report.numeric_errors or not report.total_events:
+        raise RuntimeError("Paper audit is invalid, empty, or has incomplete numeric metrics")
     tamper_result = _tamper_test(audit_path)
     sleeve = engine.core.sleeves[args.strategy_id]
     spread_values = [tick["spread_bps"] for tick in session.ticks if "spread_bps" in tick]

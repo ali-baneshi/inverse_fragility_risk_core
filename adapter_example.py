@@ -270,6 +270,8 @@ class _MockExchange:
 
 
 def _demo() -> None:
+    if not __debug__:
+        raise RuntimeError("Verification requires Python assertions; disable optimization")
     def fresh(equity: float = 10000.0):
         core = RiskCore(RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04))
         core.register_sleeve("trend_A", equity)

@@ -244,8 +244,10 @@ def cmd_eval(args: argparse.Namespace) -> None:
 def cmd_forensics(args: argparse.Namespace) -> None:
     report = analyze_audit_log(Path(args.audit_log))
     print_report(report)
-    if not report.chain_valid:
+    if not report.chain_valid or report.numeric_errors:
         sys.exit(1)
+    if not report.total_events:
+        sys.exit(2)
 
 
 def main() -> None:

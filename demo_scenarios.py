@@ -6,6 +6,8 @@ from risk_core import Position, RiskConfig, RiskCore, TradeIntent
 
 
 def run_demos() -> None:
+    if not __debug__:
+        raise RuntimeError("Verification requires Python assertions; disable optimization")
     cfg = RiskConfig(min_s_price=10.0, max_s_struct=0.30, vol_floor=0.04, lease_ttl_sec=30.0)
     core = RiskCore(cfg)
     core.register_sleeve("trend_A", 5000.0)
