@@ -225,7 +225,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
                     if isinstance(reduce_only, bool) and not reduce_only:
                         desired = _finite_number(intent.get("desired_notional"))
                         approved = _finite_number(dec.get("approved_notional"))
-                        if desired is not None and desired > 0 and approved is not None and approved >= 0:
+                        if desired is not None and desired > 0 and approved is not None and 0 <= approved <= desired:
                             desired_sum = add_finite(desired_sum, desired)
                             approved_sum = add_finite(approved_sum, approved)
                             if act == "REJECT":

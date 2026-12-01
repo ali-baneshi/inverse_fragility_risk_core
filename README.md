@@ -1,6 +1,6 @@
 # Inverse Fragility Risk Core
 
-A zero-dependency, market- and strategy-agnostic risk X-Ray, ex-ante gate, tamper-evident sidecar and forensic toolkit.
+A zero-dependency, market- and strategy-agnostic risk X-Ray, gate, sidecar and forensic toolkit.
 
 > **Current status:** Research only. The public-data paper runner is **not** suitable for unattended strict paper trading or live orders. See `docs/PRODUCTION_READINESS_PLAN.md`; historical runs do not certify this tree.
 
@@ -14,17 +14,17 @@ A zero-dependency, market- and strategy-agnostic risk X-Ray, ex-ante gate, tampe
 - `sidecar.py` serializes requests and binds a SHA-256 audit chain to checkpoints; `forensics.py` checks evidence. The unkeyed, unanchored chain cannot authenticate writers or detect coordinated replacement or rollback.
 - `adapter_example.py` illustrates integration; `hyperliquid_paper.py` simulates fills. The Solidity contract is a conceptual, unaudited blueprint.
 
-Venue truth, custody, solvency and atomic paper-broker recovery are not guaranteed. Details and structural buckets: `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+Venue truth, custody, solvency and atomic paper-broker recovery are not guaranteed. Details: `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
 ---
 
 ## Quickstart (Zero External Dependencies — Python 3.10+)
 
-### 1. Run the Complete 11-Suite Verification Runner
+### 1. Run 11-Suite Verification
 ```bash
 python3 run_all.py
 ```
-Runs offline scenarios, invariant/fault drills and regressions; not a readiness certification.
+Scenarios, invariant/fault drills and regressions; not a readiness certification.
 
 ### 2. Pre-Flight X-Ray -> Persistent State -> Trade Evaluation (CLI)
 ```bash
@@ -36,9 +36,9 @@ python3 cli.py eval --state state.json \
 
 python3 cli.py forensics sidecar_audit.jsonl
 ```
-`eval` persists reservations but has no fill/cancel and writes no audit. Use disposable state; never reset a reservation while an order might still execute. The final command requires an existing sidecar audit.
+`eval` persists reservations without fill/cancel or audit; use disposable state and never reset while an order might execute. The final command needs an existing sidecar audit.
 
-### 3. Run as an Isolated Local HTTP Sidecar
+### 3. Isolated Local HTTP Sidecar
 See the operations guide for `GET /health`, `/acknowledge_fault`, routes, recovery and file-lock safety. `Authorization: Bearer` needs distinct operator token and trader token unless disabled for disposable loopback testing. Non-loopback binds need authenticated TLS/mTLS; CLI state is separate.
 
 ### 4. Example Exchange Adapter (`adapter_example.py`)

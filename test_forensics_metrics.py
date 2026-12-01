@@ -53,10 +53,14 @@ class ForensicsMetricTests(unittest.TestCase):
         )
         cases = list(malformed) + [
             [{"event": "fill", "realized_pnl": 1e308}] * 2,
+            [{"event": "evaluate", "intent": {"desired_notional": 1e308},
+              "decision": {"action": "ALLOW", "approved_notional": 1e308}}] * 2,
             [{"event": "evaluate", "intent": {"desired_notional": 1e-308},
               "decision": {"action": "ALLOW", "approved_notional": 1e308}}],
             [{"event": "evaluate", "intent": {"desired_notional": 100},
               "decision": {"action": "ALLOW", "approved_notional": "bad"}}],
+            [{"event": "evaluate", "intent": {"desired_notional": 1},
+              "decision": {"action": "ALLOW", "approved_notional": 2}}],
         ] + [[{"event": "evaluate", "intent": {"desired_notional": value},
                "decision": {"action": "ALLOW", "approved_notional": 0}}]
              for value in (0, -1, True)]
