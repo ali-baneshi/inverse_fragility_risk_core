@@ -15,6 +15,8 @@ import hashlib
 import http.client
 import json
 import math
+import os
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +28,7 @@ COINS = ("BTC", "ETH", "SOL")
 DATA_DIR = Path(__file__).resolve().parent / "data"
 FUNDING_PAGE = 500
 DAY_MS = 86_400_000
+HOUR_MS = 3_600_000
 MAX_RESPONSE_BYTES = 10_485_760
 
 
@@ -173,7 +176,18 @@ def _sha256(path: Path) -> str:
 
 
 def _write_json(path: Path, payload: Any) -> None:
-    path.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8")
+    content = json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n"
+    temp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            temp_name = handle.name
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if temp_name is not None and os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def _iso(ms: int) -> str:
@@ -198,6 +212,11 @@ def validate_candles(coin: str, candles: List[Dict[str, Any]]) -> Dict[str, Any]
                 raise ValueError(f"{coin}: non-positive or non-finite {field}")
         if float(candle["h"]) < float(candle["l"]):
             raise ValueError(f"{coin}: candle high below low")
+        if not float(candle["l"]) <= min(float(candle["o"]), float(candle["c"])) <= max(float(candle["o"]), float(candle["c"])) <= float(candle["h"]):
+            raise ValueError(f"{coin}: candle open or close outside high/low range")
+        volume = float(candle.get("v", 0.0))
+        if not math.isfinite(volume) or volume < 0.0:
+            raise ValueError(f"{coin}: invalid candle volume")
         if previous and open_ms - previous > DAY_MS * 1.5:
             gaps += 1
         previous = open_ms
@@ -219,6 +238,7 @@ def validate_funding(coin: str, records: List[Dict[str, Any]]) -> Dict[str, Any]
     if not records:
         raise ValueError(f"{coin}: no funding records")
     previous = 0
+    hours_by_day: Dict[str, set[int]] = {}
     for item in records:
         stamp = int(item["time"])
         if stamp <= previous:
@@ -228,19 +248,21 @@ def validate_funding(coin: str, records: List[Dict[str, Any]]) -> Dict[str, Any]
             raise ValueError(f"{coin}: non-finite funding rate")
         if abs(rate) > 0.05:
             raise ValueError(f"{coin}: implausible hourly funding rate {rate}")
+        day = _iso(stamp)[:10]
+        hour = (stamp % DAY_MS) // HOUR_MS
+        hours = hours_by_day.setdefault(day, set())
+        if hour in hours:
+            raise ValueError(f"{coin}: multiple funding records in UTC hour {day} {hour:02d}")
+        hours.add(hour)
         previous = stamp
-    per_day: Dict[str, int] = {}
-    for item in records:
-        day = _iso(int(item["time"]))[:10]
-        per_day[day] = per_day.get(day, 0) + 1
-    complete_days = sum(1 for count in per_day.values() if count == 24)
+    complete_days = sum(1 for hours in hours_by_day.values() if len(hours) == 24)
     return {
         "records": len(records),
         "first": _iso(int(records[0]["time"])),
         "last": _iso(int(records[-1]["time"])),
-        "days": len(per_day),
+        "days": len(hours_by_day),
         "complete_24h_days": complete_days,
-        "partial_days": len(per_day) - complete_days,
+        "partial_days": len(hours_by_day) - complete_days,
     }
 
 
@@ -254,6 +276,7 @@ def fetch_snapshot() -> Dict[str, Any]:
     funding_end = int(time.time() * 1000)
     for coin in COINS:
         candles = fetch_daily_candles(coin)
+        integrity[f"candles_{coin}"] = validate_candles(coin, candles)
         path = DATA_DIR / f"candles_{coin}_1d.json"
         _write_json(path, candles)
         datasets[path.name] = {
@@ -262,10 +285,10 @@ def fetch_snapshot() -> Dict[str, Any]:
             "interval": "1d",
             "sha256": _sha256(path),
         }
-        integrity[f"candles_{coin}"] = validate_candles(coin, candles)
         print(f"[candles] {coin}: {len(candles)} bars", flush=True)
 
         funding = fetch_funding(coin, funding_start, funding_end)
+        integrity[f"funding_{coin}"] = validate_funding(coin, funding)
         path = DATA_DIR / f"funding_{coin}.json"
         _write_json(path, funding)
         datasets[path.name] = {
@@ -273,7 +296,6 @@ def fetch_snapshot() -> Dict[str, Any]:
             "coin": coin,
             "sha256": _sha256(path),
         }
-        integrity[f"funding_{coin}"] = validate_funding(coin, funding)
         print(f"[funding] {coin}: {len(funding)} records", flush=True)
 
     common_start = max(integrity[f"funding_{c}"]["first"] for c in COINS)
@@ -303,10 +325,14 @@ def fetch_snapshot() -> Dict[str, Any]:
     return manifest
 
 
-def verify_snapshot() -> Dict[str, Any]:
-    manifest = json.loads((DATA_DIR / "manifest.json").read_text(encoding="utf-8"))
+def verify_snapshot(data_dir: Optional[Path] = None) -> Dict[str, Any]:
+    data_dir = DATA_DIR if data_dir is None else data_dir
+    manifest = json.loads((data_dir / "manifest.json").read_text(encoding="utf-8"))
+    expected = {name for coin in COINS for name in (f"candles_{coin}_1d.json", f"funding_{coin}.json")}
+    if not isinstance(manifest.get("datasets"), dict) or set(manifest["datasets"]) != expected:
+        raise ValueError("manifest must list all expected candle and funding datasets")
     for name, meta in manifest["datasets"].items():
-        path = DATA_DIR / name
+        path = data_dir / name
         if not path.exists():
             raise ValueError(f"missing dataset file: {name}")
         if _sha256(path) != meta["sha256"]:

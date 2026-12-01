@@ -2,6 +2,8 @@
 
 Historical observations, not a current specification or readiness certificate. The complete pre-consolidation index is `git show 0435293:LIVE_AUDIT_REPORT.md`; the original dated report, commands and hashes are `git show 792c1c9:LIVE_AUDIT_REPORT.md`. Runs used public Hyperliquid data and simulated orders, without private keys or authenticated orders. V1–v4 raw logs were removed from the current tree but remain in Git history at `8ef1d59`; v5–v8 raw logs are not tracked in the current tree. Dates are Asia/Tehran.
 
+These results predate the package reorganization and pre-release changes. To run a new public-data simulation, use the current command in `README.md`; it will use new market data and cannot reproduce the original ticks.
+
 | Run | Date | Duration seconds | Ticks / audit / closed trades | Net USD |
 | --- | --- | ---: | --- | ---: |
 | v1 | 2026-11-27 | 901.9 | 448 / 461 / 3 | -11.67 |

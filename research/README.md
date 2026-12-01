@@ -1,16 +1,31 @@
 # Path A — Real-Data Structural-Edge Research
 
-`risk_core.py` does not import this harness. It calls the checked-out, unfrozen `SidecarEngine` in-process, not over HTTP.
+`inverse_fragility/risk_core.py` does not import this harness. It calls the checked-out, unfrozen `SidecarEngine` in-process, not over HTTP.
 
 ## Reproduce
 
 ```bash
-python3 research/fetch_public_data.py            # fresh public snapshot + SHA-256 manifest
-python3 research/strategy_research.py            # full 5-stage study
-python3 research/test_research.py                # fast offline check (synthetic fixture)
+python3 -m research.fetch_public_data            # fresh public snapshot + SHA-256 manifest
+python3 -m research.strategy_research            # full 5-stage study
+python3 -m unittest research.test_research        # fast offline checks (synthetic fixture)
 ```
 
 Fetching uses Hyperliquid's public `info` endpoint without keys and overwrites named datasets and manifest in `research/data/`; `--clean` first deletes **all JSON files** there. The runner overwrites named state/audit outputs; its `--clean` deletes matching JSONL and state files in the results directory. Preserve evidence first. Default raw data/results are ignored, but older datasets remain in Git history. Their six candle/funding hashes do not match `reports/path_a_summary.json`; those blobs do not establish its inputs. Counts and outcomes depend on data and code. The offline test runs twice on a deterministic synthetic fixture; `run_all.py` needs no fetched data.
+
+Downloads are validated before replacing dataset files; the study checks the nonempty snapshot manifest and dataset integrity before replay. A new fetch is a new dataset, not a reproduction of the archived summary. Retain inputs, manifest, code revision and invocation for any new claim.
+
+Each dataset is replaced separately. An interrupted refresh can leave files
+inconsistent with the previous manifest; verification rejects that snapshot,
+but the previous complete dataset is not restored automatically.
+
+Funding observations are grouped into half-open UTC days and require one
+record in each of the 24 UTC hour buckets. An incomplete day while carry is
+open aborts generation or replay; unknown funding is not treated as zero.
+The daily model does not establish whether an entry exactly at a settlement
+timestamp receives that payment. In-sample selection uses only in-sample bars
+and closes remaining exposure at the final in-sample close; out-of-sample
+signals retain earlier history but exclude split-spanning trades. These
+conventions can change metrics relative to archived results.
 
 ## Stages
 

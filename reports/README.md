@@ -7,4 +7,4 @@ Tracked summaries:
 - `path_a_summary.json`: Path A 5-stage real-data study.
 - `live_paper_summary.json`: public-data paper session.
 
-`test_hygiene.py` in `run_all.py` checks the 250-KiB tracked per-file and <1,200,000-byte total limits, excludes tracked `ticks.jsonl`/`audit.jsonl`, and checks home paths in tracked JSON/Markdown. It does not verify report accuracy, external data or untracked artifacts. Previous text: `git show 4afa9b6:reports/README.md`.
+`tests/test_hygiene.py` in `run_all.py` checks the 250-KiB tracked per-file and <1,600,000-byte total limits, excludes tracked `ticks.jsonl`/`audit.jsonl`, and checks home paths in tracked JSON/Markdown. The total budget accommodates the package, regression suite and governance documents while retaining a finite bloat gate. It does not verify report accuracy, external data or untracked artifacts. Previous text: `git show 4afa9b6:reports/README.md`.

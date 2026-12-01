@@ -4,29 +4,28 @@ The paper runner is **not production-ready**. No later milestone is complete whi
 
 | Milestone | Status | Remaining work |
 | --- | --- | --- |
-| Core correctness and accounting | In progress | Close-fill replay protection, independent execution truth, wider financial verification. |
+| Core correctness and accounting | In progress | Independent execution truth, durable venue identity mapping and wider financial verification. |
 | State and fault tolerance | Pending | Atomic broker persistence, crash recovery and reconciliation, lifecycle fault injection. |
 | Strict live-market paper trading | Pending | Feed integrity, realistic execution, funding uncertainty, margin and liquidation. |
-| Fault injection and soak | Pending | Accelerated long-horizon test; 72-hour public-data run with restart and reconciliation. |
-| Documentation and drift audit | Pending | Repository-wide interface, formula and operational audit; existing tests cover selected defaults and outputs. |
+| Fault injection and soak | In progress | Further long-horizon public-data and crash/restart testing with reconciliation. |
+| Documentation and drift audit | In progress | Keep interfaces and claims synchronized as behavior changes; automated tests cover selected defaults and outputs. |
 
-Runs through 0011: `docs/audit_runs/INDEX.md`; later local runs: ignored `artifacts/`. None satisfies the post-remediation soak. Earlier findings: `0c137f9:docs/PRODUCTION_READINESS_PLAN.md` and `db037a1:docs/PRODUCTION_READINESS_PLAN.md`.
+Runs through 0011: `docs/audit_runs/INDEX.md`; later local runs: ignored `artifacts/`. Earlier findings: `0c137f9:docs/PRODUCTION_READINESS_PLAN.md` and `db037a1:docs/PRODUCTION_READINESS_PLAN.md`. Refer to the audit index for the scope and evidence of any new soak; no paper test establishes live-money readiness.
 
 ## Current blockers
 
-- A partial-close replay credited $50 twice to a $10,000 sleeve. Latest-only sequenced deduplication does not verify older events, producer changes, pre-upgrade history or external execution-ID mapping.
+- Latest-only sequenced deduplication does not verify older events, producer changes, pre-upgrade history or external execution-ID mapping. An earlier unsequenced partial-close replay credited $50 twice to a $10,000 sleeve; the current core requires sequenced close identities.
 - The paper broker and core are not atomically persisted; crash recovery and resume are absent. Cleaning can destroy evidence.
 - Displayed depth need not be executable; post-approval movement, queue, hidden liquidity, margin, liquidation, price/minimum-order rules and finalized funding are omitted. Size precision can change between polls.
-- Tick, trade, equity and audit retention are unbounded. Shutdown diagnostics are incomplete; hashes cannot authenticate writers or prevent coordinated replacement/rollback. Writes or closes can be ambiguous; adapters do not verify venue truth. See `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
-- The 1,200,000-byte size gate leaves insufficient room for the durable store and verifier without safe consolidation.
+- Tick, trade, equity and audit data grow on disk; manage storage and retention. Shutdown diagnostics are incomplete; hashes cannot authenticate writers or prevent coordinated replacement/rollback. Writes or closes can be ambiguous; adapters do not verify venue truth. See `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
 ## Verified fixes and boundaries
 
-- Forensic CLIs reject empty or numerically incomplete logs; hash-valid legacy malformed records remain appendable. Assertion-based runners reject optimized Python.
+- Forensic CLIs reject empty or numerically incomplete logs; hash-valid legacy malformed records remain appendable. Verification supports optimized Python as well as normal execution.
 - Tests cover accounting, risk, checkpoints, authentication and feeds, not venue truth, automatic reduction or atomic broker persistence. A six-second approval delay allowed entry on a five-second book; pre-fill freshness and funding guards now fail closed, subject to cancellation and fault-persistence I/O.
 - `artifacts/readiness-freshness-yuQxgt8e` rejected an 8.985-second-old book with unrecorded latency. Rejection ticks now retain available latencies and concurrent context errors; older timing/cause remain unknown.
 - Strict exposed funding crossings halt unbooked. Lot rounding, close retries, broker/core checks and pre-fill `execution.jsonl` do not prove executable depth, final funding or recovery. See `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
-- Foundry excludes ignored `artifacts/` test copies from execution; root discovery can still compile archived Solidity files.
+- Foundry now runs from `contracts/` with `src/` and `test/` separated from runtime artifacts.
 
 ## Observations
 

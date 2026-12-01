@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inverse-fragility-risk-core"
+version = "0.1.0.dev0"
+description = "Standard-library risk-kernel research and paper-simulation toolkit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+inverse-fragility = "inverse_fragility.cli:main"
+inverse-fragility-sidecar = "inverse_fragility.sidecar:main"
+inverse-fragility-forensics = "inverse_fragility.forensics:main"
+inverse-fragility-paper = "inverse_fragility.hyperliquid_paper:main"
+
+[tool.setuptools.packages.find]
+include = ["inverse_fragility*", "examples*", "research*"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["inverse_fragility/json_utils.py"]
+check_untyped_defs = true

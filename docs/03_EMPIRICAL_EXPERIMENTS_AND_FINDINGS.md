@@ -8,9 +8,11 @@ Unretained floor, Canary and bulkhead simulations do not establish venue isolati
 
 ## Experiment 3 — Synthetic `X-Ray -> RiskCore` Replay
 
-**Verified in code:** `pipeline_demo.py` generates 250 in-sample returns and 100 separately seeded 250-return out-of-sample paths per case. `RiskConfig` uses a 25% ruin boundary; long-only trades place no orders. Only the preceding completed return reaches the next snapshot. Trend includes a volatility spike and 3% entry-slippage shock; tail-bomb losses have 4% probability per step.
+**Verified in code:** `examples/pipeline_demo.py` generates 250 in-sample returns and 100 separately seeded 250-return out-of-sample paths per case. Reproduce the current synthetic replay from the repository root with `python3 -m examples.pipeline_demo`. `RiskConfig` uses a 25% ruin boundary; long-only trades place no orders. Only the preceding completed return reaches the next snapshot. Trend includes a volatility spike and 3% entry-slippage shock; tail-bomb losses have 4% probability per step.
 
 At `0e12ecb`, `python3 pipeline_demo.py` produced an honest-trend `DEPLOY_ACTIVE` decision; protected median final/max drawdown was `$72,204` (`p10=$25,013`) / `29.7%`. Other cases and metrics are in the previous text.
+
+With the current pre-flight gate, the synthetic trend is blocked and the no-trade protected result is `$10,000` (`p10=$10,000`) / `0.0%`; this describes the synthetic replay, not a trading result.
 
 **Modeling assumption:** The protected replay uses supplied returns and a one-step 3% entry-slippage shock; trade return is net PnL divided by actual entry notional. It lacks live feed, venue execution, funding, margin, liquidation and crash recovery. The demo uses `max_s_struct=0.90`; the default `0.30` is not a validated safety recommendation.
 

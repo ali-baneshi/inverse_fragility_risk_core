@@ -9,6 +9,7 @@ plus targeted regressions for the audit findings.  When a real
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import sys
 import tempfile
@@ -21,10 +22,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import fetch_public_data
-import strategy_research as research
-from sidecar import SidecarEngine
-from forensics import analyze_audit_log
+from research import fetch_public_data
+from research import strategy_research as research
+from inverse_fragility.sidecar import SidecarEngine
+from inverse_fragility.forensics import analyze_audit_log
 
 DAY_MS = 86_400_000
 HOUR_MS = 3_600_000
@@ -69,6 +70,10 @@ def _write_fixture(data_dir: Path, seed: int = 7) -> None:
                 funding.append({"time": ms + hour * HOUR_MS, "fundingRate": hourly})
         (data_dir / f"candles_{coin}_1d.json").write_text(json.dumps(candles), encoding="utf-8")
         (data_dir / f"funding_{coin}.json").write_text(json.dumps(funding), encoding="utf-8")
+    datasets = {}
+    for path in data_dir.glob("*.json"):
+        datasets[path.name] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    (data_dir / "manifest.json").write_text(json.dumps({"datasets": datasets}), encoding="utf-8")
 
 
 def _stage5_runs(metrics):
@@ -97,21 +102,21 @@ def test_last_bar_exit_no_indexerror() -> None:
     # Force a funding collapse on the very last bar: a naive exit would index past the end.
     syn[-1] = research.DailyBar(
         day=syn[-1].day, open=syn[-1].open, high=syn[-1].high, low=syn[-1].low,
-        close=syn[-1].close, volume=syn[-1].volume, funding=None,
+        close=syn[-1].close, volume=syn[-1].volume, funding=-0.01,
     )
     trades = research.carry_trades(syn, 0.0, 0.05, 0.0007, 0.001)
-    assert isinstance(trades, list)
+    if not (isinstance(trades, list)):
+        raise AssertionError()
 
 
 def test_t_stat_matches_xray_formula() -> None:
-    import statistics
-
     returns = [0.01, -0.02, 0.03, 0.005, -0.01, 0.04, -0.015, 0.02]
     n = len(returns)
     mean = sum(returns) / n
     std = math.sqrt(sum((r - mean) ** 2 for r in returns) / (n - 1))
     xray_t = (mean / std) * math.sqrt(n)
-    assert abs(research._t_stat(returns) - xray_t) < 1e-12
+    if not (abs(research._t_stat(returns) - xray_t) < 1e-12):
+        raise AssertionError()
 
 
 def test_same_day_collision_is_clock_clean() -> None:
@@ -149,14 +154,22 @@ def test_same_day_collision_is_clock_clean() -> None:
             False, 0.0007, [0.0] * len(bars), [0.0] * len(bars),
         )
         f = out["forensics"]
-        assert f["chain_valid"] is True
-        assert f["clock_skew_rejects"] == 0, f
-        assert f["recon_halts"] == 0, f
-        assert f["evaluations"] >= 4
-        assert closes
-        assert [item["close_sequence"] for item in closes] == list(range(1, len(closes) + 1))
-        assert len({item["execution_id"] for item in closes}) == len(closes)
-        assert {item["close_producer"] for item in closes} == {"research-close"}
+        if not (f['chain_valid'] is True):
+            raise AssertionError()
+        if not (f['clock_skew_rejects'] == 0):
+            raise AssertionError(f)
+        if not (f['recon_halts'] == 0):
+            raise AssertionError(f)
+        if not (f['evaluations'] >= 4):
+            raise AssertionError()
+        if not (closes):
+            raise AssertionError()
+        if not ([item['close_sequence'] for item in closes] == list(range(1, len(closes) + 1))):
+            raise AssertionError()
+        if not (len({item['execution_id'] for item in closes}) == len(closes)):
+            raise AssertionError()
+        if not ({item['close_producer'] for item in closes} == {'research-close'}):
+            raise AssertionError()
 
 
 def test_snapshot_never_uses_current_close_return() -> None:
@@ -165,7 +178,7 @@ def test_snapshot_never_uses_current_close_return() -> None:
         for i in range(1, 4)
     ]
     seen = []
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory():
         engine = type("Engine", (), {})()
         with patch.object(
             research,
@@ -184,7 +197,8 @@ def test_snapshot_never_uses_current_close_return() -> None:
             )
     # ``asset_returns`` is pre-aligned to the last completed return per bar;
     # the replay must forward entry ``index`` verbatim, never shift it.
-    assert seen == [0.10, 0.20, 0.30]
+    if not (seen == [0.1, 0.2, 0.3]):
+        raise AssertionError()
 
 
 def test_dual_sleeve_uses_explicit_config() -> None:
@@ -201,9 +215,12 @@ def test_dual_sleeve_uses_explicit_config() -> None:
             Path(tmp), [trend_trade], bars, [carry_trade],
             cfg, False, 0.0007, [0.0] * len(bars), [0.0] * len(bars),
         )
-    assert out["config"]["min_s_price"] == 12.0
-    assert out["sweep_every"] == 30
-    assert "shared" in out["carry_risk_representation"]
+    if not (out['config']['min_s_price'] == 12.0):
+        raise AssertionError()
+    if not (out['sweep_every'] == 30):
+        raise AssertionError()
+    if not ('shared' in out['carry_risk_representation']):
+        raise AssertionError()
 
 
 def test_stage5_prior_returns_avoid_synthetic_zero_and_lookahead() -> None:
@@ -218,11 +235,16 @@ def test_stage5_prior_returns_avoid_synthetic_zero_and_lookahead() -> None:
     ]
     is_returns = research._daily_returns(is_bars)
     prior = research._prior_completed_returns(oos_bars, is_returns[-1], is_bars[-1].close)
-    assert prior[0] == is_returns[-1]
-    assert abs(prior[0] - 0.10) < 1e-12
-    assert abs(prior[1] - (121.0 / 110.0 - 1.0)) < 1e-12
-    assert prior[2] == 0.0
-    assert all(value is not None for value in prior)
+    if not (prior[0] == is_returns[-1]):
+        raise AssertionError()
+    if not (abs(prior[0] - 0.1) < 1e-12):
+        raise AssertionError()
+    if not (abs(prior[1] - (121.0 / 110.0 - 1.0)) < 1e-12):
+        raise AssertionError()
+    if not (prior[2] == 0.0):
+        raise AssertionError()
+    if not (all((value is not None for value in prior))):
+        raise AssertionError()
 
     for index in range(len(oos_bars)):
         mutated = [
@@ -232,7 +254,8 @@ def test_stage5_prior_returns_avoid_synthetic_zero_and_lookahead() -> None:
         mutated_prior = research._prior_completed_returns(
             mutated, is_returns[-1], is_bars[-1].close
         )
-        assert mutated_prior[index] == prior[index], index
+        if not (mutated_prior[index] == prior[index]):
+            raise AssertionError(index)
 
 
 def test_snapshot_omits_returns_when_no_prior_completed_bar() -> None:
@@ -251,8 +274,10 @@ def test_snapshot_omits_returns_when_no_prior_completed_bar() -> None:
         bars = [research.DailyBar("d0", 100.0, 100.0, 100.0, 100.0, 1000.0, 0.0001)]
         books = {"trend_sleeve": research._Book("trend_sleeve", 10000.0)}
         research._snapshot(engine, books, bars, 0, "BTC", 1_700_000_000.0, None)
-        assert engine.core.vols["BTC"].sigma_fast == sigma_fast
-        assert engine.core.vols["BTC"].sigma_slow == sigma_slow
+        if not (engine.core.vols['BTC'].sigma_fast == sigma_fast):
+            raise AssertionError()
+        if not (engine.core.vols['BTC'].sigma_slow == sigma_slow):
+            raise AssertionError()
 
 
 def test_stage5_negative_equity_fails_closed() -> None:
@@ -291,23 +316,27 @@ def test_research_summary_selection_counts_match_grids() -> None:
         grid = metrics["stage3_is"][grid_name]
         eligible = [cell for cell in grid if cell["eligible"]]
         for cell in eligible:
-            assert cell["stats"]["n"] >= 10, (grid_name, cell)
-            assert cell["plateau"] is True, (grid_name, cell)
-            assert cell["stress_mean"] > 0.0, (grid_name, cell)
-            assert all(value > 0.0 for value in cell["siblings"].values()), (grid_name, cell)
+            if not (cell['stats']['n'] >= 10):
+                raise AssertionError((grid_name, cell))
+            if not (cell['plateau'] is True):
+                raise AssertionError((grid_name, cell))
+            if not (cell['stress_mean'] > 0.0):
+                raise AssertionError((grid_name, cell))
+            if not (all((value > 0.0 for value in cell['siblings'].values()))):
+                raise AssertionError((grid_name, cell))
         if metrics["stage3_is"][selected_key] is None:
-            assert eligible == [], grid_name
+            if not (eligible == []):
+                raise AssertionError(grid_name)
         else:
-            assert eligible, grid_name
+            if not (eligible):
+                raise AssertionError(grid_name)
 
 
 def test_trend_fee_parity_and_same_day_actions() -> None:
-    assert research._trend_net_return(100.0, 200.0, 0.0007) == (
-        (200.0 - 100.0 - 100.0 * 0.0007 - 200.0 * 0.0007) / 100.0
-    )
-    assert research._trend_net_return(100.0, 50.0, 0.0007) == (
-        (50.0 - 100.0 - 100.0 * 0.0007 - 50.0 * 0.0007) / 100.0
-    )
+    if not (research._trend_net_return(100.0, 200.0, 0.0007) == (200.0 - 100.0 - 100.0 * 0.0007 - 200.0 * 0.0007) / 100.0):
+        raise AssertionError()
+    if not (research._trend_net_return(100.0, 50.0, 0.0007) == (50.0 - 100.0 - 100.0 * 0.0007 - 50.0 * 0.0007) / 100.0):
+        raise AssertionError()
     days = ["d0", "d1", "d2", "d3", "d4"]
     trades = [
         research.Trade(1, 1, "d1", "d1", 0.01),
@@ -315,8 +344,10 @@ def test_trend_fee_parity_and_same_day_actions() -> None:
         research.Trade(2, 3, "d2", "d3", 0.03),
     ]
     actions, skipped = research._plans_on_timeline(trades, days, "trend")
-    assert skipped == 1
-    assert [a["action"] for a in actions[2]] == ["exit", "enter"]
+    if not (skipped == 1):
+        raise AssertionError()
+    if not ([a['action'] for a in actions[2]] == ['exit', 'enter']):
+        raise AssertionError()
 
 
 def test_full_harness_on_synthetic_fixture() -> None:
@@ -330,29 +361,41 @@ def test_full_harness_on_synthetic_fixture() -> None:
                 research.DATA_DIR = data_dir
                 metrics = research.run(Path(out_tmp))
                 digests.append(metrics["metrics_sha256"])
-                assert metrics["stage3_is"]["trials"] == research.M_TRIALS == 18
-                assert len(metrics["stage3_is"]["trend_grid"]) == 9
-                assert len(metrics["stage3_is"]["carry_grid"]) == 9
+                if not (metrics['stage3_is']['trials'] == research.M_TRIALS == 18):
+                    raise AssertionError()
+                if not (len(metrics['stage3_is']['trend_grid']) == 9):
+                    raise AssertionError()
+                if not (len(metrics['stage3_is']['carry_grid']) == 9):
+                    raise AssertionError()
                 runs = _stage5_runs(metrics)
-                assert runs, "no Stage 5 replay produced forensics"
+                if not (runs):
+                    raise AssertionError('no Stage 5 replay produced forensics')
                 for name, run in runs.items():
                     f = run["forensics"]
-                    assert f["chain_valid"] is True, name
-                    assert f["clock_skew_rejects"] == 0, (name, f)
-                    assert f["recon_halts"] == 0, (name, f)
-                    assert analyze_audit_log(Path(out_tmp) / f["audit_name"]).chain_valid is True
+                    if not (f['chain_valid'] is True):
+                        raise AssertionError(name)
+                    if not (f['clock_skew_rejects'] == 0):
+                        raise AssertionError((name, f))
+                    if not (f['recon_halts'] == 0):
+                        raise AssertionError((name, f))
+                    if not (analyze_audit_log(Path(out_tmp) / f['audit_name']).chain_valid is True):
+                        raise AssertionError()
                 # Volatility must be seeded from IS returns, never the 0.05 fallback.
                 audit_lines = (Path(out_tmp) / runs["dual_sleeve"]["forensics"]["audit_name"]).read_text().splitlines()
                 events = [json.loads(line)["event"] for line in audit_lines]
-                assert "seed_returns" in events
+                if not ('seed_returns' in events):
+                    raise AssertionError()
                 # Stage 4 -> Stage 5 wiring: plan-protected run is present (or honestly blocked).
-                assert "carry_plan_protected" in metrics["stage5_replay"]
+                if not ('carry_plan_protected' in metrics['stage5_replay']):
+                    raise AssertionError()
                 # No absolute local paths leak into the committed summary.
                 text = (Path(out_tmp) / "path_a_summary.json").read_text()
-                assert "/home/" not in text and "/Users/" not in text
+                if not ('/home/' not in text and '/Users/' not in text):
+                    raise AssertionError()
     finally:
         research.DATA_DIR = original
-    assert digests[0] == digests[1], "deterministic metrics digest changed between runs"
+    if not (digests[0] == digests[1]):
+        raise AssertionError('deterministic metrics digest changed between runs')
 
 
 def test_stage4_plan_ignores_out_of_sample_returns() -> None:
@@ -373,6 +416,8 @@ def test_stage4_plan_ignores_out_of_sample_returns() -> None:
                 out = {}
                 for coin, bars in windowed.items():
                     is_bars, oos_bars = research.split(bars)
+                    carry_bars = research.carry_window(bars)
+                    carry_oos_start = research.split(carry_bars)[1][0].day
                     shifted = [
                         replace(
                             bar,
@@ -384,6 +429,11 @@ def test_stage4_plan_ignores_out_of_sample_returns() -> None:
                         for bar in oos_bars
                     ]
                     out[coin] = is_bars + shifted
+                    out[coin] = [
+                        replace(bar, funding=(bar.funding * 1.7 if bar.funding is not None else None))
+                        if bar.day >= carry_oos_start else bar
+                        for bar in out[coin]
+                    ]
                 return out
 
             with tempfile.TemporaryDirectory() as out_tmp:
@@ -403,19 +453,25 @@ def test_stage4_plan_ignores_out_of_sample_returns() -> None:
             continue
         left = base["stage4_holdout"][key]
         right = shifted["stage4_holdout"][key]
-        assert left["plan_source"] == "in_sample_only"
-        assert left["plan_config"] == right["plan_config"], key
-        assert left["deploy"] == right["deploy"], key
-        assert left["start_in_canary"] == right["start_in_canary"], key
-        assert left["is_xray"] == right["is_xray"], key
+        if not (left['plan_source'] == 'in_sample_only'):
+            raise AssertionError()
+        if not (left['plan_config'] == right['plan_config']):
+            raise AssertionError(key)
+        if not (left['deploy'] == right['deploy']):
+            raise AssertionError(key)
+        if not (left['start_in_canary'] == right['start_in_canary']):
+            raise AssertionError(key)
+        if not (left['is_xray'] == right['is_xray']):
+            raise AssertionError(key)
 
     for name, run in _stage5_runs(base).items():
         other = _stage5_runs(shifted)[name]
-        assert run.get("config") == other.get("config"), name
-        assert run.get("start_in_canary") == other.get("start_in_canary"), name
-        assert run.get("carry_start_in_canary") == other.get(
-            "carry_start_in_canary"
-        ), name
+        if not (run.get('config') == other.get('config')):
+            raise AssertionError(name)
+        if not (run.get('start_in_canary') == other.get('start_in_canary')):
+            raise AssertionError(name)
+        if not (run.get('carry_start_in_canary') == other.get('carry_start_in_canary')):
+            raise AssertionError(name)
 
 
 def test_day0_stress_proxy_has_no_lookahead() -> None:
@@ -439,8 +495,10 @@ def test_day0_stress_proxy_has_no_lookahead() -> None:
 
     base = research._stress_proxy(bars_with(100.0), 0, history)
     shifted = research._stress_proxy(bars_with(500.0), 0, history)
-    assert math.isfinite(base)
-    assert base == shifted, "day-0 stress proxy leaked bars[0].close (lookahead bias)"
+    if not (math.isfinite(base)):
+        raise AssertionError()
+    if not (base == shifted):
+        raise AssertionError('day-0 stress proxy leaked bars[0].close (lookahead bias)')
 
 
 def test_same_day_exit_entry_observes_return_once() -> None:
@@ -457,7 +515,8 @@ def test_same_day_exit_entry_observes_return_once() -> None:
         research.Trade(2, 3, days[2], days[3], 0.01),
     ]
     actions, _ = research._plans_on_timeline(trades, days, "trend")
-    assert [a["action"] for a in actions[2]] == ["exit", "enter"]
+    if not ([a['action'] for a in actions[2]] == ['exit', 'enter']):
+        raise AssertionError()
 
     seen: list[tuple[int, object]] = []
     original = research._snapshot
@@ -476,10 +535,13 @@ def test_same_day_exit_entry_observes_return_once() -> None:
                 1_700_000_000.0, [0.1, 0.2, 0.3, 0.4, 0.5], 0, [],
             )
     counts = Counter(index for index, ret in seen if ret is not None)
-    assert counts, "no asset returns were observed"
-    assert all(count == 1 for count in counts.values()), counts
+    if not (counts):
+        raise AssertionError('no asset returns were observed')
+    if not (all((count == 1 for count in counts.values()))):
+        raise AssertionError(counts)
     # Day 2 both exits and re-enters; the re-confirmation snapshot must pass None.
-    assert [ret for index, ret in seen if index == 2].count(None) >= 1
+    if not ([ret for index, ret in seen if index == 2].count(None) >= 1):
+        raise AssertionError()
 
 
 def test_duplicate_close_does_not_change_research_cash() -> None:
@@ -503,18 +565,19 @@ def test_duplicate_close_does_not_change_research_cash() -> None:
                 research._replay(engine, bars, "BTC", {"A": book}, {"A": actions}, 0.0007,
                                  1_700_000_000.0, [0.0] * len(bars))
         except RuntimeError as exc:
-            assert "ambiguous" in str(exc)
+            if not ('ambiguous' in str(exc)):
+                raise AssertionError()
         else:
             raise AssertionError("duplicate close was accepted")
         finally:
             engine.close()
-        assert cash_before_close and book.cash == cash_before_close[0]
-        assert book.position is not None
+        if not (cash_before_close and book.cash == cash_before_close[0]):
+            raise AssertionError()
+        if not (book.position is not None):
+            raise AssertionError()
 
 
 def run_research_tests() -> None:
-    if not __debug__:
-        raise RuntimeError("Verification requires Python assertions; disable optimization")
     test_last_bar_exit_no_indexerror()
     test_t_stat_matches_xray_formula()
     test_same_day_collision_is_clock_clean()
@@ -532,7 +595,8 @@ def run_research_tests() -> None:
     test_duplicate_close_does_not_change_research_cash()
     if (research.DATA_DIR / "manifest.json").exists():
         manifest = fetch_public_data.verify_snapshot()
-        assert len(manifest["datasets"]) == 6
+        if not (len(manifest['datasets']) == 6):
+            raise AssertionError()
     print("PATH A RESEARCH HARNESS PASSED (synthetic fixture + regressions)")
 
 
