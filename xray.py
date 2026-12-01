@@ -73,6 +73,8 @@ def _bootstrap_ruin_prob(
                     break
         for r in path:
             eq *= max(0.0, 1.0 + f * r)
+            if not math.isfinite(eq):
+                raise ValueError("non-finite bootstrap equity")
             if eq > peak:
                 peak = eq
             if peak > 0 and (peak - eq) / peak >= ruin_dd:
@@ -235,6 +237,8 @@ def run_xray(
         if std_r > 1e-9
         else 3.0
     )
+    if not all(math.isfinite(value) for value in (mean_r, var_r, skew, kurtosis)):
+        raise ValueError("non-finite X-Ray moments")
 
     wins = [r for r in trade_returns if r > 0]
     win_rate = len(wins) / n

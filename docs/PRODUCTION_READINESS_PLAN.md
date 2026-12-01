@@ -25,7 +25,7 @@ Runs through 0011: `docs/audit_runs/INDEX.md`; later local runs: ignored `artifa
 - Forensic CLIs reject empty or numerically incomplete logs; hash-valid legacy malformed records remain appendable. Assertion-based runners reject optimized Python.
 - Tests cover accounting, risk, checkpoints, authentication and feeds, not venue truth, automatic reduction or atomic broker persistence. A six-second approval delay previously allowed entry on a five-second book; pre-fill freshness and funding guards now fail closed, subject to cancellation and fault-persistence I/O.
 - `artifacts/readiness-freshness-yuQxgt8e` rejected an 8.985-second-old book with unrecorded latency. Rejection ticks now retain available latencies and concurrent context errors; older timing/cause remain unknown.
-- Strict exposed funding crossings halt without estimated settlement. Polled lot rounding, closing retries, broker/core agreement checks and pre-fill `execution.jsonl` improve diagnostics but do not prove executable depth, finalized funding or crash recovery. Exact behavior and exceptions: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+- Strict exposed funding crossings halt unbooked. Lot rounding, close retries, broker/core checks and pre-fill `execution.jsonl` improve diagnostics but prove neither executable depth, final funding nor recovery. Details: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 - Foundry excludes ignored `artifacts/` test copies from execution; root discovery can still compile archived Solidity files.
 
 ## Earlier observations

@@ -689,6 +689,8 @@ def test_xray_rejects_non_finite_and_invalid_parameters() -> None:
         ([0.01, 0.02, float("nan"), 0.03, 0.04], 0.25, 1),
         ([0.01, 0.02, 0.03, 0.04, 0.05], 0.0, 1),
         ([0.01, 0.02, 0.03, 0.04, 0.05], 0.25, 0),
+        ([1e308] * 4 + [-0.1], 0.25, 1),
+        ([1e100] * 5, 0.25, 1),
     ):
         try:
             run_xray("invalid", returns, ruin_dd=ruin_dd, num_trials=trials)

@@ -200,7 +200,7 @@ For executable examples, see the independent, fresh-path quickstart in `README.m
 
 **Modeling assumption:** This illustrative calibration treats the standard deviation of supplied per-trade returns as a daily asset-volatility proxy and maps `safe_left_f` to a neutral-stress, one-day, single-position starting notional fraction. That dimensional equivalence is not established by the data.
 
-**Out of scope / not guaranteed:** `safe_left_f` is not enforced as an independent position cap. Different horizons, hedge credit, equity, prices, fees, and rounding can change actual sizing; historical bootstrap outcomes do not establish future risk, executable liquidity, or profitability.
+**Out of scope / not guaranteed:** `safe_left_f` is not an independent position cap. Non-finite moments or bootstrap equity reject the X-Ray; other arithmetic may still overflow. Horizons, hedge credit, equity, prices, fees and rounding change sizing; bootstrap outcomes do not establish future risk, liquidity or profitability.
 
 ---
 

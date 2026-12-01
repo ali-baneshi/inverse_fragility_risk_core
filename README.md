@@ -2,7 +2,7 @@
 
 A zero-dependency, market- and strategy-agnostic risk X-Ray, gate, sidecar and forensic toolkit.
 
-> **Current status:** Research only. The public-data paper runner is **not** suitable for unattended strict paper trading or live orders. See `docs/PRODUCTION_READINESS_PLAN.md`; historical runs do not certify this tree.
+> **Current status:** Research only. The public-data paper runner is **not** suitable for unattended strict paper trading or live orders. See `docs/PRODUCTION_READINESS_PLAN.md`; past runs do not certify this tree.
 
 > **Core Thesis:** Edges can decay. Modeled risk limits, virtual sleeves and withdrawal accounting cannot guarantee performance, custody isolation or survival.
 
@@ -53,7 +53,7 @@ python3 pipeline_demo.py
 ### 5b. Path A — Real-Data Structural-Edge Research
 See `research/README.md`. Fetching and research overwrite outputs; `--clean` deletes more. Preserve evidence first. Raw data is ignored; `reports/path_a_summary.json` is historical.
 
-### 6. Live Public-Data Paper Session (Read-Only, No Keys)
+### 6. Live Public-Data Paper (Read-Only, No Keys)
 ```bash
 python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/paper_001
 ```
