@@ -100,7 +100,7 @@ Contract notes for the current core, including post-`v0.2.4` fixes:
 - Before reserving, the core recomputes post-rounding survival distance; below `min_s_price` returns `PRICE_SURVIVAL_ROUNDING`. An unrounded post-decision structural ratio above `max_s_struct` returns `STRUCTURAL_LIMIT_EXCEEDED`, including unrelated existing or float-boundary breaches. These comparisons neither close positions nor maintain continuous invariants.
 - Loosenings reject an unrepresentable deadline. Representable deadlines round upward when needed to preserve the delay; `TIMELOCKED_UNTIL_<ts>` displays a timestamp rounded up to a whole second. Activation requires a qualifying snapshot.
 - `suggest_vault_sweep` rejects non-finite values, `sweep_ratio` outside `(0, 1]`, and negative `trigger_pct`.
-- `RiskCore.load_state` raises `ValueError` for any structural violation (non-object root, non-dict `cfg`/`sleeves`/`vols`, non-dict entries, malformed or unactivated `pending_cfg`).
+- `RiskCore.load_state` rejects non-object root, `cfg`/`sleeves`/`vols`, sleeve or volatility entries, and pending configs without finite activation times. Unknown root keys are ignored.
 - Canary unlock sets the survival floor to `max(canary_floor_ratio, initial_floor_ratio) * equity` and resets the EMA to current positive realized equity.
 
 ---
