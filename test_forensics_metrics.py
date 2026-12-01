@@ -61,7 +61,10 @@ class ForensicsMetricTests(unittest.TestCase):
               "decision": {"action": "ALLOW", "approved_notional": "bad"}}],
             [{"event": "evaluate", "intent": {"desired_notional": 1},
               "decision": {"action": "ALLOW", "approved_notional": 2}}],
-        ] + [[{"event": "evaluate", "intent": {"desired_notional": value},
+        ] + [[{"event": "evaluate", "intent": {"desired_notional": 100},
+               "decision": {"action": action, "approved_notional": amount}}]
+             for action, amount in (("REJECT", 1), ("ALLOW", 0), ("BOGUS", 1))] + [
+            [{"event": "evaluate", "intent": {"desired_notional": value},
                "decision": {"action": "ALLOW", "approved_notional": 0}}]
              for value in (0, -1, True)]
         with tempfile.TemporaryDirectory() as tmp:

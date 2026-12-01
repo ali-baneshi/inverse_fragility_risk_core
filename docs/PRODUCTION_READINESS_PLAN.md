@@ -41,7 +41,7 @@ These results do not establish readiness or profitability. Artifacts are local a
 | `artifacts/readiness-final-0TBLoAp7`, `d56f3ed` | 1,800.18 seconds, exit 0; 900 ticks, 13 trades, net `-$51.53108960`, flat cash `$9,948.46891040`. All 26 fills and 981-event chain reconciled. No funding boundary, crash, restart, partial exit, rate limit or outage was exercised. |
 | `artifacts/live-review-20261201-3sF9YaVr`, `724f84a` | 2026-12-01 02:47–02:48 UTC, exit 1: TLS handshake timeout before startup status; no ticks, audit or summary. Not a 30-minute run. |
 
-On 2026-11-30 UTC, both following sessions exited 0 with 900 ticks, 1,052 successful requests and no retries. Independent depth replays matched all fills, chain and checkpoint. Neither exercised funding, partial exits, outages or restart; their local analyses and verifiers are ignored artifacts.
+Both following 2026-11-30 UTC sessions exited 0: 900 ticks, 1,052 successful requests, no retries; depth replays matched all fills, chain and checkpoint. Neither exercised funding, partial exits, outages or restart. Local analyses and verifiers are ignored.
 
 - `artifacts/readiness-postfix-cH9E472r`, `535a588`, 16:12–16:42, 1,800.165 seconds: 11 trades, gross `+$0.94595`, fees `$32.954453695`, net `-$32.008503695`, flat cash `$9,967.9914963`; 22 fills, 969 audit events. It predates the repeated-depth fix; distinct fill timestamps did not exercise that bug.
 - `artifacts/readiness-depth-yJYWLzpD`, `4afa9b6`, 17:00–17:30, 1,800.186 seconds: 10 trades, gross `+$12.52716`, fees `$29.96846157`, net `-$17.44130157`, flat cash `$9,982.55869843`; 20 fills, 963 audit events, 124.377-second maximum hold. It did not exercise repeated-depth deferral and predates audit-spoofing and config-activation fixes.
