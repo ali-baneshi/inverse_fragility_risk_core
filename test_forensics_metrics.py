@@ -85,6 +85,11 @@ class ForensicsMetricTests(unittest.TestCase):
             self.assertEqual(report.risk_shaved_pct, 20.0)
             self.assertEqual(report.realized_pnl_total, -2.5)
             self.run_commands(audit, 0, "VERIFIED")
+            write_events(audit, [{"event": "evaluate", "intent": {"desired_notional": 2000},
+                                  "decision": {"action": "RESIZE", "approved_notional": 1999}}])
+            report = analyze_audit_log(audit)
+            self.assertEqual(report.risk_shaved_pct, 0.1)
+            self.assertEqual(report.sizing_shaved_pct, 0.1)
             audit.write_text('{"event":"fill","realized_pnl":4}\n', encoding="utf-8")
             self.run_commands(audit, 1, "TAMPERED")
 

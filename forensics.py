@@ -115,7 +115,7 @@ def analyze_audit_log(audit_path: Path) -> ForensicsReport:
         nonlocal numeric_errors
         if desired <= 0:
             return 0.0
-        result = (1.0 - approved / desired) * 100.0
+        result = (desired - approved) / desired * 100.0
         if not math.isfinite(result):
             numeric_errors += 1
             return 0.0

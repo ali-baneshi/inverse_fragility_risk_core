@@ -16,8 +16,8 @@ Runs through 0011 are indexed in `docs/audit_runs/INDEX.md`; later runs are loca
 
 - A reproduced partial-close replay previously credited $50 twice to a $10,000 sleeve. Current latest-only sequenced deduplication does not verify older events, producer changes, pre-upgrade history or external execution-ID mapping.
 - The paper broker and core are not atomically persisted; crash recovery and resume are absent. Cleaning can destroy evidence.
-- Displayed depth is not guaranteed executable. Post-approval movement, queue position, hidden liquidity, margin, liquidation, price/minimum-order rules and finalized funding are omitted; size precision can change between polls.
-- Tick, trade, equity and audit retention are unbounded. Shutdown close/error ticks omit book and context diagnostics. Hashes cannot authenticate writers or detect coordinated replacement or matching-pair rollback; write and close outcomes may be ambiguous. Adapters do not verify venue truth. Exact boundaries: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+- Displayed depth need not be executable; post-approval movement, queue, hidden liquidity, margin, liquidation, price/minimum-order rules and finalized funding are omitted. Size precision can change between polls.
+- Tick, trade, equity and audit retention are unbounded. Shutdown diagnostics are incomplete; hashes do not authenticate writers or prevent coordinated replacement/rollback, and writes or closes can be ambiguous. Adapters do not verify venue truth. Details: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
 ## Verified fixes and boundaries
 
@@ -38,6 +38,7 @@ These results do not establish readiness or profitability. Artifacts are local a
 | `artifacts/readiness-review-W2ZPmy3t`, `2bd50f4` | 1,802.05 seconds, exit 0; 824 ticks, 11 trades, net `-$23.20073167`, flat. Two timeouts, two stale books, 147.182-second hold vs 120-second target. Reconstructed 22 fills and 890-event chain; no funding boundary, crash or restart. |
 | `artifacts/readiness-final-OODOJGBy`, `4d11ea2` | Exit 1 after ~60 seconds in startup TLS handshake; no ticks or summary. Cause unestablished. |
 | `artifacts/readiness-final-0TBLoAp7`, `d56f3ed` | 1,800.18 seconds, exit 0; 900 ticks, 13 trades, net `-$51.53108960`, flat cash `$9,948.46891040`. All 26 fills and 981-event chain reconciled. No funding boundary, crash, restart, partial exit, rate limit or outage was exercised. |
+| `artifacts/live-review-20261201-3sF9YaVr`, `724f84a` | 2026-12-01 02:47–02:48 UTC, exit 1: TLS handshake timeout before startup status; no ticks, audit or summary. Not a 30-minute run. |
 
 On 2026-11-30 UTC, both following sessions exited 0 with 900 ticks, 1,052 successful requests and no retries. Independent depth replays matched all fills, chain and checkpoint. Neither exercised funding, partial exits, outages or restart; their local analyses and verifiers are ignored artifacts.
 

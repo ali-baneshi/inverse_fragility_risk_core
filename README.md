@@ -14,7 +14,7 @@ A zero-dependency, market- and strategy-agnostic risk X-Ray, ex-ante gate, tampe
 - `sidecar.py` serializes requests and binds a SHA-256 audit chain to checkpoints; `forensics.py` checks evidence. The unkeyed, unanchored chain cannot authenticate writers or detect coordinated replacement or rollback.
 - `adapter_example.py` illustrates integration; `hyperliquid_paper.py` simulates fills. The Solidity contract is a conceptual, unaudited blueprint.
 
-These components cannot independently verify venue positions or fills, transfer custody, guarantee solvency, or atomically recover the paper broker. Architecture, configuration and operational limits: `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+Venue truth, custody, solvency and atomic paper-broker recovery are not guaranteed. Details: `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md`, `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
 ---
 
@@ -36,10 +36,10 @@ python3 cli.py eval --state state.json \
 
 python3 cli.py forensics sidecar_audit.jsonl
 ```
-`eval` persists entry reservations but has no fill/cancel command and writes no audit. Use disposable state for this diagnostic; never reset a reservation while an order might still execute. The final command requires an existing sidecar audit.
+`eval` persists reservations but has no fill/cancel and writes no audit. Use disposable state; never reset a reservation while an order might still execute. The final command requires an existing sidecar audit.
 
 ### 3. Run as an Isolated Local HTTP Sidecar
-See the operations guide for start, `GET /health`, `/acknowledge_fault`, route schemas and recovery. Routes require `Authorization: Bearer <token>` with distinct operator token and trader token unless explicitly disabled for disposable loopback testing; non-loopback binds need authenticated TLS/mTLS. CLI state is separate. Do not delete the sidecar's sibling `.lock` files while processes run or use hard-link aliases.
+See the operations guide for start, `GET /health`, `/acknowledge_fault`, routes and recovery. `Authorization: Bearer <token>` needs distinct operator token and trader token unless disabled for disposable loopback testing; non-loopback binds need authenticated TLS/mTLS. CLI state is separate. Do not delete sidecar `.lock` files while running or use hard-link aliases.
 
 ### 4. Example Exchange Adapter (`adapter_example.py`)
 `adapter_example.py` is illustrative, not drop-in CCXT; its close-ID mapping is not crash-safe. See the operations guide.
@@ -51,13 +51,13 @@ python3 pipeline_demo.py
 ```
 
 ### 5b. Path A — Real-Data Structural-Edge Research
-See `research/README.md` for commands and methodology. Fetching and research overwrite outputs; `--clean` deletes more files. Preserve evidence first. Raw data is ignored; `reports/path_a_summary.json` is historical.
+See `research/README.md`. Fetching and research overwrite outputs; `--clean` deletes more. Preserve evidence first. Raw data is ignored; `reports/path_a_summary.json` is historical.
 
 ### 6. Live Public-Data Paper Session (Read-Only, No Keys)
 ```bash
 python3 hyperliquid_paper.py --coin BTC --duration 900 --poll-sec 2 --out-dir artifacts/paper_001
 ```
-The ignored directory holds state, ticks, audit and optional execution evidence; redirect console output separately. `--clean` deletes prior artifacts, not resumes them. `reports/live_paper_summary.json` is historical. Approval and simulated fill share displayed depth without extra latency. Blocking calls delay stale-feed checks; exposed UTC-hour funding crossings halt strict mode. SIGINT/SIGTERM attempts but cannot guarantee a close. Recovery, minimum-order rules, liquidation and bounded resources are absent. No real orders are placed; profitability and execution realism are unproven. See the operations guide.
+The ignored directory holds state, ticks, audit and optional execution evidence; redirect console separately. `--clean` deletes artifacts, not resumes them. `reports/live_paper_summary.json` is historical. Approval and fill share displayed depth without extra latency. Blocking calls delay stale-feed checks; exposed UTC-hour funding crossings halt strict mode. SIGINT/SIGTERM attempts but cannot guarantee a close. Recovery, minimum-order rules, liquidation and bounded resources are absent. No real orders are placed; profitability and execution realism are unproven. See the operations guide.
 
 ---
 
