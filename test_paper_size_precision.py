@@ -184,6 +184,7 @@ class PaperSizePrecisionTests(unittest.TestCase):
         self.assertEqual(rounded.levels_consumed, 2)
         self.assertAlmostEqual(rounded.notional, 0.02 * 59600.0 + 0.03033 * 59601.0)
         self.assertLessEqual(rounded.notional, 3000.0)
+        self.assertLess(rounded.notional, 3000.0)
         self.assertFalse(rounded.partial)
 
     def test_thin_depth_and_subminimum_lot_remain_unfilled(self):

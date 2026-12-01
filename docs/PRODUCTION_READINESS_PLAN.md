@@ -18,6 +18,7 @@ Runs through 0011 are indexed in `docs/audit_runs/INDEX.md`; later runs are loca
 - The paper broker and core are not atomically persisted; crash recovery and resume are absent. Cleaning can destroy evidence.
 - Displayed depth need not be executable; post-approval movement, queue, hidden liquidity, margin, liquidation, price/minimum-order rules and finalized funding are omitted. Size precision can change between polls.
 - Tick, trade, equity and audit retention are unbounded. Shutdown diagnostics are incomplete; hashes do not authenticate writers or prevent coordinated replacement/rollback, and writes or closes can be ambiguous. Adapters do not verify venue truth. Details: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+- The 1,200,000-byte tracked-size gate leaves little headroom for the planned durable store and maintained verifier; further safe consolidation is required before those milestones can fit.
 
 ## Verified fixes and boundaries
 
