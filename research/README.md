@@ -7,7 +7,7 @@
 ```bash
 python3 -m research.fetch_public_data            # fresh public snapshot + SHA-256 manifest
 python3 -m research.strategy_research            # full 5-stage study
-python3 -m unittest research.test_research        # fast offline checks (synthetic fixture)
+python3 -m research.test_research                 # fast offline checks (synthetic fixture)
 ```
 
 Fetching uses Hyperliquid's public `info` endpoint without keys and overwrites named datasets and manifest in `research/data/`; `--clean` first deletes **all JSON files** there. The runner overwrites named state/audit outputs; its `--clean` deletes matching JSONL and state files in the results directory. Preserve evidence first. Default raw data/results are ignored, but older datasets remain in Git history. Their six candle/funding hashes do not match `reports/path_a_summary.json`; those blobs do not establish its inputs. Counts and outcomes depend on data and code. The offline test runs twice on a deterministic synthetic fixture; `run_all.py` needs no fetched data.
