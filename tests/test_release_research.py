@@ -5,6 +5,7 @@ import tempfile
 import argparse
 import contextlib
 import io
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -82,6 +83,32 @@ class ReleaseResearchTests(unittest.TestCase):
             result = json.loads(path.read_text())
         self.assertFalse(result["deploy"])
         self.assertIsNone(result["holding_period_days"])
+
+    def test_xray_labels_qualify_estimates_and_preserve_legacy_json(self):
+        returns = [-0.01, 0.02, 0.03, -0.005, 0.01, 0.025]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            args = argparse.Namespace(csv="returns.csv", column="return", ruin_dd=0.25,
+                                      trials=1, out=str(path), holding_period_days=None)
+            cli_output = io.StringIO()
+            demo_output = io.StringIO()
+            with patch.object(cli, "_load_returns_from_csv", return_value=returns), \
+                    patch.object(xray, "_bootstrap_ruin_prob", return_value=0.0):
+                expected = xray.run_xray("returns", returns)
+                with contextlib.redirect_stdout(cli_output):
+                    cli.cmd_xray(args)
+                with contextlib.redirect_stdout(demo_output):
+                    xray._demo()
+            payload = json.loads(path.read_text())
+        self.assertEqual(payload["report"], asdict(expected))
+        self.assertAlmostEqual(payload["report"]["trades_for_95pct_proof"],
+                               (1.645 * expected.std_ret / expected.mean_ret) ** 2)
+        for output in (cli_output.getvalue(), demo_output.getvalue()):
+            self.assertIn("95% normal-approx. threshold", output)
+            self.assertIn("modeled", output.lower())
+            self.assertIn("Bootstrap DD-hit estimate", output)
+            self.assertNotIn("95% Proof", output)
+            self.assertNotIn("Ruin Odds", output)
 
     def test_empty_snapshot_manifest_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

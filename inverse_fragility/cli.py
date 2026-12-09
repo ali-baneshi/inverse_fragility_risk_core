@@ -114,9 +114,9 @@ def cmd_xray(args: argparse.Namespace) -> None:
         f"Geometric BreakEv: +{rep.friction_break_even_geometric:.2%} "
         "extra cost zeroes compounded growth"
     )
-    print(f"95% Proof Horizon: {rep.trades_for_95pct_proof:.0f} trades")
-    print(f"Safe Left-of-K   : {rep.safe_left_f:.2f}x (EmpKelly={rep.empirical_kelly_f:.2f}x)")
-    print(f"Ruin Odds (>{args.ruin_dd:.0%}): at 1.0x = {rep.bootstrap_ruin_prob_at_1x:.1%} -> at Safe = {rep.bootstrap_ruin_prob_at_safe:.1%}")
+    print(f"95% normal-approx. threshold: {rep.trades_for_95pct_proof:.0f} trades")
+    print(f"Modeled left-of-K allocation: {rep.safe_left_f:.2f}x (EmpKelly={rep.empirical_kelly_f:.2f}x)")
+    print(f"Bootstrap DD-hit estimate (>={args.ruin_dd:.0%}): at 1.0x = {rep.bootstrap_ruin_prob_at_1x:.1%} -> at modeled allocation = {rep.bootstrap_ruin_prob_at_safe:.1%}")
     print(
         f"Deflated Sharpe  : P={rep.deflated_sharpe_prob:.1%} "
         f"(M={args.trials}, block={rep.bootstrap_block_length}, sims={rep.bootstrap_n_sims})"

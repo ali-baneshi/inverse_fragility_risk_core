@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "inverse-fragility-risk-core"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 description = "Standard-library risk-kernel research and paper-simulation toolkit"
 readme = "README.md"
 requires-python = ">=3.10"

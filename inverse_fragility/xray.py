@@ -21,7 +21,7 @@ class XRayReport:
     mean_without_top3: float           # Mean return after stripping top 3 trades (lucky-outlier check)
     friction_break_even: float         # Extra round-trip cost per trade that kills edge to 0
     friction_break_even_geometric: float  # Cost that makes mean log growth zero
-    trades_for_95pct_proof: float      # Statistical Fog: trades needed to prove mu > 0 at 95%
+    trades_for_95pct_proof: float
     lab_noise_warning: bool            # True if Sharpe/t-stat looks explainable by multiple testing
     tail_bomb_warning: bool            # True if high win-rate + severe negative skew / hidden cliff
     empirical_kelly_f: float           # Peak geometric growth fraction on actual fat-tailed returns
@@ -278,7 +278,6 @@ def run_xray(
     tail_bomb = (win_rate >= 0.70 and (skew < -1.0 or tail_to_win >= 5.0)) or (skew < -2.0)
 
     # 2. Statistical Fog & Multiple Testing (Lab Error)
-    # t-stat = (mean / std) * sqrt(n). For 95% one-sided proof, need t >= 1.645 -> n >= (1.645 * std / mean)^2
     if mean_r > 1e-9:
         trades_needed = (1.645 * std_r / mean_r) ** 2
     else:
@@ -437,8 +436,8 @@ def _demo() -> None:
         print(f"\n=== {rep.name} | VERDICT: {rep.verdict} ===")
         print(f"  WinRate={rep.win_rate:.1%} | Mean={rep.mean_ret:+.2%} | Std={rep.std_ret:.2%} | Skew={rep.skewness:+.2f}")
         print(f"  WorstTrade={rep.worst_trade:+.1%} ({rep.tail_to_win_ratio:.1f}x avg win) | FrictionBreakEven={rep.friction_break_even:.2%}")
-        print(f"  Trades for 95% Proof={rep.trades_for_95pct_proof:.0f} | EmpKelly={rep.empirical_kelly_f:.2f}x -> SafeLeft={rep.safe_left_f:.2f}x")
-        print(f"  Ruin Odds (>25% DD): at 1.0x = {rep.bootstrap_ruin_prob_at_1x:.1%} -> at SafeLeft = {rep.bootstrap_ruin_prob_at_safe:.1%}")
+        print(f"  95% normal-approx. threshold={rep.trades_for_95pct_proof:.0f} trades | EmpKelly={rep.empirical_kelly_f:.2f}x -> modeled left-of-K={rep.safe_left_f:.2f}x")
+        print(f"  Bootstrap DD-hit estimate (>=25% DD): at 1.0x = {rep.bootstrap_ruin_prob_at_1x:.1%} -> at modeled allocation = {rep.bootstrap_ruin_prob_at_safe:.1%}")
         print(f"  Flags: {rep.flags or ['NONE']}")
 
 
