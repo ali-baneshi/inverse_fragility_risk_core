@@ -7,3 +7,5 @@
   guarantee of safety.
 - Retain the legacy `trades_for_95pct_proof` JSON field and all existing numeric
   calculations and JSON values for compatibility.
+- Add the research-only synthetic closure replay and its schema-version-1 JSON
+  result format without changing existing interfaces.
