@@ -1,0 +1,4928 @@
+{
+  "schema_version": 1,
+  "study": "synthetic_closure",
+  "environment": {
+    "python_implementation": "CPython",
+    "python_version": "3.12.8"
+  },
+  "input_sha256": {
+    "research/PREREGISTRATION.md": "22d94370d8761f27c409e02ecff49b89b91f25ccccc9d74e265cd62d78d53351",
+    "research/synthetic_closure.py": "d76a57fe073bb82175490f35c1a7ae8fcb444bbd84100f057a30f313a222b75e",
+    "examples/pipeline_demo.py": "a4e4677492a4ab86e34689c32198f2b50e00f7d4b7d32943f621e3c1f8fa38de",
+    "examples/__init__.py": "6e9f8d36d65e229d5e5809a24757ec5a6375e905e46edfa2e1ea8b8f9338eef4",
+    "inverse_fragility/xray.py": "316ddb6b063d95b3b84798bcb8e215539d3b533a764107ce88581149acf1c8bc",
+    "inverse_fragility/risk_core.py": "8ff6c0651cc080d0fd33f2e403c0a80488d45d511e39d69c6e417cd6dcba20c9",
+    "inverse_fragility/json_utils.py": "373ffd7ba39ba5ec3e8fb1a7aca02a99e2e8c3305aa1f534cbafebcd59dc1e40",
+    "inverse_fragility/__init__.py": "3c6a3df6f6e4e034da682994c807d949e36cbc10b858f9d1fda30409e271ae3f"
+  },
+  "parameters": {
+    "calibration_seed": 7,
+    "calibration_steps_per_scenario": 250,
+    "evaluation_seeds": [
+      21000,
+      21001,
+      21002,
+      21003,
+      21004,
+      21005,
+      21006,
+      21007,
+      21008,
+      21009,
+      21010,
+      21011,
+      21012,
+      21013,
+      21014,
+      21015,
+      21016,
+      21017,
+      21018,
+      21019,
+      21020,
+      21021,
+      21022,
+      21023,
+      21024,
+      21025,
+      21026,
+      21027,
+      21028,
+      21029,
+      21030,
+      21031,
+      21032,
+      21033,
+      21034,
+      21035,
+      21036,
+      21037,
+      21038,
+      21039,
+      21040,
+      21041,
+      21042,
+      21043,
+      21044,
+      21045,
+      21046,
+      21047,
+      21048,
+      21049,
+      21050,
+      21051,
+      21052,
+      21053,
+      21054,
+      21055,
+      21056,
+      21057,
+      21058,
+      21059,
+      21060,
+      21061,
+      21062,
+      21063,
+      21064,
+      21065,
+      21066,
+      21067,
+      21068,
+      21069,
+      21070,
+      21071,
+      21072,
+      21073,
+      21074,
+      21075,
+      21076,
+      21077,
+      21078,
+      21079,
+      21080,
+      21081,
+      21082,
+      21083,
+      21084,
+      21085,
+      21086,
+      21087,
+      21088,
+      21089,
+      21090,
+      21091,
+      21092,
+      21093,
+      21094,
+      21095,
+      21096,
+      21097,
+      21098,
+      21099
+    ],
+    "path_steps": 250,
+    "initial_equity": 10000.0,
+    "trials": {
+      "trend": 5,
+      "bomb": 3,
+      "overfit": 500
+    },
+    "ruin_dd": 0.25,
+    "max_s_struct": 0.9,
+    "holding_period_days": 1.0,
+    "trend_volatility_multiplier": 1.8,
+    "trend_volatility_index_inclusive": [
+      90,
+      115
+    ],
+    "trend_slippage_shock": 0.03,
+    "trend_slippage_index": 100,
+    "xray_bootstrap_seed": 42,
+    "xray_bootstrap_n_sims": 2000,
+    "xray_bootstrap_horizon_trades": 252,
+    "paired_bootstrap_seed": 45931,
+    "paired_bootstrap_resamples": 10000,
+    "paired_bootstrap_sample_size": 100,
+    "paired_bootstrap_percentiles": [
+      0.025,
+      0.975
+    ],
+    "percentile_method": "linear interpolation at (resamples - 1) * percentile"
+  },
+  "scenarios": {
+    "trend": {
+      "calibration": {
+        "title": "1. Honest Trend (Healthy OOS + Vol Spike)",
+        "trials": 5,
+        "return_count": 250,
+        "mean_return": 0.018305434160789686,
+        "std_return": 0.05826794662623566,
+        "verdict": "CAUTION",
+        "flags": [
+          "HIGH_RUIN_AT_1X (54% chance of >25% DD)"
+        ],
+        "safe_left_f": 0.61798095703125,
+        "bootstrap_ruin_prob_at_1x": 0.5405,
+        "bootstrap_ruin_prob_at_safe": 0.05,
+        "bootstrap_block_length": 6,
+        "bootstrap_n_sims": 2000
+      },
+      "plan": {
+        "deploy": false,
+        "start_in_canary": true,
+        "note": "BLOCKED_PRE_FLIGHT (DANGEROUS, OVERFIT, OUTLIER DEPENDENCE, OR EXTREME RUIN)",
+        "config": {
+          "min_s_price": 10.0,
+          "max_s_struct": 0.3,
+          "initial_floor_ratio": 0.8,
+          "canary_floor_ratio": 0.85,
+          "vol_floor": 0.03,
+          "hedge_alpha": 0.25,
+          "lease_ttl_sec": 30.0,
+          "max_recon_drift": 0.02,
+          "canary_ratio": 0.05,
+          "canary_unlock_ret": 0.12,
+          "canary_unlock_trades": 15,
+          "canary_unlock_sec": 86400.0,
+          "max_slippage_vol_mult": 0.5,
+          "config_timelock_sec": 86400.0,
+          "max_in_flight_reservations": 1024
+        }
+      },
+      "paths": [
+        {
+          "seed": 21000,
+          "raw_1x": {
+            "terminal_equity": 807686.717549062,
+            "max_drawdown_pct": 35.78700958366085
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21001,
+          "raw_1x": {
+            "terminal_equity": 16610.560813344033,
+            "max_drawdown_pct": 42.44369976832936
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21002,
+          "raw_1x": {
+            "terminal_equity": 500338.1711617637,
+            "max_drawdown_pct": 29.570934881711853
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21003,
+          "raw_1x": {
+            "terminal_equity": 294218.95403627097,
+            "max_drawdown_pct": 30.84278353945344
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21004,
+          "raw_1x": {
+            "terminal_equity": 19065.67723869014,
+            "max_drawdown_pct": 68.55237275946587
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21005,
+          "raw_1x": {
+            "terminal_equity": 97487.03338413547,
+            "max_drawdown_pct": 36.14249651378202
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21006,
+          "raw_1x": {
+            "terminal_equity": 68251.81477696111,
+            "max_drawdown_pct": 31.637069984477773
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21007,
+          "raw_1x": {
+            "terminal_equity": 389786.6339691842,
+            "max_drawdown_pct": 47.43586720752403
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21008,
+          "raw_1x": {
+            "terminal_equity": 503994.0910205449,
+            "max_drawdown_pct": 29.998873460965942
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21009,
+          "raw_1x": {
+            "terminal_equity": 198025.30449655908,
+            "max_drawdown_pct": 29.31159628162777
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21010,
+          "raw_1x": {
+            "terminal_equity": 1202929.5173445723,
+            "max_drawdown_pct": 25.463426564950403
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21011,
+          "raw_1x": {
+            "terminal_equity": 234494.55205083656,
+            "max_drawdown_pct": 32.22727176629263
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21012,
+          "raw_1x": {
+            "terminal_equity": 359638.44286254933,
+            "max_drawdown_pct": 31.99410612435299
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21013,
+          "raw_1x": {
+            "terminal_equity": 223048.00116845418,
+            "max_drawdown_pct": 32.66887480646255
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21014,
+          "raw_1x": {
+            "terminal_equity": 363483.28965465067,
+            "max_drawdown_pct": 40.00742093548598
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21015,
+          "raw_1x": {
+            "terminal_equity": 152710.20122521813,
+            "max_drawdown_pct": 24.775405374524084
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21016,
+          "raw_1x": {
+            "terminal_equity": 184769.69783962722,
+            "max_drawdown_pct": 25.606794649304486
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21017,
+          "raw_1x": {
+            "terminal_equity": 591435.6356645862,
+            "max_drawdown_pct": 51.609134808496506
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21018,
+          "raw_1x": {
+            "terminal_equity": 275231.1689460922,
+            "max_drawdown_pct": 33.08797403903747
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21019,
+          "raw_1x": {
+            "terminal_equity": 272599.43049585755,
+            "max_drawdown_pct": 39.72713908683838
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21020,
+          "raw_1x": {
+            "terminal_equity": 220111.4357963724,
+            "max_drawdown_pct": 41.28235845417622
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21021,
+          "raw_1x": {
+            "terminal_equity": 205050.06319604607,
+            "max_drawdown_pct": 33.10377812694571
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21022,
+          "raw_1x": {
+            "terminal_equity": 86233.01730352391,
+            "max_drawdown_pct": 52.87129891317226
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21023,
+          "raw_1x": {
+            "terminal_equity": 566195.6183852068,
+            "max_drawdown_pct": 24.08586397886089
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21024,
+          "raw_1x": {
+            "terminal_equity": 82916.47612572766,
+            "max_drawdown_pct": 39.45357742252315
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21025,
+          "raw_1x": {
+            "terminal_equity": 55257.548263767465,
+            "max_drawdown_pct": 48.24601526228992
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21026,
+          "raw_1x": {
+            "terminal_equity": 773858.81965178,
+            "max_drawdown_pct": 27.207614552617166
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21027,
+          "raw_1x": {
+            "terminal_equity": 82863.53046505249,
+            "max_drawdown_pct": 35.13290142921955
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21028,
+          "raw_1x": {
+            "terminal_equity": 78934.80542979403,
+            "max_drawdown_pct": 38.727772222031035
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21029,
+          "raw_1x": {
+            "terminal_equity": 22490.06800460028,
+            "max_drawdown_pct": 49.52334878789092
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21030,
+          "raw_1x": {
+            "terminal_equity": 208208.01439216884,
+            "max_drawdown_pct": 37.2832565849969
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21031,
+          "raw_1x": {
+            "terminal_equity": 78099.73109050575,
+            "max_drawdown_pct": 37.932025513509316
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21032,
+          "raw_1x": {
+            "terminal_equity": 154052.57887423824,
+            "max_drawdown_pct": 38.30161974909596
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21033,
+          "raw_1x": {
+            "terminal_equity": 385209.95062337926,
+            "max_drawdown_pct": 33.709792305988245
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21034,
+          "raw_1x": {
+            "terminal_equity": 14888.55303270405,
+            "max_drawdown_pct": 69.82623863588208
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21035,
+          "raw_1x": {
+            "terminal_equity": 431057.7164705837,
+            "max_drawdown_pct": 47.04355711195951
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21036,
+          "raw_1x": {
+            "terminal_equity": 82522.38461285988,
+            "max_drawdown_pct": 51.61998111290041
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21037,
+          "raw_1x": {
+            "terminal_equity": 39667.67087019704,
+            "max_drawdown_pct": 39.2928547842158
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21038,
+          "raw_1x": {
+            "terminal_equity": 121694.54572446329,
+            "max_drawdown_pct": 31.4103952400384
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21039,
+          "raw_1x": {
+            "terminal_equity": 1018965.4262771639,
+            "max_drawdown_pct": 27.44342525962243
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21040,
+          "raw_1x": {
+            "terminal_equity": 250032.89286364117,
+            "max_drawdown_pct": 39.01040359609937
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21041,
+          "raw_1x": {
+            "terminal_equity": 136528.59045893775,
+            "max_drawdown_pct": 39.6352446553693
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21042,
+          "raw_1x": {
+            "terminal_equity": 305280.5490766657,
+            "max_drawdown_pct": 26.954657234567737
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21043,
+          "raw_1x": {
+            "terminal_equity": 951771.611123522,
+            "max_drawdown_pct": 25.862562602125234
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21044,
+          "raw_1x": {
+            "terminal_equity": 184938.12659635683,
+            "max_drawdown_pct": 37.02349754210486
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21045,
+          "raw_1x": {
+            "terminal_equity": 130646.06197643814,
+            "max_drawdown_pct": 44.80977945805315
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21046,
+          "raw_1x": {
+            "terminal_equity": 214431.65869111844,
+            "max_drawdown_pct": 40.952196674151
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21047,
+          "raw_1x": {
+            "terminal_equity": 43014.151935357244,
+            "max_drawdown_pct": 45.254553773623066
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21048,
+          "raw_1x": {
+            "terminal_equity": 191187.61043907795,
+            "max_drawdown_pct": 34.71442536277641
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21049,
+          "raw_1x": {
+            "terminal_equity": 111304.62819969279,
+            "max_drawdown_pct": 40.8121009294676
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21050,
+          "raw_1x": {
+            "terminal_equity": 58095.85553491868,
+            "max_drawdown_pct": 42.99896343480593
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21051,
+          "raw_1x": {
+            "terminal_equity": 43818.61364989273,
+            "max_drawdown_pct": 43.538218197823404
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21052,
+          "raw_1x": {
+            "terminal_equity": 226007.39046265595,
+            "max_drawdown_pct": 36.4458818090133
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21053,
+          "raw_1x": {
+            "terminal_equity": 685575.7187660176,
+            "max_drawdown_pct": 22.652503643474137
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21054,
+          "raw_1x": {
+            "terminal_equity": 50245.53558557888,
+            "max_drawdown_pct": 45.339276754126395
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21055,
+          "raw_1x": {
+            "terminal_equity": 271248.88680445804,
+            "max_drawdown_pct": 53.41542792998926
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21056,
+          "raw_1x": {
+            "terminal_equity": 268451.1670250328,
+            "max_drawdown_pct": 29.93267720743781
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21057,
+          "raw_1x": {
+            "terminal_equity": 153780.62404248765,
+            "max_drawdown_pct": 54.71311755108885
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21058,
+          "raw_1x": {
+            "terminal_equity": 83161.51319133285,
+            "max_drawdown_pct": 40.45229786649077
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21059,
+          "raw_1x": {
+            "terminal_equity": 532288.9032330982,
+            "max_drawdown_pct": 30.684846718691333
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21060,
+          "raw_1x": {
+            "terminal_equity": 36944.17808140857,
+            "max_drawdown_pct": 41.59124077801481
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21061,
+          "raw_1x": {
+            "terminal_equity": 36030.881418928475,
+            "max_drawdown_pct": 48.767580965571874
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21062,
+          "raw_1x": {
+            "terminal_equity": 344226.4332952827,
+            "max_drawdown_pct": 35.1694802423815
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21063,
+          "raw_1x": {
+            "terminal_equity": 158837.99521045454,
+            "max_drawdown_pct": 45.34950885134201
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21064,
+          "raw_1x": {
+            "terminal_equity": 215634.30706599663,
+            "max_drawdown_pct": 33.806273512081866
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21065,
+          "raw_1x": {
+            "terminal_equity": 115193.42239739448,
+            "max_drawdown_pct": 43.64773692256314
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21066,
+          "raw_1x": {
+            "terminal_equity": 19879.080021164464,
+            "max_drawdown_pct": 64.91326779058691
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21067,
+          "raw_1x": {
+            "terminal_equity": 373270.68726268696,
+            "max_drawdown_pct": 25.636858235545446
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21068,
+          "raw_1x": {
+            "terminal_equity": 1774068.7064654357,
+            "max_drawdown_pct": 53.84088813659559
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21069,
+          "raw_1x": {
+            "terminal_equity": 157583.05634209706,
+            "max_drawdown_pct": 38.16611906149884
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21070,
+          "raw_1x": {
+            "terminal_equity": 228643.9384553065,
+            "max_drawdown_pct": 32.724589207789805
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21071,
+          "raw_1x": {
+            "terminal_equity": 117284.19700775745,
+            "max_drawdown_pct": 48.23901062520998
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21072,
+          "raw_1x": {
+            "terminal_equity": 276936.1452538886,
+            "max_drawdown_pct": 30.37071127769394
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21073,
+          "raw_1x": {
+            "terminal_equity": 263022.1390252734,
+            "max_drawdown_pct": 34.78656898687955
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21074,
+          "raw_1x": {
+            "terminal_equity": 108268.96646856278,
+            "max_drawdown_pct": 61.359408024140414
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21075,
+          "raw_1x": {
+            "terminal_equity": 406808.9322948366,
+            "max_drawdown_pct": 45.82821433199321
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21076,
+          "raw_1x": {
+            "terminal_equity": 93837.89958666211,
+            "max_drawdown_pct": 32.18034383193249
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21077,
+          "raw_1x": {
+            "terminal_equity": 154698.11826834272,
+            "max_drawdown_pct": 34.68080265761557
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21078,
+          "raw_1x": {
+            "terminal_equity": 133197.19219452082,
+            "max_drawdown_pct": 37.13184924952223
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21079,
+          "raw_1x": {
+            "terminal_equity": 41109.76625561554,
+            "max_drawdown_pct": 44.92181755814679
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21080,
+          "raw_1x": {
+            "terminal_equity": 69854.89905977473,
+            "max_drawdown_pct": 47.64116161538116
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21081,
+          "raw_1x": {
+            "terminal_equity": 37634.60168787924,
+            "max_drawdown_pct": 47.92863489638315
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21082,
+          "raw_1x": {
+            "terminal_equity": 43240.29795390093,
+            "max_drawdown_pct": 42.9513049559868
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21083,
+          "raw_1x": {
+            "terminal_equity": 227975.35753621242,
+            "max_drawdown_pct": 32.97910556438448
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21084,
+          "raw_1x": {
+            "terminal_equity": 219809.73337939146,
+            "max_drawdown_pct": 36.951739552413585
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21085,
+          "raw_1x": {
+            "terminal_equity": 49850.3773871042,
+            "max_drawdown_pct": 37.909224174071994
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21086,
+          "raw_1x": {
+            "terminal_equity": 29298.80840949924,
+            "max_drawdown_pct": 61.553550306094884
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21087,
+          "raw_1x": {
+            "terminal_equity": 193612.25705188626,
+            "max_drawdown_pct": 26.294562748334865
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21088,
+          "raw_1x": {
+            "terminal_equity": 85478.04217839513,
+            "max_drawdown_pct": 45.56397940199835
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21089,
+          "raw_1x": {
+            "terminal_equity": 80278.88913967165,
+            "max_drawdown_pct": 46.05591144000965
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21090,
+          "raw_1x": {
+            "terminal_equity": 152765.57368566957,
+            "max_drawdown_pct": 34.88313847993393
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21091,
+          "raw_1x": {
+            "terminal_equity": 319380.07309066167,
+            "max_drawdown_pct": 25.588664215855257
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21092,
+          "raw_1x": {
+            "terminal_equity": 306538.6620036347,
+            "max_drawdown_pct": 26.509064623858556
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21093,
+          "raw_1x": {
+            "terminal_equity": 328538.89261926897,
+            "max_drawdown_pct": 49.63825209018423
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21094,
+          "raw_1x": {
+            "terminal_equity": 395510.18682362133,
+            "max_drawdown_pct": 27.576620836888203
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21095,
+          "raw_1x": {
+            "terminal_equity": 103460.1928098294,
+            "max_drawdown_pct": 41.86132017400091
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21096,
+          "raw_1x": {
+            "terminal_equity": 192187.47289644662,
+            "max_drawdown_pct": 49.96173177934697
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21097,
+          "raw_1x": {
+            "terminal_equity": 73983.05294951236,
+            "max_drawdown_pct": 42.25228405510422
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21098,
+          "raw_1x": {
+            "terminal_equity": 1025234.1291774886,
+            "max_drawdown_pct": 44.26118807838023
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21099,
+          "raw_1x": {
+            "terminal_equity": 69490.63233972406,
+            "max_drawdown_pct": 49.513014819550754
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        }
+      ],
+      "policy_means": {
+        "raw_1x": {
+          "mean_terminal_equity": 254154.91114496568,
+          "mean_max_drawdown_pct": 39.48577284581227
+        },
+        "gated": {
+          "mean_terminal_equity": 10000.0,
+          "mean_max_drawdown_pct": 0.0
+        },
+        "cash": {
+          "mean_terminal_equity": 10000.0,
+          "mean_max_drawdown_pct": 0.0
+        }
+      },
+      "paired_differences": {
+        "gated_minus_raw_1x": {
+          "terminal_equity": {
+            "mean": -244154.91114496568,
+            "bootstrap_95pct_ci": [
+              -302251.1913904105,
+              -193045.57483545394
+            ]
+          },
+          "max_drawdown_percentage_points": {
+            "mean": -39.48577284581227,
+            "bootstrap_95pct_ci": [
+              -41.47363151933619,
+              -37.59183231986008
+            ]
+          }
+        },
+        "gated_minus_cash": {
+          "terminal_equity": {
+            "mean": 0.0,
+            "bootstrap_95pct_ci": [
+              0.0,
+              0.0
+            ]
+          },
+          "max_drawdown_percentage_points": {
+            "mean": 0.0,
+            "bootstrap_95pct_ci": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      }
+    },
+    "bomb": {
+      "calibration": {
+        "title": "2. Smooth Tail-Bomb (Random OOS Losses)",
+        "trials": 3,
+        "return_count": 250,
+        "mean_return": -0.004022865043943884,
+        "std_return": 0.06950948053487442,
+        "verdict": "DANGEROUS",
+        "flags": [
+          "NEGATIVE_OR_ZERO_EDGE",
+          "TAIL_BOMB_HIDDEN_CONCAVITY",
+          "LAB_OVERFIT_RISK (t=-0.92 < noise_bar=2.48; DSR=0.023 < 0.95; 3 trials)",
+          "HIGH_RUIN_AT_1X (100% chance of >25% DD)"
+        ],
+        "safe_left_f": 0.0,
+        "bootstrap_ruin_prob_at_1x": 1.0,
+        "bootstrap_ruin_prob_at_safe": 0.0,
+        "bootstrap_block_length": 6,
+        "bootstrap_n_sims": 2000
+      },
+      "plan": {
+        "deploy": false,
+        "start_in_canary": true,
+        "note": "BLOCKED_PRE_FLIGHT (DANGEROUS, OVERFIT, OUTLIER DEPENDENCE, OR EXTREME RUIN)",
+        "config": {
+          "min_s_price": 10.0,
+          "max_s_struct": 0.3,
+          "initial_floor_ratio": 0.8,
+          "canary_floor_ratio": 0.85,
+          "vol_floor": 0.03,
+          "hedge_alpha": 0.25,
+          "lease_ttl_sec": 30.0,
+          "max_recon_drift": 0.02,
+          "canary_ratio": 0.05,
+          "canary_unlock_ret": 0.12,
+          "canary_unlock_trades": 15,
+          "canary_unlock_sec": 86400.0,
+          "max_slippage_vol_mult": 0.5,
+          "config_timelock_sec": 86400.0,
+          "max_in_flight_reservations": 1024
+        }
+      },
+      "paths": [
+        {
+          "seed": 21000,
+          "raw_1x": {
+            "terminal_equity": 2277.4544730280513,
+            "max_drawdown_pct": 83.99201466345795
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21001,
+          "raw_1x": {
+            "terminal_equity": 3524.9058371274755,
+            "max_drawdown_pct": 87.06365632918903
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21002,
+          "raw_1x": {
+            "terminal_equity": 3691.2607404575156,
+            "max_drawdown_pct": 78.57006931709915
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21003,
+          "raw_1x": {
+            "terminal_equity": 6472.490537949125,
+            "max_drawdown_pct": 75.84568491110392
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21004,
+          "raw_1x": {
+            "terminal_equity": 6235.958987481374,
+            "max_drawdown_pct": 82.33489228712945
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21005,
+          "raw_1x": {
+            "terminal_equity": 13365.193770100626,
+            "max_drawdown_pct": 57.27127556323295
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21006,
+          "raw_1x": {
+            "terminal_equity": 5305.274900069811,
+            "max_drawdown_pct": 69.24321270852498
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21007,
+          "raw_1x": {
+            "terminal_equity": 648.31871343769,
+            "max_drawdown_pct": 95.57350045572646
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21008,
+          "raw_1x": {
+            "terminal_equity": 902.427234561761,
+            "max_drawdown_pct": 97.50227367101326
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21009,
+          "raw_1x": {
+            "terminal_equity": 8386.347921611528,
+            "max_drawdown_pct": 72.96075929875683
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21010,
+          "raw_1x": {
+            "terminal_equity": 651.9821303908699,
+            "max_drawdown_pct": 94.43709258883068
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21011,
+          "raw_1x": {
+            "terminal_equity": 2467.330908516065,
+            "max_drawdown_pct": 88.02770717743638
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21012,
+          "raw_1x": {
+            "terminal_equity": 414.34519220337046,
+            "max_drawdown_pct": 98.4212860296742
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21013,
+          "raw_1x": {
+            "terminal_equity": 101.84852884158872,
+            "max_drawdown_pct": 99.35432866765304
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21014,
+          "raw_1x": {
+            "terminal_equity": 2170.2154444484695,
+            "max_drawdown_pct": 91.98785520079379
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21015,
+          "raw_1x": {
+            "terminal_equity": 166.31898499358135,
+            "max_drawdown_pct": 98.86178163998363
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21016,
+          "raw_1x": {
+            "terminal_equity": 6138.182131371637,
+            "max_drawdown_pct": 81.8005638141685
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21017,
+          "raw_1x": {
+            "terminal_equity": 3698.57456610206,
+            "max_drawdown_pct": 75.70188630930286
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21018,
+          "raw_1x": {
+            "terminal_equity": 14292.298939677123,
+            "max_drawdown_pct": 83.57025259121697
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21019,
+          "raw_1x": {
+            "terminal_equity": 9103.377193710608,
+            "max_drawdown_pct": 65.79425513137684
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21020,
+          "raw_1x": {
+            "terminal_equity": 2529.9645300923917,
+            "max_drawdown_pct": 91.69092656747291
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21021,
+          "raw_1x": {
+            "terminal_equity": 9011.476437267285,
+            "max_drawdown_pct": 77.68676899272297
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21022,
+          "raw_1x": {
+            "terminal_equity": 1109.7856000937377,
+            "max_drawdown_pct": 91.50579733452598
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21023,
+          "raw_1x": {
+            "terminal_equity": 5503.868386509841,
+            "max_drawdown_pct": 82.89356438022057
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21024,
+          "raw_1x": {
+            "terminal_equity": 1609.3321270969584,
+            "max_drawdown_pct": 89.46818884434174
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21025,
+          "raw_1x": {
+            "terminal_equity": 1525.9257678720298,
+            "max_drawdown_pct": 90.26835330929931
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21026,
+          "raw_1x": {
+            "terminal_equity": 3577.137001701646,
+            "max_drawdown_pct": 78.8581517722012
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21027,
+          "raw_1x": {
+            "terminal_equity": 2233.7944002821287,
+            "max_drawdown_pct": 94.09058481879117
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21028,
+          "raw_1x": {
+            "terminal_equity": 946.3455458299954,
+            "max_drawdown_pct": 94.52584057802508
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21029,
+          "raw_1x": {
+            "terminal_equity": 5528.658943645253,
+            "max_drawdown_pct": 74.67892146797254
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21030,
+          "raw_1x": {
+            "terminal_equity": 13143.2561982701,
+            "max_drawdown_pct": 67.34286214499215
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21031,
+          "raw_1x": {
+            "terminal_equity": 5698.042032470798,
+            "max_drawdown_pct": 83.84103754001092
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21032,
+          "raw_1x": {
+            "terminal_equity": 1108.7364847305562,
+            "max_drawdown_pct": 91.5921477862325
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21033,
+          "raw_1x": {
+            "terminal_equity": 8918.815132977996,
+            "max_drawdown_pct": 78.59286489258085
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21034,
+          "raw_1x": {
+            "terminal_equity": 2231.9607566256736,
+            "max_drawdown_pct": 89.0014014715721
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21035,
+          "raw_1x": {
+            "terminal_equity": 8833.00890671453,
+            "max_drawdown_pct": 76.69728658048844
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21036,
+          "raw_1x": {
+            "terminal_equity": 5551.469033576414,
+            "max_drawdown_pct": 69.20564339372642
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21037,
+          "raw_1x": {
+            "terminal_equity": 652.5083094624364,
+            "max_drawdown_pct": 96.68027457060388
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21038,
+          "raw_1x": {
+            "terminal_equity": 1575.48721398353,
+            "max_drawdown_pct": 92.16519365748995
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21039,
+          "raw_1x": {
+            "terminal_equity": 1491.2166071555107,
+            "max_drawdown_pct": 86.70662458650096
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21040,
+          "raw_1x": {
+            "terminal_equity": 243.44116637872477,
+            "max_drawdown_pct": 98.45449222264592
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21041,
+          "raw_1x": {
+            "terminal_equity": 169.0902422487052,
+            "max_drawdown_pct": 99.03067695944198
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21042,
+          "raw_1x": {
+            "terminal_equity": 1678.7480362232357,
+            "max_drawdown_pct": 88.9328875856002
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21043,
+          "raw_1x": {
+            "terminal_equity": 2472.9456780432038,
+            "max_drawdown_pct": 82.01164129617965
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21044,
+          "raw_1x": {
+            "terminal_equity": 5791.9794405650255,
+            "max_drawdown_pct": 88.99543401525163
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21045,
+          "raw_1x": {
+            "terminal_equity": 2396.3362316098983,
+            "max_drawdown_pct": 89.69727707346595
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21046,
+          "raw_1x": {
+            "terminal_equity": 166.44499431489498,
+            "max_drawdown_pct": 98.99145662424333
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21047,
+          "raw_1x": {
+            "terminal_equity": 13873.542523771303,
+            "max_drawdown_pct": 72.70291193815935
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21048,
+          "raw_1x": {
+            "terminal_equity": 9313.986343509381,
+            "max_drawdown_pct": 52.686680316273105
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21049,
+          "raw_1x": {
+            "terminal_equity": 646.0892354868633,
+            "max_drawdown_pct": 96.24791329472116
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21050,
+          "raw_1x": {
+            "terminal_equity": 985.8643006587159,
+            "max_drawdown_pct": 94.3916512989542
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21051,
+          "raw_1x": {
+            "terminal_equity": 3773.3821320468123,
+            "max_drawdown_pct": 89.36121872781628
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21052,
+          "raw_1x": {
+            "terminal_equity": 1505.123169694948,
+            "max_drawdown_pct": 88.16283710510277
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21053,
+          "raw_1x": {
+            "terminal_equity": 1540.6931157154506,
+            "max_drawdown_pct": 92.8473553343812
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21054,
+          "raw_1x": {
+            "terminal_equity": 2213.935917165916,
+            "max_drawdown_pct": 92.50785596311667
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21055,
+          "raw_1x": {
+            "terminal_equity": 9380.099957661687,
+            "max_drawdown_pct": 73.28421513208959
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21056,
+          "raw_1x": {
+            "terminal_equity": 14060.588620757819,
+            "max_drawdown_pct": 57.99921969196142
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21057,
+          "raw_1x": {
+            "terminal_equity": 5945.022795378315,
+            "max_drawdown_pct": 84.27279761466282
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21058,
+          "raw_1x": {
+            "terminal_equity": 376.611095470545,
+            "max_drawdown_pct": 97.03447817520964
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21059,
+          "raw_1x": {
+            "terminal_equity": 3645.465049535935,
+            "max_drawdown_pct": 75.09272120851577
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21060,
+          "raw_1x": {
+            "terminal_equity": 9076.639686731529,
+            "max_drawdown_pct": 62.533808523057345
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21061,
+          "raw_1x": {
+            "terminal_equity": 3511.0993765127414,
+            "max_drawdown_pct": 79.01873006659015
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21062,
+          "raw_1x": {
+            "terminal_equity": 55143.200481462234,
+            "max_drawdown_pct": 50.5112153455427
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21063,
+          "raw_1x": {
+            "terminal_equity": 8529.48722906449,
+            "max_drawdown_pct": 75.05212054839231
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21064,
+          "raw_1x": {
+            "terminal_equity": 897.0043353703646,
+            "max_drawdown_pct": 95.50687972976084
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21065,
+          "raw_1x": {
+            "terminal_equity": 2370.80444082577,
+            "max_drawdown_pct": 86.71906101735176
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21066,
+          "raw_1x": {
+            "terminal_equity": 5325.985374746202,
+            "max_drawdown_pct": 88.11327953811296
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21067,
+          "raw_1x": {
+            "terminal_equity": 8909.457521317547,
+            "max_drawdown_pct": 69.10729418609867
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21068,
+          "raw_1x": {
+            "terminal_equity": 45.16416364835504,
+            "max_drawdown_pct": 99.57056958422396
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21069,
+          "raw_1x": {
+            "terminal_equity": 3559.6630806910953,
+            "max_drawdown_pct": 71.16715373167871
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21070,
+          "raw_1x": {
+            "terminal_equity": 3816.6078964141266,
+            "max_drawdown_pct": 75.971912865875
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21071,
+          "raw_1x": {
+            "terminal_equity": 387.0975393818794,
+            "max_drawdown_pct": 96.36237407079147
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21072,
+          "raw_1x": {
+            "terminal_equity": 22521.844323165675,
+            "max_drawdown_pct": 56.86944111154247
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21073,
+          "raw_1x": {
+            "terminal_equity": 2253.427504803072,
+            "max_drawdown_pct": 84.42125501393758
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21074,
+          "raw_1x": {
+            "terminal_equity": 67.04090986779666,
+            "max_drawdown_pct": 99.4133105216495
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21075,
+          "raw_1x": {
+            "terminal_equity": 1451.836182790875,
+            "max_drawdown_pct": 87.30397836604858
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21076,
+          "raw_1x": {
+            "terminal_equity": 1438.8510376526526,
+            "max_drawdown_pct": 91.26628439933629
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21077,
+          "raw_1x": {
+            "terminal_equity": 3447.94203275052,
+            "max_drawdown_pct": 79.6663713533611
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21078,
+          "raw_1x": {
+            "terminal_equity": 68.49669320747613,
+            "max_drawdown_pct": 99.38179050232114
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21079,
+          "raw_1x": {
+            "terminal_equity": 1397.2440503939868,
+            "max_drawdown_pct": 88.61298722798325
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21080,
+          "raw_1x": {
+            "terminal_equity": 22129.85691419807,
+            "max_drawdown_pct": 54.18412199896441
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21081,
+          "raw_1x": {
+            "terminal_equity": 156.4196791680544,
+            "max_drawdown_pct": 98.82684491755963
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21082,
+          "raw_1x": {
+            "terminal_equity": 13136.881528638434,
+            "max_drawdown_pct": 69.93351253632754
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21083,
+          "raw_1x": {
+            "terminal_equity": 22329.433658509,
+            "max_drawdown_pct": 71.8088224326924
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21084,
+          "raw_1x": {
+            "terminal_equity": 411.5984200652608,
+            "max_drawdown_pct": 96.33037373131185
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21085,
+          "raw_1x": {
+            "terminal_equity": 3563.680495772145,
+            "max_drawdown_pct": 81.99943898690456
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21086,
+          "raw_1x": {
+            "terminal_equity": 5184.677614914754,
+            "max_drawdown_pct": 65.03067074051192
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21087,
+          "raw_1x": {
+            "terminal_equity": 14901.269334537621,
+            "max_drawdown_pct": 66.78396267251435
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21088,
+          "raw_1x": {
+            "terminal_equity": 994.976510063103,
+            "max_drawdown_pct": 94.18474775512298
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21089,
+          "raw_1x": {
+            "terminal_equity": 933.4856856503785,
+            "max_drawdown_pct": 96.05323914436072
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21090,
+          "raw_1x": {
+            "terminal_equity": 5881.186721832243,
+            "max_drawdown_pct": 81.22878950579855
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21091,
+          "raw_1x": {
+            "terminal_equity": 3570.596027624855,
+            "max_drawdown_pct": 82.54383213835904
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21092,
+          "raw_1x": {
+            "terminal_equity": 3823.488250693558,
+            "max_drawdown_pct": 80.66277122285143
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21093,
+          "raw_1x": {
+            "terminal_equity": 406.70236464441746,
+            "max_drawdown_pct": 96.65662261776528
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21094,
+          "raw_1x": {
+            "terminal_equity": 255.06901935631655,
+            "max_drawdown_pct": 98.01914348740172
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21095,
+          "raw_1x": {
+            "terminal_equity": 2268.3374707905186,
+            "max_drawdown_pct": 83.38429750366446
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21096,
+          "raw_1x": {
+            "terminal_equity": 3480.456613122014,
+            "max_drawdown_pct": 81.52690162580464
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21097,
+          "raw_1x": {
+            "terminal_equity": 3549.700880417123,
+            "max_drawdown_pct": 90.29886488422939
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21098,
+          "raw_1x": {
+            "terminal_equity": 1646.8348702156482,
+            "max_drawdown_pct": 93.49132986358767
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21099,
+          "raw_1x": {
+            "terminal_equity": 5698.005070560424,
+            "max_drawdown_pct": 76.55634936661436
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        }
+      ],
+      "policy_means": {
+        "raw_1x": {
+          "mean_terminal_equity": 5015.158375902489,
+          "mean_max_drawdown_pct": 83.84586959459239
+        },
+        "gated": {
+          "mean_terminal_equity": 10000.0,
+          "mean_max_drawdown_pct": 0.0
+        },
+        "cash": {
+          "mean_terminal_equity": 10000.0,
+          "mean_max_drawdown_pct": 0.0
+        }
+      },
+      "paired_differences": {
+        "gated_minus_raw_1x": {
+          "terminal_equity": {
+            "mean": 4984.841624097511,
+            "bootstrap_95pct_ci": [
+              3481.132873466776,
+              6224.421401431132
+            ]
+          },
+          "max_drawdown_percentage_points": {
+            "mean": -83.84586959459239,
+            "bootstrap_95pct_ci": [
+              -86.17505497371515,
+              -81.46530174759961
+            ]
+          }
+        },
+        "gated_minus_cash": {
+          "terminal_equity": {
+            "mean": 0.0,
+            "bootstrap_95pct_ci": [
+              0.0,
+              0.0
+            ]
+          },
+          "max_drawdown_percentage_points": {
+            "mean": 0.0,
+            "bootstrap_95pct_ci": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      }
+    },
+    "overfit": {
+      "calibration": {
+        "title": "3. Overfit Scalper (Negative-Drift OOS)",
+        "trials": 500,
+        "return_count": 250,
+        "mean_return": 0.0017962984548939686,
+        "std_return": 0.012396550010751572,
+        "verdict": "CAUTION",
+        "flags": [
+          "LAB_OVERFIT_RISK (t=2.29 < noise_bar=4.53; DSR=0.231 < 0.95; 500 trials)",
+          "FRAGILE_TO_SLIPPAGE (edge dies at +0.18% extra cost/trade)"
+        ],
+        "safe_left_f": 0.15,
+        "bootstrap_ruin_prob_at_1x": 0.021,
+        "bootstrap_ruin_prob_at_safe": 0.0,
+        "bootstrap_block_length": 6,
+        "bootstrap_n_sims": 2000
+      },
+      "plan": {
+        "deploy": false,
+        "start_in_canary": true,
+        "note": "BLOCKED_PRE_FLIGHT (DANGEROUS, OVERFIT, OUTLIER DEPENDENCE, OR EXTREME RUIN)",
+        "config": {
+          "min_s_price": 10.0,
+          "max_s_struct": 0.3,
+          "initial_floor_ratio": 0.8,
+          "canary_floor_ratio": 0.85,
+          "vol_floor": 0.03,
+          "hedge_alpha": 0.25,
+          "lease_ttl_sec": 30.0,
+          "max_recon_drift": 0.02,
+          "canary_ratio": 0.05,
+          "canary_unlock_ret": 0.12,
+          "canary_unlock_trades": 15,
+          "canary_unlock_sec": 86400.0,
+          "max_slippage_vol_mult": 0.5,
+          "config_timelock_sec": 86400.0,
+          "max_in_flight_reservations": 1024
+        }
+      },
+      "paths": [
+        {
+          "seed": 21000,
+          "raw_1x": {
+            "terminal_equity": 7097.003481450632,
+            "max_drawdown_pct": 34.45577038581835
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21001,
+          "raw_1x": {
+            "terminal_equity": 4529.005627855114,
+            "max_drawdown_pct": 54.70994372144886
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21002,
+          "raw_1x": {
+            "terminal_equity": 5424.866695599974,
+            "max_drawdown_pct": 46.981566929154205
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21003,
+          "raw_1x": {
+            "terminal_equity": 6515.568055869767,
+            "max_drawdown_pct": 37.57875488744478
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21004,
+          "raw_1x": {
+            "terminal_equity": 4886.905990407194,
+            "max_drawdown_pct": 51.97100374968564
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21005,
+          "raw_1x": {
+            "terminal_equity": 4775.313686807234,
+            "max_drawdown_pct": 53.65523472197935
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21006,
+          "raw_1x": {
+            "terminal_equity": 3778.9616748779467,
+            "max_drawdown_pct": 62.75276266290673
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21007,
+          "raw_1x": {
+            "terminal_equity": 4353.303591741752,
+            "max_drawdown_pct": 56.606970408723136
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21008,
+          "raw_1x": {
+            "terminal_equity": 6699.849193071142,
+            "max_drawdown_pct": 37.90079930594698
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21009,
+          "raw_1x": {
+            "terminal_equity": 4919.909823016741,
+            "max_drawdown_pct": 53.891219337524554
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21010,
+          "raw_1x": {
+            "terminal_equity": 5917.545689777266,
+            "max_drawdown_pct": 41.31623583434627
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21011,
+          "raw_1x": {
+            "terminal_equity": 6712.964755735538,
+            "max_drawdown_pct": 36.58069450527332
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21012,
+          "raw_1x": {
+            "terminal_equity": 8750.978366597283,
+            "max_drawdown_pct": 26.112744419448276
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21013,
+          "raw_1x": {
+            "terminal_equity": 5600.883429551561,
+            "max_drawdown_pct": 44.44766781645178
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21014,
+          "raw_1x": {
+            "terminal_equity": 5773.256958250392,
+            "max_drawdown_pct": 42.375458914773425
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21015,
+          "raw_1x": {
+            "terminal_equity": 4819.935124109316,
+            "max_drawdown_pct": 52.36678481568118
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21016,
+          "raw_1x": {
+            "terminal_equity": 5729.161851974762,
+            "max_drawdown_pct": 43.056251786651686
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21017,
+          "raw_1x": {
+            "terminal_equity": 7223.56148752334,
+            "max_drawdown_pct": 39.15518118223984
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21018,
+          "raw_1x": {
+            "terminal_equity": 5637.7125512442235,
+            "max_drawdown_pct": 46.772190980786334
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21019,
+          "raw_1x": {
+            "terminal_equity": 6358.195934398114,
+            "max_drawdown_pct": 44.481114532474805
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21020,
+          "raw_1x": {
+            "terminal_equity": 7618.769814660937,
+            "max_drawdown_pct": 26.404079083989224
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21021,
+          "raw_1x": {
+            "terminal_equity": 6199.249291517097,
+            "max_drawdown_pct": 39.321083293187684
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21022,
+          "raw_1x": {
+            "terminal_equity": 6278.185702202843,
+            "max_drawdown_pct": 40.875845910377265
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21023,
+          "raw_1x": {
+            "terminal_equity": 7468.180803071362,
+            "max_drawdown_pct": 35.79307203246595
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21024,
+          "raw_1x": {
+            "terminal_equity": 4472.017295408963,
+            "max_drawdown_pct": 57.05027731488323
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21025,
+          "raw_1x": {
+            "terminal_equity": 4298.414274474704,
+            "max_drawdown_pct": 57.01585725525295
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21026,
+          "raw_1x": {
+            "terminal_equity": 5032.995488916748,
+            "max_drawdown_pct": 50.725937908059926
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21027,
+          "raw_1x": {
+            "terminal_equity": 7646.230976705636,
+            "max_drawdown_pct": 25.088121955458764
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21028,
+          "raw_1x": {
+            "terminal_equity": 5322.762169423746,
+            "max_drawdown_pct": 50.00654115790889
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21029,
+          "raw_1x": {
+            "terminal_equity": 5693.8075399311465,
+            "max_drawdown_pct": 44.68135815591785
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21030,
+          "raw_1x": {
+            "terminal_equity": 6234.656868978203,
+            "max_drawdown_pct": 42.92090146817147
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21031,
+          "raw_1x": {
+            "terminal_equity": 6248.416866571604,
+            "max_drawdown_pct": 41.52363992458706
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21032,
+          "raw_1x": {
+            "terminal_equity": 7575.581204623751,
+            "max_drawdown_pct": 27.876571457071947
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21033,
+          "raw_1x": {
+            "terminal_equity": 7258.831301431334,
+            "max_drawdown_pct": 28.29250438128929
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21034,
+          "raw_1x": {
+            "terminal_equity": 5610.927035837737,
+            "max_drawdown_pct": 47.124880110563524
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21035,
+          "raw_1x": {
+            "terminal_equity": 4701.960167650123,
+            "max_drawdown_pct": 53.15106648836012
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21036,
+          "raw_1x": {
+            "terminal_equity": 5173.242315943402,
+            "max_drawdown_pct": 49.53677608339968
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21037,
+          "raw_1x": {
+            "terminal_equity": 7091.653260971707,
+            "max_drawdown_pct": 34.5522787884843
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21038,
+          "raw_1x": {
+            "terminal_equity": 6922.46318910273,
+            "max_drawdown_pct": 34.23127856820749
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21039,
+          "raw_1x": {
+            "terminal_equity": 6446.479648398192,
+            "max_drawdown_pct": 38.733277951701766
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21040,
+          "raw_1x": {
+            "terminal_equity": 8950.27219833435,
+            "max_drawdown_pct": 23.01886017756421
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21041,
+          "raw_1x": {
+            "terminal_equity": 7111.562000431873,
+            "max_drawdown_pct": 34.46802540670349
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21042,
+          "raw_1x": {
+            "terminal_equity": 7925.781305442521,
+            "max_drawdown_pct": 27.526945383267893
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21043,
+          "raw_1x": {
+            "terminal_equity": 7944.715938785503,
+            "max_drawdown_pct": 22.990780349061158
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21044,
+          "raw_1x": {
+            "terminal_equity": 6174.245267176629,
+            "max_drawdown_pct": 43.62971392239201
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21045,
+          "raw_1x": {
+            "terminal_equity": 6861.406680756509,
+            "max_drawdown_pct": 33.709741938284644
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21046,
+          "raw_1x": {
+            "terminal_equity": 6820.851368815444,
+            "max_drawdown_pct": 33.84996067680991
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21047,
+          "raw_1x": {
+            "terminal_equity": 5928.119006924245,
+            "max_drawdown_pct": 46.582523623035414
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21048,
+          "raw_1x": {
+            "terminal_equity": 9083.303026978632,
+            "max_drawdown_pct": 19.600479750195255
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21049,
+          "raw_1x": {
+            "terminal_equity": 7615.413019003449,
+            "max_drawdown_pct": 31.176274569171248
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21050,
+          "raw_1x": {
+            "terminal_equity": 6365.859446445821,
+            "max_drawdown_pct": 37.087397146239695
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21051,
+          "raw_1x": {
+            "terminal_equity": 4454.332404014589,
+            "max_drawdown_pct": 55.45667595985411
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21052,
+          "raw_1x": {
+            "terminal_equity": 6321.090863629853,
+            "max_drawdown_pct": 36.94564761505206
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21053,
+          "raw_1x": {
+            "terminal_equity": 4101.90184368823,
+            "max_drawdown_pct": 61.22366115741311
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21054,
+          "raw_1x": {
+            "terminal_equity": 3986.539888864965,
+            "max_drawdown_pct": 60.882236143756586
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21055,
+          "raw_1x": {
+            "terminal_equity": 8863.456425799177,
+            "max_drawdown_pct": 18.733228620061812
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21056,
+          "raw_1x": {
+            "terminal_equity": 5186.554343614879,
+            "max_drawdown_pct": 48.13445656385121
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21057,
+          "raw_1x": {
+            "terminal_equity": 5964.727423540915,
+            "max_drawdown_pct": 44.36653495826007
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21058,
+          "raw_1x": {
+            "terminal_equity": 7432.328859028085,
+            "max_drawdown_pct": 29.47302055012637
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21059,
+          "raw_1x": {
+            "terminal_equity": 6738.618286831618,
+            "max_drawdown_pct": 39.08327434728524
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21060,
+          "raw_1x": {
+            "terminal_equity": 5343.861548950682,
+            "max_drawdown_pct": 47.486961998406656
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21061,
+          "raw_1x": {
+            "terminal_equity": 5967.223924626851,
+            "max_drawdown_pct": 40.32776075373149
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21062,
+          "raw_1x": {
+            "terminal_equity": 7633.169687754524,
+            "max_drawdown_pct": 29.29559724307602
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21063,
+          "raw_1x": {
+            "terminal_equity": 5937.3529225942375,
+            "max_drawdown_pct": 47.689172136011834
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21064,
+          "raw_1x": {
+            "terminal_equity": 6542.152271492647,
+            "max_drawdown_pct": 41.295816035959376
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21065,
+          "raw_1x": {
+            "terminal_equity": 6107.010948796296,
+            "max_drawdown_pct": 40.84996953487478
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21066,
+          "raw_1x": {
+            "terminal_equity": 4679.708634436449,
+            "max_drawdown_pct": 53.322353866629435
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21067,
+          "raw_1x": {
+            "terminal_equity": 6157.0193253581465,
+            "max_drawdown_pct": 41.32850221040377
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21068,
+          "raw_1x": {
+            "terminal_equity": 6822.8708283723045,
+            "max_drawdown_pct": 31.771291716276956
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21069,
+          "raw_1x": {
+            "terminal_equity": 6106.542614873767,
+            "max_drawdown_pct": 43.413486312277364
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21070,
+          "raw_1x": {
+            "terminal_equity": 7322.631767042779,
+            "max_drawdown_pct": 28.344262534079373
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21071,
+          "raw_1x": {
+            "terminal_equity": 5382.40387437821,
+            "max_drawdown_pct": 49.04240613987775
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21072,
+          "raw_1x": {
+            "terminal_equity": 6698.995020328069,
+            "max_drawdown_pct": 36.25026528151305
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21073,
+          "raw_1x": {
+            "terminal_equity": 6519.053044296582,
+            "max_drawdown_pct": 36.427573930858664
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21074,
+          "raw_1x": {
+            "terminal_equity": 7075.7514479553065,
+            "max_drawdown_pct": 29.242485520446937
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21075,
+          "raw_1x": {
+            "terminal_equity": 5820.003188166387,
+            "max_drawdown_pct": 46.03942614636116
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21076,
+          "raw_1x": {
+            "terminal_equity": 6718.242158874777,
+            "max_drawdown_pct": 37.49158793399933
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21077,
+          "raw_1x": {
+            "terminal_equity": 6738.212622962492,
+            "max_drawdown_pct": 36.462612988872294
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21078,
+          "raw_1x": {
+            "terminal_equity": 5652.755892946659,
+            "max_drawdown_pct": 48.44241351575708
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21079,
+          "raw_1x": {
+            "terminal_equity": 5045.979174975297,
+            "max_drawdown_pct": 54.13731395789957
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21080,
+          "raw_1x": {
+            "terminal_equity": 6996.79402686023,
+            "max_drawdown_pct": 38.65278039724069
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21081,
+          "raw_1x": {
+            "terminal_equity": 4015.4830303847534,
+            "max_drawdown_pct": 61.768690561573926
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21082,
+          "raw_1x": {
+            "terminal_equity": 5549.563797199393,
+            "max_drawdown_pct": 48.51318865092452
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21083,
+          "raw_1x": {
+            "terminal_equity": 5682.5069156875525,
+            "max_drawdown_pct": 45.435422945951004
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21084,
+          "raw_1x": {
+            "terminal_equity": 4784.049249270432,
+            "max_drawdown_pct": 52.159507507295686
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21085,
+          "raw_1x": {
+            "terminal_equity": 5496.677880630182,
+            "max_drawdown_pct": 45.50640978383873
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21086,
+          "raw_1x": {
+            "terminal_equity": 5844.664745803764,
+            "max_drawdown_pct": 43.53492530886081
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21087,
+          "raw_1x": {
+            "terminal_equity": 4866.534103289999,
+            "max_drawdown_pct": 52.368272781534756
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21088,
+          "raw_1x": {
+            "terminal_equity": 6093.958611385232,
+            "max_drawdown_pct": 41.231186797484085
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21089,
+          "raw_1x": {
+            "terminal_equity": 4097.2374497316005,
+            "max_drawdown_pct": 59.2578240848537
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21090,
+          "raw_1x": {
+            "terminal_equity": 6208.075691186302,
+            "max_drawdown_pct": 37.95441549161041
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21091,
+          "raw_1x": {
+            "terminal_equity": 5120.221887592583,
+            "max_drawdown_pct": 51.68556537762622
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21092,
+          "raw_1x": {
+            "terminal_equity": 8883.646255393285,
+            "max_drawdown_pct": 26.282092663325418
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21093,
+          "raw_1x": {
+            "terminal_equity": 7897.39882920438,
+            "max_drawdown_pct": 24.22901083766254
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21094,
+          "raw_1x": {
+            "terminal_equity": 7131.228877461893,
+            "max_drawdown_pct": 36.14233675406467
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21095,
+          "raw_1x": {
+            "terminal_equity": 6546.646194809522,
+            "max_drawdown_pct": 37.59288571035883
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21096,
+          "raw_1x": {
+            "terminal_equity": 6159.656698526883,
+            "max_drawdown_pct": 43.18202972005541
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21097,
+          "raw_1x": {
+            "terminal_equity": 6144.912182309975,
+            "max_drawdown_pct": 39.371035480483116
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21098,
+          "raw_1x": {
+            "terminal_equity": 8014.96245365257,
+            "max_drawdown_pct": 22.61109323097964
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        },
+        {
+          "seed": 21099,
+          "raw_1x": {
+            "terminal_equity": 7654.383193883977,
+            "max_drawdown_pct": 32.23348518436466
+          },
+          "gated": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          },
+          "cash": {
+            "terminal_equity": 10000.0,
+            "max_drawdown_pct": 0.0
+          }
+        }
+      ],
+      "policy_means": {
+        "raw_1x": {
+          "mean_terminal_equity": 6200.903317572354,
+          "mean_max_drawdown_pct": 41.38386558073885
+        },
+        "gated": {
+          "mean_terminal_equity": 10000.0,
+          "mean_max_drawdown_pct": 0.0
+        },
+        "cash": {
+          "mean_terminal_equity": 10000.0,
+          "mean_max_drawdown_pct": 0.0
+        }
+      },
+      "paired_differences": {
+        "gated_minus_raw_1x": {
+          "terminal_equity": {
+            "mean": 3799.0966824276447,
+            "bootstrap_95pct_ci": [
+              3563.147131461709,
+              4030.9864219576916
+            ]
+          },
+          "max_drawdown_percentage_points": {
+            "mean": -41.38386558073885,
+            "bootstrap_95pct_ci": [
+              -43.3738068259527,
+              -39.39264299030305
+            ]
+          }
+        },
+        "gated_minus_cash": {
+          "terminal_equity": {
+            "mean": 0.0,
+            "bootstrap_95pct_ci": [
+              0.0,
+              0.0
+            ]
+          },
+          "max_drawdown_percentage_points": {
+            "mean": 0.0,
+            "bootstrap_95pct_ci": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      }
+    }
+  }
+}
