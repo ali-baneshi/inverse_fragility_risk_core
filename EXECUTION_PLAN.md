@@ -1,7 +1,10 @@
-# Pre-release execution plan
+# Historical pre-release execution record
 
-This is the working checklist for the pre-release engineering audit. Each
-finding is verified against the current implementation before it is changed.
+This preserves the checklist and observations from the earlier pre-release
+engineering audit. It is a historical record, not an active release plan; its
+verification statements refer to that earlier work. The separate synthetic
+research closure is documented in `research/PREREGISTRATION.md` and
+`reports/FINDINGS.md` and does not establish production readiness.
 
 - [x] Phase 0: inspect the repository and record the baseline.
 - [x] Phase 1A: verify leg accounting, asset identity, capital-flow recovery

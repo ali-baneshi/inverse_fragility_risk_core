@@ -16,6 +16,12 @@ See the architecture overview and verification commands in `README.md`. `contrac
 
 Canary entries respect price capacity; completed returns at or below −100% are accepted and positive cumulative returns saturate at the largest finite float. Negative marked sleeve equity persistently halts. A valid `reduce_only` intent bypasses ordinary core gates, but its accounting fill can still fail; an integrity halt blocks evaluation.
 
+`RiskCore.evaluate` relies on the caller's `reduce_only` flag: after syntactic
+validation it approves before checking the clock, sleeve registration, or any
+existing position. It does not verify that the requested order actually reduces
+exposure. The caller and venue adapter must make that determination; a sidecar
+integrity halt can block evaluation before the core is called.
+
 Schema 10 saves positions, marks, reservation cap, recovery-flow accounting and latest sequenced cashflows, closes and capital flows. Version 5 saves positions without cashflow identity history; version 4 omits positions. Versions 1–6 with sleeves require independently reconciled close history, versions 1–7 capital history: each confirmation needs a fresh non-mismatched snapshot, no in-flight orders and separate fault acknowledgement. Positive v1–3 sleeves remain permanently fault-halted because clipped losses cannot be ruled out; zero-equity or insolvent legacy sleeves are rejected. Preserve state and reconcile externally.
 
 **Verified in code:** Aggregated equity, capital-flow scaling and cash/mark values must remain finite; `cumulative_realized_pnl` starts at zero when older state omits it.
@@ -220,6 +226,12 @@ For executable examples, see the independent, fresh-path quickstart in `README.m
 **Modeling assumption:** This illustrative calibration converts trade-return volatility to a daily proxy by square-root-of-time scaling and maps `safe_left_f` to a neutral-stress, one-day, single-position starting notional fraction. Independence and the proxy's equivalence to asset volatility are not established by the data.
 
 **Out of scope / not guaranteed:** `safe_left_f` is not an independent position cap. Non-finite moments or bootstrap equity reject the X-Ray; other arithmetic may still overflow. Horizons, hedge credit, equity, prices, fees and rounding change sizing; bootstrap outcomes do not establish future risk, liquidity or profitability.
+
+The registered offline synthetic comparison and its reproduction instructions
+are in `research/PREREGISTRATION.md` and `reports/FINDINGS.md`; paired outcomes
+are in `reports/synthetic_closure.json`. All three plans blocked deployment, so
+the gated outcomes were cash rather than managed positions. The CPython 3.12.8
+study uses a fresh `--output` path and no downloaded market data.
 
 ---
 

@@ -1,6 +1,11 @@
-# Production readiness execution
+# Historical production readiness assessment
 
-The paper runner is **not production-ready**. No later milestone is complete while an earlier one remains incomplete.
+This is a historical readiness assessment, not an active release plan. The
+paper runner is **not production-ready**; the following work is deferred and is
+outside the completed synthetic research scope. The table preserves its earlier
+statuses and ordering, where no later milestone was complete while an earlier
+one remained incomplete. See `research/PREREGISTRATION.md` and
+`reports/FINDINGS.md` for the separate, narrow research closure.
 
 | Milestone | Status | Remaining work |
 | --- | --- | --- |
@@ -12,7 +17,7 @@ The paper runner is **not production-ready**. No later milestone is complete whi
 
 Runs through 0011: `docs/audit_runs/INDEX.md`; later local runs: ignored `artifacts/`. Earlier findings: `0c137f9:docs/PRODUCTION_READINESS_PLAN.md` and `db037a1:docs/PRODUCTION_READINESS_PLAN.md`. Refer to the audit index for the scope and evidence of any new soak; no paper test establishes live-money readiness.
 
-## Current blockers
+## Recorded blockers
 
 - Latest-only sequenced deduplication does not verify older events, producer changes, pre-upgrade history or external execution-ID mapping. An earlier unsequenced partial-close replay credited $50 twice to a $10,000 sleeve; the current core requires sequenced close identities.
 - The paper broker and core are not atomically persisted; crash recovery and resume are absent. Cleaning can destroy evidence.

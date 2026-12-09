@@ -2,6 +2,19 @@
 
 `inverse_fragility/risk_core.py` does not import this harness. It calls the checked-out, unfrozen `SidecarEngine` in-process, not over HTTP.
 
+## Synthetic research closure
+
+`PREREGISTRATION.md` fixes the separate offline synthetic study;
+`../reports/FINDINGS.md` contains its results and exact reproduction and
+comparison commands, and `../reports/synthetic_closure.json` retains all paired
+paths. With CPython 3.12.8, run `python3 -m research.synthetic_closure --output
+<new-output.json>` to generate a result without fetching data; the command
+refuses to overwrite an existing file. All three registered plans block before
+trading, so their gated outcomes are no-trade cash. This is a simulation result,
+not evidence of a live edge or a loss guarantee. The Path A summary described
+below is historical evidence with missing original inputs, not a reproduction
+of this synthetic study.
+
 ## Reproduce
 
 ```bash

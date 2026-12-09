@@ -74,6 +74,13 @@ and vault sweeps update accounting but do not move assets. Ulysses configuration
 timelocks delay loosening while tightening can apply immediately. See
 `docs/02_ARCHITECTURE_AND_DESIGN_TRADEOFFS.md` for formulas and assumptions.
 
+`RiskCore.evaluate` trusts the caller's `reduce_only` flag. After syntactic
+validation, it approves such an intent before checking the clock, whether the
+sleeve is registered, or whether a position exists or would actually shrink.
+The caller and venue adapter must verify that reduction; the sidecar can also
+block evaluation during an integrity halt. An approval does not guarantee a
+successful accounting fill or execution.
+
 The sidecar requires `Authorization: Bearer` authentication by default, with
 distinct operator token and trader token roles. Prefer environment-provided
 tokens; plain HTTP needs a trusted loopback or authenticated TLS/mTLS proxy.
@@ -82,6 +89,16 @@ chain is unkeyed and unanchored: it cannot authenticate a writer or detect a
 coordinated rollback. Reconciliation and `/acknowledge_fault` are separate
 operator steps. See `SECURITY.md` and the operations guide for recovery,
 fault acknowledgement, schemas and exact configuration defaults.
+
+## Research closure
+
+The registered synthetic study is complete for its narrow offline question:
+`research/PREREGISTRATION.md` fixes the design, `reports/FINDINGS.md` reports
+the result and exact reproduction steps, and `reports/synthetic_closure.json`
+preserves the paired outcomes. All three plans blocked trading, making their
+gated outcomes identical to cash. This does not establish live-market
+performance, safety, or production readiness. Reproduction uses CPython 3.12.8
+and a fresh output path; the findings include a comparison command.
 
 `research/README.md`, `reports/`, `LIVE_AUDIT_REPORT.md` and
 `docs/audit_runs/INDEX.md` distinguish historical observations, including core
