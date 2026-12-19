@@ -5,9 +5,10 @@ import http.client
 import json
 import time
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
-from research.archive import experiment, write
+from research.archive import experiment, verify, write
 from research.fetch_public_data import _Client
 from research.observe import HOUR, collect, spot_symbol, summarize
 
@@ -56,15 +57,46 @@ def evaluate(record: dict, symbol: str, hour: int, offset: int) -> dict:
         return {"reason": "invalid_sample", "detail": str(error)}
 
 
-def coverage(directory: Path, spec: dict) -> dict:
+def schedule(spec: dict) -> range:
     first, hours = spec["first_hour"], spec["hours"]
-    if first % HOUR or not 1 <= hours <= 24 or spec["offsets"] != list(OFFSETS):
+    if (spec.get("study") != STUDY or type(first) is not int or first <= 0 or first % HOUR
+            or type(hours) is not int or not 1 <= hours <= 24 or spec["offsets"] != list(OFFSETS)):
         raise ValueError("invalid schedule")
+    return range(first, first + hours * HOUR, HOUR)
+
+
+def progress(directory: Path) -> dict:
+    spec = json.loads((directory / "specification.json").read_bytes())
+    hours = schedule(spec)
+    if (directory / "status.json").exists():
+        verify(directory)
+        return check_boundaries(directory, spec)
+    if (directory / "failed.json").exists():
+        return {"status": "failed", "failure": json.loads((directory / "failed.json").read_bytes())}
+    current = now_ms()
+    slots = []
+    for hour in hours:
+        for offset in OFFSETS:
+            target = hour + offset
+            if (directory / f"{hour}_{offset}.json").is_file():
+                state = "recorded_unverified"
+            elif current < target:
+                state = "pending"
+            elif current <= target + 15000:
+                state = "due"
+            else:
+                state = "overdue"
+            slots.append({"utc": datetime.fromtimestamp(target / 1000, timezone.utc).isoformat(),
+                          "state": state})
+    return {"status": "incomplete", "slots": slots}
+
+
+def coverage(directory: Path, spec: dict) -> dict:
+    hours = schedule(spec)
     symbol = spot_symbol(json.loads((directory / "metadata.json").read_bytes()))
     pairs = []
     reasons: Counter[str] = Counter()
-    for index in range(hours):
-        hour = first + index * HOUR
+    for hour in hours:
         rows = []
         for offset in OFFSETS:
             record = json.loads((directory / f"{hour}_{offset}.json").read_bytes())
@@ -73,7 +105,7 @@ def coverage(directory: Path, spec: dict) -> dict:
             rows.append(row)
         pairs.append({"hour": hour, "complete": all(row["reason"] == "accepted" for row in rows),
                       "before": rows[0], "after": rows[1]})
-    return {"scheduled": hours, "paired": sum(pair["complete"] for pair in pairs),
+    return {"scheduled": len(hours), "paired": sum(pair["complete"] for pair in pairs),
             "attempts": dict(reasons), "boundaries": pairs}
 
 
@@ -107,7 +139,14 @@ def capture(directory: Path, hours: int) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--hours", type=int, default=2)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--out-dir", type=Path)
+    mode.add_argument("--status", type=Path)
+    parser.add_argument("--hours", type=int)
     args = parser.parse_args()
-    capture(args.out_dir, args.hours)
+    if args.status is not None:
+        if args.hours is not None:
+            parser.error("--hours applies only to --out-dir")
+        print(json.dumps(progress(args.status), indent=2))
+    else:
+        capture(args.out_dir, 2 if args.hours is None else args.hours)

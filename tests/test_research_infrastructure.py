@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from inverse_fragility.risk_core import RiskConfig
 from research.archive import digest, experiment, verify, write
 from research.boundaries import capture as capture_boundaries
+from research.boundaries import OFFSETS, STUDY, progress
 from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
@@ -18,6 +19,22 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_provisional_status_never_accepts_partial_records(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            write(directory / "specification.json", {"study": STUDY, "first_hour": HOUR,
+                                                     "hours": 1, "offsets": list(OFFSETS)})
+            with patch("research.boundaries.now_ms", return_value=HOUR):
+                self.assertEqual([slot["state"] for slot in progress(directory)["slots"]],
+                                 ["overdue", "pending"])
+            write(directory / f"{HOUR}_-30000.json", {})
+            with patch("research.boundaries.now_ms", return_value=HOUR + 30000):
+                result = progress(directory)
+                self.assertEqual(result["status"], "incomplete")
+                self.assertEqual([slot["state"] for slot in result["slots"]], ["recorded_unverified", "due"])
+            write(directory / "failed.json", {"status": "failed"})
+            self.assertEqual(progress(directory)["status"], "failed")
+
     def test_scheduled_failures_remain_in_denominator(self):
         metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
                     "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
@@ -33,6 +50,10 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(result["scheduled"], 1)
             self.assertEqual(result["paired"], 0)
             self.assertEqual(result["attempts"], {"request_failed": 1, "missed_slot": 1})
+            self.assertEqual(progress(directory), result)
+            (directory / "coverage.json").unlink()
+            with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                progress(directory)
 
     def test_boundary_requires_visible_settlement(self):
         from research.boundaries import evaluate
