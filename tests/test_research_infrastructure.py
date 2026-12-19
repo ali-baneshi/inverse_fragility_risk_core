@@ -7,6 +7,7 @@ from inverse_fragility.risk_core import RiskConfig
 from research.archive import digest, experiment, verify, write
 from research.boundaries import capture as capture_boundaries
 from research.boundaries import OFFSETS, STUDY, progress
+from research.boundary_depth import analyze, round_trip
 from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
@@ -19,6 +20,35 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_paired_depth_requires_full_matched_quantity(self):
+        book = {"response": {"levels": [
+            [{"px": "99", "sz": "1"}],
+            [{"px": "101", "sz": "0.5"}, {"px": "103", "sz": "0.5"}],
+        ]}}
+        sample = {"spot": book, "perp": book}
+        filled = round_trip(sample, sample, 1)
+        self.assertEqual(filled["legs"]["spot_buy"]["vwap"], 102)
+        self.assertEqual(filled["gross_quote"], -6)
+        self.assertAlmostEqual(filled["break_even_credit_quote"], 6.201)
+        partial = round_trip(sample, sample, 1.01)
+        self.assertEqual(len(partial["insufficient_depth"]), 4)
+        self.assertNotIn("gross_quote", partial)
+
+    def test_depth_excludes_quotes_before_delayed_event(self):
+        with TemporaryDirectory() as root, patch("research.boundary_depth.progress",
+                return_value={"status": "verified boundary records", "scheduled": 1, "paired": 1}):
+            directory = Path(root)
+            write(directory / "status.json", {})
+            before = {"spot": {"time": HOUR - 50}, "perp": {"time": HOUR - 10}}
+            after = {"spot": {"time": HOUR + 5}, "perp": {"time": HOUR + 15},
+                     "settlement_time": HOUR + 10, "settled_rate": 0.001}
+            write(directory / "coverage.json", {"boundaries": [{
+                "hour": HOUR, "complete": True,
+                "before": {"reason": "accepted", "observation": before},
+                "after": {"reason": "accepted", "observation": after},
+            }]})
+            self.assertEqual(analyze(directory)["bracketed"], 0)
+
     def test_provisional_status_never_accepts_partial_records(self):
         with TemporaryDirectory() as root:
             directory = Path(root)
