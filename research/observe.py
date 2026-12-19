@@ -100,18 +100,25 @@ def check_observations(directory: Path, spec: dict) -> dict:
             "max_skew_ms": max(row["skew_ms"] for row in rows)}
 
 
-def capture(directory: Path, count: int, interval: float) -> None:
-    if not 1 <= count <= 1000 or not 1 <= interval <= 3600:
-        raise ValueError("expected 1–1000 observations and 1–3600 seconds between samples")
-    spec = {"study": STUDY, "count": count, "interval": interval}
-    client = _Client(retries=0)
-
+def collect(client: _Client, symbol: str) -> dict:
     def request(query: dict) -> dict:
         sent = time.time_ns() // 1000000
         if query["type"] == "fundingHistory":
             query.update(startTime=sent - 2 * HOUR, endTime=sent)
         response = client.post(query)
         return {"sent": sent, "received": time.time_ns() // 1000000, "response": response}
+
+    return {"spot": request({"type": "l2Book", "coin": symbol}),
+            "perp": request({"type": "l2Book", "coin": "BTC"}),
+            "context": request({"type": "metaAndAssetCtxs"}),
+            "funding": request({"type": "fundingHistory", "coin": "BTC"})}
+
+
+def capture(directory: Path, count: int, interval: float) -> None:
+    if not 1 <= count <= 1000 or not 1 <= interval <= 3600:
+        raise ValueError("expected 1–1000 observations and 1–3600 seconds between samples")
+    spec = {"study": STUDY, "count": count, "interval": interval}
+    client = _Client(retries=0)
 
     with experiment(directory, spec):
         try:
@@ -122,10 +129,7 @@ def capture(directory: Path, count: int, interval: float) -> None:
             for index in range(count):
                 if index:
                     time.sleep(interval)
-                sample = {"spot": request({"type": "l2Book", "coin": symbol}),
-                          "perp": request({"type": "l2Book", "coin": "BTC"}),
-                          "context": request({"type": "metaAndAssetCtxs"}),
-                          "funding": request({"type": "fundingHistory", "coin": "BTC"})}
+                sample = collect(client, symbol)
                 write(directory / f"sample-{index:05d}.json", sample)
                 rows.append(summarize(sample, symbol))
             write(directory / "observations.json", rows)

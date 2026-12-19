@@ -1,9 +1,12 @@
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from inverse_fragility.risk_core import RiskConfig
 from research.archive import digest, experiment, verify, write
+from research.boundaries import capture as capture_boundaries
+from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
@@ -15,6 +18,34 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_scheduled_failures_remain_in_denominator(self):
+        metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
+                    "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
+        attempts = [{"started": HOUR - 30000, "error": "TimeoutError"},
+                    {"started": HOUR + 40000, "error": "missed_slot"}]
+        with TemporaryDirectory() as root, patch("research.boundaries._Client") as client, \
+                patch("research.boundaries.now_ms", return_value=1000), \
+                patch("research.boundaries.attempt", side_effect=attempts):
+            client.return_value.post.return_value = metadata
+            directory = Path(root) / "boundary"
+            capture_boundaries(directory, 1)
+            result = check(directory)
+            self.assertEqual(result["scheduled"], 1)
+            self.assertEqual(result["paired"], 0)
+            self.assertEqual(result["attempts"], {"request_failed": 1, "missed_slot": 1})
+
+    def test_boundary_requires_visible_settlement(self):
+        from research.boundaries import evaluate
+
+        sample = {"spot": {"sent": HOUR + 30000}}
+        record = {"started": HOUR + 30000, "sample": sample}
+        row = {"spot": {"time": HOUR + 29000}, "perp": {"time": HOUR + 29500},
+               "settlement_time": 15}
+        with patch("research.boundaries.summarize", return_value=row):
+            self.assertEqual(evaluate(record, "@2", HOUR, 30000)["reason"], "settlement_not_visible")
+            row["settlement_time"] = HOUR + 15
+            self.assertEqual(evaluate(record, "@2", HOUR, 30000)["reason"], "accepted")
+
     def test_settlement_coverage_keeps_every_expected_hour(self):
         def candle(symbol, offset, active=1):
             start = HOUR + offset * MINUTE

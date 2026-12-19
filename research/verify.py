@@ -8,6 +8,7 @@ from pathlib import Path
 
 from research.active import POLICIES, ExperimentSpec, analyze, stream
 from research.archive import verify
+from research.boundaries import STUDY as BOUNDARY_STUDY, check_boundaries
 from research.historical_verify import check_history
 from research.observe import STUDY, check_observations
 from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
@@ -16,6 +17,8 @@ from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
 def check(directory: Path) -> dict:
     verify(directory)
     specification = json.loads((directory / "specification.json").read_bytes())
+    if specification.get("study") == BOUNDARY_STUDY:
+        return check_boundaries(directory, specification)
     if specification.get("study") == SETTLEMENT_STUDY:
         return check_settlements(directory, specification)
     if specification.get("study") == STUDY:
