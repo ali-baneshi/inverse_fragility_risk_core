@@ -7,12 +7,41 @@ from research.archive import digest, experiment, verify, write
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
+from research.observe import spot_symbol, summarize
 from research.economics import allocation, events
 from research.strategy_research import START_EQUITY, DailyBar, Trade, _run_single
 from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_observation_identity_time_and_settlement(self):
+        metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
+                    "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
+        self.assertEqual(spot_symbol(metadata), "@2")
+
+        def record(response):
+            return {"sent": 9000000, "received": 9000000, "response": response}
+
+        levels = [[{"px": "99", "sz": "2"}], [{"px": "101", "sz": "3"}]]
+        payment = {"time": 8999000, "coin": "BTC", "fundingRate": "-0.001"}
+        sample = {
+            "spot": record({"coin": "@2", "time": 8999900, "levels": levels}),
+            "perp": record({"coin": "BTC", "time": 8999999, "levels": levels}),
+            "context": record([{"universe": [{"name": "BTC"}]}, [{"markPx": 100, "funding": 0.002}]]),
+            "funding": record([payment]),
+        }
+        result = summarize(sample, "@2")
+        self.assertEqual(result["skew_ms"], 99)
+        self.assertLess(result["entry_basis_bps"], 0)
+        self.assertEqual(result["settled_rate"], -0.001)
+        self.assertEqual(result["indicative_rate"], 0.002)
+        with self.assertRaisesRegex(ValueError, "funding history"):
+            summarize(dict(sample, funding=record([payment, payment])), "@2")
+        for stamp in (9000001, 8997000, 8994000):
+            sample["spot"]["response"]["time"] = stamp
+            with self.assertRaises(ValueError):
+                summarize(sample, "@2")
+
     def test_carry_open_exit_excludes_exit_day_funding_and_high(self):
         bars = [DailyBar("d0", 100, 102, 100, 102, 10, 0.01),
                 DailyBar("d1", 103, 150, 100, 110, 10, None)]

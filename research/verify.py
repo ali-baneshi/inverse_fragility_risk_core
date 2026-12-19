@@ -9,11 +9,14 @@ from pathlib import Path
 from research.active import POLICIES, ExperimentSpec, analyze, stream
 from research.archive import verify
 from research.historical_verify import check_history
+from research.observe import STUDY, check_observations
 
 
 def check(directory: Path) -> dict:
     verify(directory)
     specification = json.loads((directory / "specification.json").read_bytes())
+    if specification.get("study") == STUDY:
+        return check_observations(directory, specification)
     if specification.get("study") == "expanding_v2":
         return check_history(directory, specification)
     if "spec" not in specification:
