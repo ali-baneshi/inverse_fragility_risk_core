@@ -1105,30 +1105,36 @@ def _run_single(
 ) -> Dict[str, Any]:
     """Replay one sleeve alone on its own OOS window with a fresh engine."""
     engine, audit_path = _fresh_engine(results_dir, name, config)
-    sid = f"{kind}_sleeve"
-    start_ts = 1_700_000_000.0
-    engine.handle("/register_sleeve", {"strategy_id": sid, "equity": START_EQUITY}, now=start_ts - 2000.0)
-    if start_in_canary:
+    with engine:
+        sid = f"{kind}_sleeve"
+        start_ts = 1_700_000_000.0
+        code, payload = engine.handle("/register_sleeve", {"strategy_id": sid, "equity": START_EQUITY}, now=start_ts - 2000.0)
+        if code != 200:
+            raise RuntimeError(f"replay initialization rejected: {payload}")
+        if start_in_canary:
+            code, payload = engine.handle(
+                "/start_canary", {"strategy_id": sid}, now=start_ts - 2000.0
+            )
+            if code != 200:
+                raise RuntimeError(f"start_canary rejected: {payload}")
         code, payload = engine.handle(
-            "/start_canary", {"strategy_id": sid}, now=start_ts - 2000.0
+            "/seed_returns", {"asset": "BTC", "returns": list(is_returns)}, now=start_ts - 1500.0
         )
         if code != 200:
-            raise RuntimeError(f"start_canary rejected: {payload}")
-    engine.handle(
-        "/seed_returns", {"asset": "BTC", "returns": list(is_returns)}, now=start_ts - 1500.0
-    )
-    books = {sid: _Book(sid, START_EQUITY)}
-    timeline_days = [bar.day for bar in bars]
-    timeline, same_day_skipped = _plans_on_timeline(trades, timeline_days, kind)
-    plans = {sid: timeline}
-    replay_info = _replay(
-        engine, bars, "BTC", books, plans, cost, start_ts, prior_returns,
-        sweep_every, history_bars, seeded=True,
-    )
-    report = analyze_audit_log(audit_path)
-    raw = _raw_metrics(trades, START_EQUITY, bars, kind, cost)
-    protected = _book_metrics(books[sid], START_EQUITY)
-    engine.close()
+            raise RuntimeError(f"replay initialization rejected: {payload}")
+        books = {sid: _Book(sid, START_EQUITY)}
+        timeline_days = [bar.day for bar in bars]
+        timeline, same_day_skipped = _plans_on_timeline(trades, timeline_days, kind)
+        plans = {sid: timeline}
+        replay_info = _replay(
+            engine, bars, "BTC", books, plans, cost, start_ts, prior_returns,
+            sweep_every, history_bars, seeded=True,
+        )
+        report = analyze_audit_log(audit_path)
+        raw = _raw_metrics(trades, START_EQUITY, bars, kind, cost)
+        protected = _book_metrics(books[sid], START_EQUITY)
+        if not report.chain_valid or any(book.position is not None for book in books.values()):
+            raise RuntimeError("invalid audit chain or unresolved replay exposure")
     return {
         "window_start": bars[0].day if bars else None,
         "window_end": bars[-1].day if bars else None,
@@ -1168,42 +1174,50 @@ def _run_dual(
     as a diagnostic under the same global config.
     """
     engine, audit_path = _fresh_engine(results_dir, name, dual_config)
-    trend_sid = "trend_convex"
-    carry_sid = "carry_concave"
-    start_ts = 1_700_000_000.0
-    engine.handle("/register_sleeve", {"strategy_id": trend_sid, "equity": START_EQUITY}, now=start_ts - 3000.0)
-    engine.handle("/register_sleeve", {"strategy_id": carry_sid, "equity": START_EQUITY}, now=start_ts - 2990.0)
-    if trend_canary:
-        code, payload = engine.handle("/start_canary", {"strategy_id": trend_sid}, now=start_ts - 2901.0)
+    with engine:
+        trend_sid = "trend_convex"
+        carry_sid = "carry_concave"
+        start_ts = 1_700_000_000.0
+        code, payload = engine.handle("/register_sleeve", {"strategy_id": trend_sid, "equity": START_EQUITY}, now=start_ts - 3000.0)
         if code != 200:
-            raise RuntimeError(f"trend start_canary rejected: {payload}")
-    if carry_start_in_canary:
+            raise RuntimeError(f"replay initialization rejected: {payload}")
+        code, payload = engine.handle("/register_sleeve", {"strategy_id": carry_sid, "equity": START_EQUITY}, now=start_ts - 2990.0)
+        if code != 200:
+            raise RuntimeError(f"replay initialization rejected: {payload}")
+        if trend_canary:
+            code, payload = engine.handle("/start_canary", {"strategy_id": trend_sid}, now=start_ts - 2901.0)
+            if code != 200:
+                raise RuntimeError(f"trend start_canary rejected: {payload}")
+        if carry_start_in_canary:
+            code, payload = engine.handle(
+                "/start_canary", {"strategy_id": carry_sid}, now=start_ts - 2900.0
+            )
+            if code != 200:
+                raise RuntimeError(f"start_canary rejected: {payload}")
         code, payload = engine.handle(
-            "/start_canary", {"strategy_id": carry_sid}, now=start_ts - 2900.0
+            "/seed_returns", {"asset": "BTC", "returns": list(carry_is_returns)}, now=start_ts - 2500.0
         )
         if code != 200:
-            raise RuntimeError(f"start_canary rejected: {payload}")
-    engine.handle(
-        "/seed_returns", {"asset": "BTC", "returns": list(carry_is_returns)}, now=start_ts - 2500.0
-    )
-    books = {
-        trend_sid: _Book(trend_sid, START_EQUITY),
-        carry_sid: _Book(carry_sid, START_EQUITY),
-    }
-    timeline_days = [bar.day for bar in carry_bars]
-    trend_timeline, trend_skipped = _plans_on_timeline(
-        trend_trades_oos, timeline_days, "trend"
-    )
-    carry_timeline, carry_skipped = _plans_on_timeline(
-        carry_trades_oos, timeline_days, "carry"
-    )
-    plans = {trend_sid: trend_timeline, carry_sid: carry_timeline}
-    replay_info = _replay(
-        engine, carry_bars, "BTC", books, plans, cost, start_ts, prior_returns,
-        sweep_every=sweep_every, history=history_bars, seeded=True,
-    )
-    report = analyze_audit_log(audit_path)
-    engine.close()
+            raise RuntimeError(f"replay initialization rejected: {payload}")
+        books = {
+            trend_sid: _Book(trend_sid, START_EQUITY),
+            carry_sid: _Book(carry_sid, START_EQUITY),
+        }
+        timeline_days = [bar.day for bar in carry_bars]
+        trend_timeline, trend_skipped = _plans_on_timeline(
+            trend_trades_oos, timeline_days, "trend"
+        )
+        carry_timeline, carry_skipped = _plans_on_timeline(
+            carry_trades_oos, timeline_days, "carry"
+        )
+        plans = {trend_sid: trend_timeline, carry_sid: carry_timeline}
+        replay_info = _replay(
+            engine, carry_bars, "BTC", books, plans, cost, start_ts, prior_returns,
+            sweep_every=sweep_every, history=history_bars, seeded=True,
+        )
+        report = analyze_audit_log(audit_path)
+        if not report.chain_valid or any(book.position is not None for book in books.values()):
+            raise RuntimeError("invalid audit chain or unresolved replay exposure")
     return {
         "window_start": carry_bars[0].day if carry_bars else None,
         "window_end": carry_bars[-1].day if carry_bars else None,

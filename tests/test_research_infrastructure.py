@@ -1,0 +1,54 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from inverse_fragility.risk_core import RiskConfig
+from research.archive import experiment, verify, write
+from research.economics import allocation, events
+from research.strategy_research import START_EQUITY, DailyBar, Trade, _run_single
+
+
+class ResearchInfrastructure(unittest.TestCase):
+    def test_daily_dip_and_final_close(self):
+        bars = [DailyBar("d0", 100, 100, 80, 80, 10, 0),
+                DailyBar("d1", 80, 100, 80, 100, 10, 0),
+                DailyBar("d2", 100, 100, 100, 100, 10, 0)]
+        for end in (0, 2):
+            with self.subTest(end=end), TemporaryDirectory() as directory:
+                trade = Trade(0, end, "d0", bars[end].day, 0, end == 0)
+                result = _run_single(Path(directory), "dip", bars[:end + 1], [trade], "trend",
+                                     0, [0.01] * 30, [0.01, -0.2, 0.25][:end + 1],
+                                     RiskConfig(max_s_struct=1.0, min_s_price=4.0))
+                for policy in ("raw", "protected"):
+                    metrics = result[policy]
+                    self.assertEqual(metrics["trades"], 1)
+                    self.assertEqual(metrics["equity_curve"], [START_EQUITY * 0.8] + [START_EQUITY] * end)
+                    self.assertAlmostEqual(metrics["max_drawdown"], 0.2)
+
+    def test_global_order_and_shared_capacity(self):
+        plans = {"alpha": {0: [{"action": "enter", "kind": "trend"},
+                               {"action": "exit", "kind": "trend", "exit_at_close": True}]},
+                 "omega": {0: [{"action": "exit", "kind": "carry"}]}}
+        self.assertEqual([item.phase for item in events(plans, 0)], [0, 1, 2])
+        self.assertEqual(events(plans, 0), events(dict(reversed(plans.items())), 0))
+        kinds = {"alpha": "trend", "omega": "carry"}
+        for names in (kinds, reversed(kinds)):
+            requests = dict.fromkeys(names, 100)
+            self.assertEqual(allocation(requests, 100, 0.01, 1, kinds), dict.fromkeys(kinds, 49.26))
+
+    def test_archive_exclusive_failure_and_tampering(self):
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "trial"
+            with experiment(target, {}):
+                write(target / "result.json", {"answer": 42})
+            verify(target)
+            with self.assertRaises(FileExistsError), experiment(target, {}):
+                self.fail("reused evidence")
+            (target / "result.json").unlink()
+            with self.assertRaises(ValueError):
+                verify(target)
+            failed = target.parent / "aborted"
+            with self.assertRaises(InterruptedError), experiment(failed, {}):
+                raise InterruptedError()
+            self.assertTrue((failed / "failed.json").is_file())
+            self.assertFalse((failed / "status.json").exists())
