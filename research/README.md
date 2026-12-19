@@ -92,6 +92,18 @@ funding was never settled. Inspect both the paired count and the per-attempt
 reasons in `coverage.json`; successful verification can mean zero valid pairs.
 An interrupted process without `status.json` is not a completed experiment.
 
+From another terminal, inspect without starting a second collector:
+
+```bash
+python3 -m research.boundaries --status research_store/live-pairs
+```
+
+The UTC schedule distinguishes pending slots, due slots and missing files
+more than 15 seconds overdue. A slow request may still finish after that
+threshold. A recorded file is provisional until the archive is complete.
+The status command verifies completed archives and reconstructs the paired
+count; it does not infer process health from file presence.
+
 ## Historical settlement coverage
 
 ```bash
