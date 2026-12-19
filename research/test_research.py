@@ -60,14 +60,14 @@ def _write_fixture(data_dir: Path, seed: int = 7) -> None:
     for coin, offset in (("BTC", 0), ("ETH", 1), ("SOL", 2)):
         bars = _synth_bars(seed + offset)
         candles = [
-            {"t": ms, "T": ms + DAY_MS - 1, "i": "1d",
+            {"s": coin, "t": ms, "T": ms + DAY_MS - 1, "i": "1d",
              "o": o, "h": h, "l": l, "c": c, "v": v, "n": int(v)}
             for (ms, o, h, l, c, v, _hourly) in bars
         ]
         funding = []
         for (ms, _o, _h, _l, _c, _v, hourly) in bars:
             for hour in range(24):
-                funding.append({"time": ms + hour * HOUR_MS, "fundingRate": hourly})
+                funding.append({"coin": coin, "time": ms + hour * HOUR_MS, "fundingRate": hourly})
         (data_dir / f"candles_{coin}_1d.json").write_text(json.dumps(candles), encoding="utf-8")
         (data_dir / f"funding_{coin}.json").write_text(json.dumps(funding), encoding="utf-8")
     datasets = {}
@@ -444,7 +444,7 @@ def test_stage4_plan_ignores_out_of_sample_returns() -> None:
                 with patch.object(
                     research, "load_study_window", return_value=(perturbed(), meta)
                 ):
-                    shifted = research.run(Path(out_tmp))
+                    shifted = research.run(Path(out_tmp) / "shifted")
     finally:
         research.DATA_DIR = original
 

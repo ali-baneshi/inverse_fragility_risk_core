@@ -1,11 +1,6 @@
 """Fetch a reproducible snapshot of real Hyperliquid public historical data.
 
-Read-only, unauthenticated, standard library only.  The snapshot is written to
-``research/data/`` with a SHA-256 manifest so every later experiment runs
-offline against byte-identical inputs.
-
-    python3 research/fetch_public_data.py            # fetch + write snapshot
-    python3 research/fetch_public_data.py --verify   # re-check manifest only
+Use python -m research.fetch_public_data to publish an immutable snapshot.
 """
 
 from __future__ import annotations
@@ -21,6 +16,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from inverse_fragility.json_utils import reject_duplicate_keys, reject_nonfinite_constant
+from research.archive import STORE, canonical, digest
 
 INFO_HOST = "api.hyperliquid.xyz"
 INFO_PATH = "/info"
@@ -161,12 +159,14 @@ def fetch_funding(coin: str, start_ms: int, end_ms: int) -> List[Dict[str, Any]]
         cursor = last_time + 1
     records.sort(key=lambda item: int(item["time"]))
     deduped: List[Dict[str, Any]] = []
-    seen = set()
+    seen: dict[int, dict[str, Any]] = {}
     for item in records:
         stamp = int(item["time"])
         if stamp in seen:
+            if item != seen[stamp]:
+                raise ValueError(f"{coin}: conflicting funding timestamp {stamp}")
             continue
-        seen.add(stamp)
+        seen[stamp] = item
         deduped.append(item)
     return deduped
 
@@ -202,6 +202,12 @@ def validate_candles(coin: str, candles: List[Dict[str, Any]]) -> Dict[str, Any]
     for candle in candles:
         open_ms = int(candle["t"])
         close_ms = int(candle["T"])
+        if candle.get("s") != coin or candle.get("i") != "1d":
+            raise ValueError(f"{coin}: wrong candle asset or interval")
+        if open_ms % DAY_MS or close_ms != open_ms + DAY_MS - 1:
+            raise ValueError(f"{coin}: invalid UTC candle duration")
+        if previous and open_ms - previous != DAY_MS:
+            raise ValueError(f"{coin}: missing or duplicate UTC day")
         if open_ms <= previous:
             raise ValueError(f"{coin}: candle timestamps are not strictly increasing")
         if close_ms <= open_ms:
@@ -217,8 +223,6 @@ def validate_candles(coin: str, candles: List[Dict[str, Any]]) -> Dict[str, Any]
         volume = float(candle.get("v", 0.0))
         if not math.isfinite(volume) or volume < 0.0:
             raise ValueError(f"{coin}: invalid candle volume")
-        if previous and open_ms - previous > DAY_MS * 1.5:
-            gaps += 1
         previous = open_ms
     zero_volume = sum(1 for candle in candles if float(candle.get("v", 0.0)) <= 0.0)
     return {
@@ -241,6 +245,8 @@ def validate_funding(coin: str, records: List[Dict[str, Any]]) -> Dict[str, Any]
     hours_by_day: Dict[str, set[int]] = {}
     for item in records:
         stamp = int(item["time"])
+        if item.get("coin", coin) != coin:
+            raise ValueError(f"{coin}: wrong funding asset")
         if stamp <= previous:
             raise ValueError(f"{coin}: funding timestamps are not strictly increasing")
         rate = float(item["fundingRate"])
@@ -266,8 +272,7 @@ def validate_funding(coin: str, records: List[Dict[str, Any]]) -> Dict[str, Any]
     }
 
 
-def fetch_snapshot() -> Dict[str, Any]:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+def _stage(directory: Path) -> Dict[str, Any]:
     fetched_at = datetime.now(timezone.utc).isoformat()
     datasets: Dict[str, Any] = {}
     integrity: Dict[str, Any] = {}
@@ -277,7 +282,7 @@ def fetch_snapshot() -> Dict[str, Any]:
     for coin in COINS:
         candles = fetch_daily_candles(coin)
         integrity[f"candles_{coin}"] = validate_candles(coin, candles)
-        path = DATA_DIR / f"candles_{coin}_1d.json"
+        path = directory / f"candles_{coin}_1d.json"
         _write_json(path, candles)
         datasets[path.name] = {
             "kind": "daily_candles",
@@ -289,7 +294,7 @@ def fetch_snapshot() -> Dict[str, Any]:
 
         funding = fetch_funding(coin, funding_start, funding_end)
         integrity[f"funding_{coin}"] = validate_funding(coin, funding)
-        path = DATA_DIR / f"funding_{coin}.json"
+        path = directory / f"funding_{coin}.json"
         _write_json(path, funding)
         datasets[path.name] = {
             "kind": "funding_history",
@@ -321,51 +326,73 @@ def fetch_snapshot() -> Dict[str, Any]:
             ),
         },
     }
-    _write_json(DATA_DIR / "manifest.json", manifest)
+    manifest["dataset_id"] = identity(datasets)
+    _write_json(directory / "manifest.json", manifest)
     return manifest
 
 
-def verify_snapshot(data_dir: Optional[Path] = None) -> Dict[str, Any]:
-    data_dir = DATA_DIR if data_dir is None else data_dir
-    manifest = json.loads((data_dir / "manifest.json").read_text(encoding="utf-8"))
+def identity(datasets: dict[str, Any]) -> str:
+    return digest(canonical({name: meta["sha256"] for name, meta in datasets.items()}))
+
+
+def fetch_snapshot(store: Path | None = None) -> Dict[str, Any]:
+    root = STORE / "datasets" if store is None else store
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".incoming-", dir=root) as temporary:
+        staging = Path(temporary) / "snapshot"
+        staging.mkdir()
+        manifest = _stage(staging)
+        read_snapshot(staging)
+        destination = root / manifest["dataset_id"]
+        if destination.exists():
+            raise FileExistsError(destination)
+        staging.rename(destination)
+    return manifest
+
+
+def _decode(payload: bytes) -> Any:
+    return json.loads(payload, object_pairs_hook=reject_duplicate_keys, parse_constant=reject_nonfinite_constant)
+
+
+def read_snapshot(directory: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    manifest = _decode((directory / "manifest.json").read_bytes())
     expected = {name for coin in COINS for name in (f"candles_{coin}_1d.json", f"funding_{coin}.json")}
     if not isinstance(manifest.get("datasets"), dict) or set(manifest["datasets"]) != expected:
         raise ValueError("manifest must list all expected candle and funding datasets")
+    dataset_id = identity(manifest["datasets"])
+    if manifest.get("dataset_id", dataset_id) != dataset_id:
+        raise ValueError("snapshot identity mismatch")
+    if len(directory.name) == 64 and directory.name != dataset_id:
+        raise ValueError("snapshot directory mismatch")
+    manifest["dataset_id"] = dataset_id
+    tables = {}
     for name, meta in manifest["datasets"].items():
-        path = data_dir / name
-        if not path.exists():
-            raise ValueError(f"missing dataset file: {name}")
-        if _sha256(path) != meta["sha256"]:
+        payload = (directory / name).read_bytes()
+        if digest(payload) != meta["sha256"]:
             raise ValueError(f"dataset hash mismatch: {name}")
-    return manifest
+        tables[name] = _decode(payload)
+    for coin in COINS:
+        validate_candles(coin, tables[f"candles_{coin}_1d.json"])
+        funding = tables[f"funding_{coin}.json"]
+        if any(item.get("coin") != coin for item in funding):
+            raise ValueError(f"{coin}: missing or mismatched funding identity")
+        validate_funding(coin, funding)
+    return manifest, tables
 
 
-def clean_data_dir() -> int:
-    """Remove raw dataset JSONs so every fresh fetch starts clean."""
-    removed = 0
-    if DATA_DIR.exists():
-        for path in sorted(DATA_DIR.glob("*.json")):
-            path.unlink()
-            removed += 1
-    return removed
+def verify_snapshot(data_dir: Optional[Path] = None) -> Dict[str, Any]:
+    return read_snapshot(DATA_DIR if data_dir is None else data_dir)[0]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", action="store_true", help="only re-check the manifest")
-    parser.add_argument("--clean", action="store_true", help="purge raw data before fetching")
+    parser.add_argument("--verify", type=Path, metavar="SNAPSHOT")
+    parser.add_argument("--store", type=Path, default=STORE / "datasets")
     args = parser.parse_args()
     if args.verify:
-        manifest = verify_snapshot()
-        print(json.dumps(manifest["funding_window"], indent=2))
-        print("manifest verified")
-        return
-    if args.clean:
-        removed = clean_data_dir()
-        print(f"[clean] removed {removed} raw dataset file(s)", flush=True)
-    manifest = fetch_snapshot()
-    print(json.dumps(manifest["funding_window"], indent=2))
-    print(f"wrote {len(manifest['datasets'])} datasets to {DATA_DIR}")
+        print(verify_snapshot(args.verify)["dataset_id"])
+    else:
+        print(args.store / fetch_snapshot(args.store)["dataset_id"])
 
 
 if __name__ == "__main__":

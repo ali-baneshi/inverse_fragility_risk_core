@@ -33,11 +33,13 @@ if str(ROOT) not in sys.path:
 from inverse_fragility.forensics import analyze_audit_log
 from inverse_fragility.file_ownership import acquire_file_ownership
 from inverse_fragility.json_utils import json_safe as _json_safe
-from examples.pipeline_demo import derive_deployment_plan
-from inverse_fragility.risk_core import Position, RiskConfig
+from inverse_fragility.deployment import derive_deployment_plan
+from inverse_fragility.risk_core import Position, RiskConfig, TradeIntent, RiskCore
+from research.economics import ExecutionModel, ReferenceLedger, Schedule, allocation, events, wealth_metrics
 from inverse_fragility.sidecar import SidecarEngine
 from inverse_fragility.xray import run_xray
-from research.fetch_public_data import DAY_MS, HOUR_MS, validate_funding, verify_snapshot
+from research.fetch_public_data import DAY_MS, HOUR_MS, validate_funding, read_snapshot
+from research.archive import experiment, write
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -94,9 +96,11 @@ def _utc_day(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000.0, timezone.utc).strftime("%Y-%m-%d")
 
 
-def load_asset(coin: str) -> List[DailyBar]:
-    candles = json.loads((DATA_DIR / f"candles_{coin}_1d.json").read_text(encoding="utf-8"))
-    funding = json.loads((DATA_DIR / f"funding_{coin}.json").read_text(encoding="utf-8"))
+def load_asset(coin: str, tables: dict[str, Any] | None = None) -> List[DailyBar]:
+    def table(name: str) -> Any:
+        return tables[name] if tables is not None else json.loads((DATA_DIR / name).read_bytes())
+    candles = table(f"candles_{coin}_1d.json")
+    funding = table(f"funding_{coin}.json")
     validate_funding(coin, funding)
     sums: Dict[str, float] = {}
     hours_by_day: Dict[str, set[int]] = {}
@@ -123,14 +127,16 @@ def load_asset(coin: str) -> List[DailyBar]:
     return bars
 
 
-def load_study_window() -> Tuple[Dict[str, List[DailyBar]], Dict[str, Any]]:
-    verify_snapshot(DATA_DIR)
-    assets = {coin: load_asset(coin) for coin in COINS}
+def load_study_window(directory: Path | None = None) -> Tuple[Dict[str, List[DailyBar]], Dict[str, Any]]:
+    manifest, tables = read_snapshot(directory or DATA_DIR)
+    assets = {coin: load_asset(coin, tables) for coin in COINS}
     start = max(assets[c][0].day for c in COINS)
     end = min(assets[c][-1].day for c in COINS)
     windowed = {
         coin: [bar for bar in bars if start <= bar.day <= end] for coin, bars in assets.items()
     }
+    if not windowed["BTC"] or len({tuple(bar.day for bar in bars) for bars in windowed.values()}) != 1:
+        raise ValueError("no aligned common candle window")
     complete = {
         coin: sum(1 for bar in bars if bar.funding is not None) for coin, bars in windowed.items()
     }
@@ -138,6 +144,8 @@ def load_study_window() -> Tuple[Dict[str, List[DailyBar]], Dict[str, Any]]:
         coin: sum(1 for bar in bars if bar.volume <= 0.0) for coin, bars in windowed.items()
     }
     meta = {
+        "dataset_id": manifest["dataset_id"],
+        "datasets": manifest["datasets"],
         "window_start": start,
         "window_end": end,
         "days": len(windowed["BTC"]),
@@ -153,8 +161,8 @@ def load_study_window() -> Tuple[Dict[str, List[DailyBar]], Dict[str, Any]]:
     return windowed, meta
 
 
-def split(bars: Sequence[DailyBar]) -> Tuple[List[DailyBar], List[DailyBar]]:
-    index = int(len(bars) * IS_FRACTION)
+def split(bars: Sequence[DailyBar], cutoff: str | None = None) -> Tuple[List[DailyBar], List[DailyBar]]:
+    index = int(len(bars) * IS_FRACTION) if cutoff is None else sum(bar.day < cutoff for bar in bars)
     return list(bars[:index]), list(bars[index:])
 
 
@@ -312,17 +320,17 @@ def carry_trades(
         window = [bar.funding for bar in bars[i - 6 : i + 1]]
         if entry_idx is None:
             if all(value is not None for value in window):
-                if statistics.fmean(window) * 365.0 > entry_ann:
+                if statistics.fmean(value for value in window if value is not None) * 365.0 > entry_ann:
                     entry_idx = i + 1
                     funding_sum = 0.0
             continue
         # A completed day with unknown settlement cannot support a return.
-        if bars[i].funding is None:
+        if (rate := bars[i].funding) is None:
             raise ValueError(f"incomplete funding while carry exposed on {bars[i].day}")
-        funding_sum += bars[i].funding
+        funding_sum += rate
         exit_window = [bar.funding for bar in bars[i - 2 : i + 1]]
         if all(value is not None for value in exit_window) and (
-            statistics.fmean(exit_window) * 365.0 < exit_ann
+            statistics.fmean(value for value in exit_window if value is not None) * 365.0 < exit_ann
         ):
             exit_idx = i + 1
         else:
@@ -335,9 +343,9 @@ def carry_trades(
         funding_sum = 0.0
     if entry_idx is not None:
         exit_idx = len(bars) - 1
-        if bars[exit_idx].funding is None:
+        if (rate := bars[exit_idx].funding) is None:
             raise ValueError(f"incomplete funding while carry exposed on {bars[exit_idx].day}")
-        funding_sum += bars[exit_idx].funding
+        funding_sum += rate
         ret = funding_sum - 4.0 * cost_per_leg_side - basis_shock
         trades.append(
             Trade(entry_idx, exit_idx, bars[entry_idx].day, bars[exit_idx].day, ret, True)
@@ -373,14 +381,14 @@ def _in_segment(
 
 
 def stage3(
-    windowed: Dict[str, List[DailyBar]],
-) -> Tuple[Dict[str, Any], Dict[str, List[Trade]]]:
+    windowed: Dict[str, List[DailyBar]], cutoff: str | None = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     cost = (FEE_BPS + SLIP_BPS) / 10_000.0
     stress_cost = 2.0 * cost
-    is_bars = {coin: split(bars)[0] for coin, bars in windowed.items()}
+    is_bars = {coin: split(bars, cutoff)[0] for coin, bars in windowed.items()}
     trend_is_first = {coin: len(is_bars[coin]) for coin in windowed}
     carry_bars = {coin: carry_window(windowed[coin]) for coin in windowed}
-    carry_is_bars = {coin: split(carry_bars[coin])[0] for coin in windowed}
+    carry_is_bars = {coin: split(carry_bars[coin], cutoff)[0] for coin in windowed}
     carry_is_first = {coin: len(carry_is_bars[coin]) for coin in windowed}
 
     trend_grid: Dict[Tuple[int, int], Dict[str, Any]] = {}
@@ -686,14 +694,7 @@ def _snapshot(
     asset_return: Optional[float],
     history: Sequence[DailyBar] = (),
 ) -> None:
-    # Mark at the previous completed close.  On day zero, use history or the
-    # day's open; bars[0].close is not knowable at the day-zero open.
-    if index > 0:
-        mark = bars[index - 1].close
-    elif history:
-        mark = history[-1].close
-    else:
-        mark = bars[0].open
+    mark = bars[index].open
     positions = []
     upnl: Dict[str, float] = {}
     confirmed = 0.0
@@ -738,7 +739,7 @@ def _replay(
     bars: Sequence[DailyBar],
     coin: str,
     books: Dict[str, _Book],
-    plans: Dict[str, Dict[int, Dict[str, Any]]],
+    plans: Dict[str, Schedule],
     cost: float,
     start_ts: float,
     asset_returns: Sequence[Optional[float]],
@@ -752,6 +753,8 @@ def _replay(
     sleeves acting on the same day can never collide on a timestamp and trip
     ``CLOCK_SKEW_DETECTED``.
     """
+    model = ExecutionModel(cost, CARRY_BASIS_SHOCK_BPS / 10_000)
+    ledgers = {sid: ReferenceLedger(book.cash + book.vaulted, cost, model.basis) for sid, book in books.items()}
     cursor = start_ts - 1_000.0
 
     def nxt() -> float:
@@ -826,176 +829,162 @@ def _replay(
             if sweeps:
                 _snapshot(engine, books, bars, index, coin, nxt(), None, history)
 
-        for sid, book in books.items():
-            day_actions = plans[sid].get(index, [])
-            # A day can contain both an exit and an entry.  Exits must settle
-            # before new risk is opened on the same date.
-            ordered = sorted(
-                day_actions, key=lambda action: 0 if action["action"] == "exit" else 1
-            )
-            exited_today = False
-            for plan in ordered:
-                if plan["action"] == "enter" and book.position is None:
-                    sleeve = engine.core.sleeves[sid]
-                    if sleeve.equity <= 0.0:
-                        continue
-                    if exited_today:
-                        # Re-confirm equity after the exit settled so the new
-                        # intent cannot double-count the closed position.
-                        _snapshot(
-                            engine, books, bars, index, coin, nxt(),
-                            None, history,
-                        )
-                        exited_today = False
-                    desired = sleeve.equity
-                    side = "long" if plan["kind"] == "trend" else "short"
-                    code, decision = engine.handle(
-                        "/evaluate",
-                        {
-                            "intent": {
-                                "strategy_id": sid,
-                                "asset": coin,
-                                "venue": "hyperliquid",
-                                "collateral": "USDC",
-                                "side": side,
-                                "desired_notional": desired,
-                                "horizon_days": 1.0,
-                            }
-                        },
-                        now=nxt(),
-                    )
-                    if code != 200:
-                        raise RuntimeError(f"replay entry rejected: {decision}")
-                    if decision["action"] not in ("ALLOW", "RESIZE", "CANARY") or decision["approved_notional"] <= 0:
-                        continue
-                    approved = decision["approved_notional"]
-                    if plan["kind"] == "trend":
-                        price = bars[index].open
-                        entry_fee = approved * cost
-                        book.cash -= entry_fee
-                        book.position = {
-                            "kind": "trend", "qty": approved / price,
-                            "entry_price": price, "entry_idx": index,
-                            "entry_notional": approved,
-                        }
-                        realized = -entry_fee
-                    else:
-                        entry_cost = approved * 2.0 * cost
-                        book.cash -= entry_cost
-                        book.position = {
-                            "kind": "carry", "notional": approved, "entry_idx": index,
-                            "entry_cost": entry_cost, "funding": 0.0,
-                        }
-                        realized = -entry_cost
-                    code, payload = engine.handle(
-                        "/fill",
-                        {
-                            "order_id": decision["order_id"],
-                            "filled_notional": approved,
+        schedule = events(plans, index)
+        budgets: dict[str, float] | None = None
+        settled_open = False
+        for event in schedule:
+            sid = event.sleeve
+            book = books[sid]
+            if event.entering:
+                if book.position is not None:
+                    raise RuntimeError("overlapping entry")
+                if budgets is None:
+                    if settled_open:
+                        _snapshot(engine, books, bars, index, coin, nxt(), None, history)
+                    entries = {item.sleeve: item.kind for item in schedule if item.entering}
+                    budgets = {key: engine.core.sleeves[key].equity for key in entries}
+                    if len(entries) > 1:
+                        requests = {}
+                        for key, kind in entries.items():
+                            trial = RiskCore()
+                            trial.restore_runtime_state(engine.core.snapshot_runtime_state())
+                            if budgets[key] <= 0:
+                                requests[key] = 0.0
+                                continue
+                            intent = TradeIntent(key, coin, "hyperliquid", "USDC",
+                                                 "long" if kind == "trend" else "short", budgets[key])
+                            requests[key] = trial.evaluate(intent, cursor + 1).approved_notional
+                        ratio = engine.core.cfg.max_s_struct
+                        used = math.fsum(pos.notional for pos in engine.core.positions)
+                        budgets = allocation(requests, ratio * engine.core.total_equity - used,
+                                             cost, ratio, entries)
+                desired = budgets[sid]
+                if desired <= 0:
+                    continue
+                side = "long" if event.kind == "trend" else "short"
+                code, decision = engine.handle(
+                    "/evaluate",
+                    {
+                        "intent": {
                             "strategy_id": sid,
-                            "realized_pnl": realized,
-                            "raw_return": 0.0,
-                            "is_close": False,
-                            "counts_for_canary": False,
+                            "asset": coin,
+                            "venue": "hyperliquid",
+                            "collateral": "USDC",
                             "side": side,
-                        },
-                        now=nxt(),
+                            "desired_notional": desired,
+                            "horizon_days": 1.0,
+                        }
+                    },
+                    now=nxt(),
+                )
+                if code != 200:
+                    raise RuntimeError(f"replay entry rejected: {decision}")
+                if decision["action"] not in ("ALLOW", "RESIZE", "CANARY") or decision["approved_notional"] <= 0:
+                    continue
+                approved = decision["approved_notional"]
+                position, fee = model.entry(event.kind, approved, bars[index].open, index)
+                realized = -fee
+                code, payload = engine.handle(
+                    "/fill",
+                    {
+                        "order_id": decision["order_id"],
+                        "filled_notional": approved,
+                        "strategy_id": sid,
+                        "realized_pnl": realized,
+                        "raw_return": 0.0,
+                        "is_close": False,
+                        "counts_for_canary": False,
+                        "side": side,
+                    },
+                    now=nxt(),
+                )
+                if code != 200 or payload.get("duplicate"):
+                    raise RuntimeError(f"replay entry fill rejected: {payload}")
+                book.cash += realized
+                book.position = position
+                ledgers[sid].enter(event.kind, index, approved)
+            elif book.position is not None:
+                position = book.position
+                exit_price = bars[index].close if event.phase == 2 else bars[index].open
+                if event.phase == 2 and position["kind"] == "carry":
+                    accrue_funding(sid, book, index)
+                code, decision = engine.handle(
+                    "/evaluate",
+                    {
+                        "intent": {
+                            "strategy_id": sid,
+                            "asset": coin,
+                            "venue": "hyperliquid",
+                            "collateral": "USDC",
+                            "side": "short" if position["kind"] == "trend" else "long",
+                            "desired_notional": (
+                                position["qty"] * exit_price
+                                if position["kind"] == "trend"
+                                else position["notional"]
+                            ),
+                            "horizon_days": 1.0,
+                            "reduce_only": True,
+                        }
+                    },
+                    now=nxt(),
+                )
+                if code != 200 or decision["action"] != "ALLOW":
+                    raise RuntimeError(f"replay exit evaluation rejected: {decision}")
+                net, raw_return = model.exit(position, exit_price)
+                released = engine.core.sleeves[sid].unrealized_pnl
+                if close_sequence == 0:
+                    code, payload = engine.handle(
+                        "/register_close_producer", {"producer": "research-close", "reason": "new replay"}, now=nxt()
                     )
                     if code != 200:
-                        raise RuntimeError(f"replay entry fill rejected: {payload}")
-                elif plan["action"] == "exit" and book.position is not None:
-                    position = book.position
-                    exit_price = bars[index].close if plan.get("exit_at_close") else bars[index].open
-                    if plan.get("exit_at_close") and position["kind"] == "carry":
-                        accrue_funding(sid, book, index)
-                    code, decision = engine.handle(
-                        "/evaluate",
-                        {
-                            "intent": {
-                                "strategy_id": sid,
-                                "asset": coin,
-                                "venue": "hyperliquid",
-                                "collateral": "USDC",
-                                "side": "short" if position["kind"] == "trend" else "long",
-                                "desired_notional": (
-                                    position["qty"] * exit_price
-                                    if position["kind"] == "trend"
-                                    else position["notional"]
-                                ),
-                                "horizon_days": 1.0,
-                                "reduce_only": True,
-                            }
-                        },
-                        now=nxt(),
-                    )
-                    if code != 200 or decision["action"] != "ALLOW":
-                        raise RuntimeError(f"replay exit evaluation rejected: {decision}")
-                    if position["kind"] == "trend":
-                        price = exit_price
-                        gross = position["qty"] * (price - position["entry_price"])
-                        exit_fee = position["qty"] * price * cost
-                        net = gross - exit_fee
-                        released = engine.core.sleeves[sid].unrealized_pnl
-                        raw_return = _trend_net_return(
-                            position["entry_price"], price, cost
-                        )
-                    else:
-                        exit_cost = position["notional"] * 2.0 * cost
-                        shock = position["notional"] * CARRY_BASIS_SHOCK_BPS / 10_000.0
-                        net = -exit_cost - shock
-                        released = 0.0
-                        trade_return = (
-                            position["funding"] - 4.0 * cost * position["notional"] - shock
-                        ) / max(position["notional"], 1e-12)
-                        raw_return = trade_return
-                    if close_sequence == 0:
-                        code, payload = engine.handle(
-                            "/register_close_producer", {"producer": "research-close", "reason": "new replay"}, now=nxt()
-                        )
-                        if code != 200:
-                            raise RuntimeError(f"replay close producer registration rejected: {payload}")
-                    code, payload = engine.handle(
-                        "/fill",
-                        {
-                            "strategy_id": sid,
-                            "realized_pnl": net,
-                            "raw_return": raw_return,
-                            "trade_realized_pnl": (
-                                raw_return * position["entry_notional"]
-                                if position["kind"] == "trend" else trade_return * position["notional"]
-                            ),
-                            "is_close": True,
-                            "close_producer": "research-close",
-                            "close_sequence": close_sequence + 1,
-                            "execution_id": f"research-{close_sequence + 1}",
-                            "counts_for_canary": True,
-                            "released_unrealized_pnl": released,
-                            "side": "short" if position["kind"] == "trend" else "long",
-                        },
-                        now=nxt(),
-                    )
-                    if code != 200 or payload.get("duplicate"):
-                        raise RuntimeError(f"replay exit fill rejected or ambiguous: {payload}")
-                    close_sequence += 1
-                    book.cash += net
-                    book.trades.append(
-                        {
-                            "entry_day": bars[position["entry_idx"]].day,
-                            "exit_day": bars[index].day,
-                            "return": trade_return if position["kind"] == "carry" else raw_return,
-                        }
-                    )
-                    book.position = None
-                    exited_today = True
+                        raise RuntimeError(f"replay close producer registration rejected: {payload}")
+                code, payload = engine.handle(
+                    "/fill",
+                    {
+                        "strategy_id": sid,
+                        "realized_pnl": net,
+                        "raw_return": raw_return,
+                        "trade_realized_pnl": (
+                            raw_return * position["entry_notional"]
+                            if position["kind"] == "trend" else raw_return * position["notional"]
+                        ),
+                        "is_close": True,
+                        "close_producer": "research-close",
+                        "close_sequence": close_sequence + 1,
+                        "execution_id": f"research-{close_sequence + 1}",
+                        "counts_for_canary": True,
+                        "released_unrealized_pnl": released,
+                        "side": "short" if position["kind"] == "trend" else "long",
+                    },
+                    now=nxt(),
+                )
+                if code != 200 or payload.get("duplicate"):
+                    raise RuntimeError(f"replay exit fill rejected or ambiguous: {payload}")
+                close_sequence += 1
+                book.cash += net
+                book.trades.append(
+                    {
+                        "entry_day": bars[position["entry_idx"]].day,
+                        "exit_day": bars[index].day,
+                        "return": raw_return,
+                    }
+                )
+                book.position = None
+                ledgers[sid].exit(bars, index, event.phase == 2)
+                settled_open = event.phase == 0
         # Carry funding accrues on every day the delta-neutral position is held.
         for sid, book in books.items():
             accrue_funding(sid, book, index)
         for sid, book in books.items():
-            position = book.position
+            holding = book.position
             unrealized = 0.0
-            if position is not None and position["kind"] == "trend":
-                unrealized = position["qty"] * (bars[index].close - position["entry_price"])
-            book.equity_curve.append(book.cash + book.vaulted + unrealized)
+            if holding is not None and holding["kind"] == "trend":
+                unrealized = holding["qty"] * (bars[index].close - holding["entry_price"])
+            wealth = book.cash + book.vaulted + unrealized
+            ledgers[sid].verify(bars, index, wealth)
+            if not math.isclose(book.cash, engine.core.sleeves[sid].equity, rel_tol=1e-11, abs_tol=1e-8):
+                raise RuntimeError("replay sleeve cash mismatch")
+            book.equity_curve.append(wealth)
     return {"vault_sweeps": sweeps, "vault_total": vault_total}
 
 
@@ -1010,53 +999,61 @@ def _plans_on_timeline(
             continue
         entry_i = day_to_idx[trade.entry_day]
         exit_i = day_to_idx[trade.exit_day]
-        if entry_i == exit_i:
-            # A zero-day trade cannot be represented as an open followed by a
-            # close on the same daily bar.  Count it explicitly instead of
-            # silently overwriting one action with the other.
+        if entry_i == exit_i and not trade.exit_at_close:
             same_day_skipped += 1
             continue
-        if entry_i < exit_i:
+        if entry_i <= exit_i:
             actions.setdefault(entry_i, []).append({"action": "enter", "kind": kind})
             actions.setdefault(exit_i, []).append({"action": "exit", "kind": kind,
                                                    "exit_at_close": trade.exit_at_close})
     return actions, same_day_skipped
 
 
-def _raw_metrics(trades: Sequence[Trade], start_equity: float) -> Dict[str, Any]:
-    equity = start_equity
-    curve = [equity]
-    for trade in trades:
-        equity *= 1.0 + trade.ret
-        curve.append(equity)
-    peak = curve[0]
-    worst = 0.0
-    for value in curve:
-        peak = max(peak, value)
-        worst = max(worst, (peak - value) / peak if peak > 0 else 0.0)
-    return {
-        "final_equity": equity,
-        "total_return": equity / start_equity - 1.0,
-        "max_drawdown": worst,
-        "trades": len(trades),
-    }
+def _raw_metrics(trades: Sequence[Trade], start_equity: float, bars: Sequence[DailyBar],
+                 kind: str, cost: float) -> Dict[str, Any]:
+    schedule, skipped = _plans_on_timeline(trades, [bar.day for bar in bars], kind)
+    model = ExecutionModel(cost, CARRY_BASIS_SHOCK_BPS / 10_000)
+    ledger = ReferenceLedger(start_equity, cost, model.basis)
+    book = _Book("raw", start_equity)
+    for index, bar in enumerate(bars):
+        for event in events({"raw": schedule}, index):
+            if event.entering:
+                if book.cash <= 0:
+                    continue
+                ledger.enter(kind, index, book.cash)
+                book.position, fee = model.entry(kind, book.cash, bar.open, index)
+                book.cash -= fee
+            elif book.position is not None:
+                at_close = event.phase == 2
+                if at_close and kind == "carry":
+                    _raw_funding(book, bar)
+                net, ret = model.exit(book.position, bar.close if at_close else bar.open)
+                ledger.exit(bars, index, at_close)
+                book.cash += net
+                book.trades.append({"return": ret})
+                book.position = None
+        if book.position is not None and kind == "carry":
+            _raw_funding(book, bar)
+        mark = 0.0
+        if book.position is not None and kind == "trend":
+            mark = book.position["qty"] * (bar.close - book.position["entry_price"])
+        ledger.verify(bars, index, book.cash + mark)
+        book.equity_curve.append(book.cash + mark)
+    return {**_book_metrics(book, start_equity), "same_day_skipped": skipped}
+
+
+def _raw_funding(book: _Book, bar: DailyBar) -> None:
+    if bar.funding is None or book.position is None:
+        raise RuntimeError(f"incomplete funding while carry exposed on {bar.day}")
+    amount = book.position["notional"] * bar.funding
+    book.position["funding"] += amount
+    book.cash += amount
 
 
 def _book_metrics(book: _Book, start_equity: float) -> Dict[str, Any]:
-    curve = book.equity_curve or [start_equity]
-    peak = start_equity
-    worst = 0.0
-    for value in curve:
-        peak = max(peak, value)
-        worst = max(worst, (peak - value) / peak if peak > 0 else 0.0)
-    final = curve[-1]
-    return {
-        "final_equity": final,
-        "total_return": final / start_equity - 1.0,
-        "max_drawdown": worst,
-        "trades": len(book.trades),
-        "trade_returns": [trade["return"] for trade in book.trades],
-    }
+    return {**wealth_metrics(start_equity, book.equity_curve), "trades": len(book.trades),
+            "trade_returns": [trade["return"] for trade in book.trades],
+            "valuation": "daily_close", "equity_curve": book.equity_curve}
 
 
 def _forensics_block(report: Any, audit_path: Path) -> Dict[str, Any]:
@@ -1085,7 +1082,7 @@ def _fresh_engine(
     try:
         for stale in (audit_path, state_path):
             if stale.exists():
-                stale.unlink()
+                raise FileExistsError(stale)
         return SidecarEngine(state_path, audit_path, config=config, _ownership=ownership), audit_path
     except BaseException:
         ownership.close()
@@ -1129,7 +1126,7 @@ def _run_single(
         sweep_every, history_bars, seeded=True,
     )
     report = analyze_audit_log(audit_path)
-    raw = _raw_metrics(trades, START_EQUITY)
+    raw = _raw_metrics(trades, START_EQUITY, bars, kind, cost)
     protected = _book_metrics(books[sid], START_EQUITY)
     engine.close()
     return {
@@ -1157,6 +1154,10 @@ def _run_dual(
     carry_is_returns: Sequence[float],
     prior_returns: Sequence[Optional[float]],
     history_bars: Sequence[DailyBar] = (),
+    *,
+    name: str = "dual_sleeve",
+    trend_canary: bool = False,
+    sweep_every: int = 30,
 ) -> Dict[str, Any]:
     """Isolated dual-sleeve replay on the shared (carry) OOS window.
 
@@ -1166,12 +1167,16 @@ def _run_dual(
     otherwise the default.  Carry honours its Stage 4 Canary state; trend runs
     as a diagnostic under the same global config.
     """
-    engine, audit_path = _fresh_engine(results_dir, "dual_sleeve", dual_config)
+    engine, audit_path = _fresh_engine(results_dir, name, dual_config)
     trend_sid = "trend_convex"
     carry_sid = "carry_concave"
     start_ts = 1_700_000_000.0
     engine.handle("/register_sleeve", {"strategy_id": trend_sid, "equity": START_EQUITY}, now=start_ts - 3000.0)
     engine.handle("/register_sleeve", {"strategy_id": carry_sid, "equity": START_EQUITY}, now=start_ts - 2990.0)
+    if trend_canary:
+        code, payload = engine.handle("/start_canary", {"strategy_id": trend_sid}, now=start_ts - 2901.0)
+        if code != 200:
+            raise RuntimeError(f"trend start_canary rejected: {payload}")
     if carry_start_in_canary:
         code, payload = engine.handle(
             "/start_canary", {"strategy_id": carry_sid}, now=start_ts - 2900.0
@@ -1195,7 +1200,7 @@ def _run_dual(
     plans = {trend_sid: trend_timeline, carry_sid: carry_timeline}
     replay_info = _replay(
         engine, carry_bars, "BTC", books, plans, cost, start_ts, prior_returns,
-        sweep_every=30, history=history_bars, seeded=True,
+        sweep_every=sweep_every, history=history_bars, seeded=True,
     )
     report = analyze_audit_log(audit_path)
     engine.close()
@@ -1207,7 +1212,7 @@ def _run_dual(
         "vault_sweeps": replay_info["vault_sweeps"],
         "vault_total": replay_info["vault_total"],
         "same_day_skipped": trend_skipped + carry_skipped,
-        "sweep_every": 30,
+        "sweep_every": sweep_every,
         "config": asdict(engine.core.cfg),
         "carry_risk_representation": (
             "carry is modeled as a short BTC position with the shared "
@@ -1240,11 +1245,20 @@ def _strip_run_specific(obj: Any) -> Any:
     return obj
 
 
-def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
-    windowed, window_meta = load_study_window()
-    trend_is_bars, trend_oos_bars = split(windowed["BTC"])
+def run(out_dir: Path, dataset: Path | None = None) -> Dict[str, Any]:
+    with experiment(out_dir, {"study": "path_a_v2", "fraction": IS_FRACTION,
+                              "horizon_days": 1, "valuation": "daily_close"},
+                    allow_empty=dataset is None):
+        windowed, window_meta = load_study_window(dataset)
+        write(out_dir / "dataset.json", window_meta)
+        return _study(windowed, window_meta, out_dir)
+
+
+def _study(windowed: Dict[str, List[DailyBar]], window_meta: dict[str, Any], out_dir: Path,
+           cutoff: str | None = None) -> Dict[str, Any]:
+    trend_is_bars, trend_oos_bars = split(windowed["BTC"], cutoff)
     carry_bars_all = carry_window(windowed["BTC"])
-    carry_is_bars, carry_oos_bars = split(carry_bars_all)
+    carry_is_bars, carry_oos_bars = split(carry_bars_all, cutoff)
 
     stage1 = {"hypotheses": HYPOTHESES, "trials_M": M_TRIALS}
     stage2 = {
@@ -1267,7 +1281,7 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
         },
         "trials_M": M_TRIALS,
     }
-    report3, picks = stage3(windowed)
+    report3, picks = stage3(windowed, cutoff)
 
     cost = (FEE_BPS + SLIP_BPS) / 10_000.0
     trend_first = len(trend_is_bars)
@@ -1310,7 +1324,7 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
         entry: Dict[str, Any] = {
             "params": param_payload,
             "selection_basis": basis,
-            "holdout": summarize(returns),
+            "holdout": summarize(returns) if returns else {"n": 0, "status": "NO_OPPORTUNITIES", "mean": None, "win_rate": None, "max_drawdown": None, "total": None},
             "plan_source": "in_sample_only",
             "is_trades": len(is_returns),
         }
@@ -1344,6 +1358,8 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
         rep = run_xray(f"path_a_{kind}_is", is_returns, ruin_dd=RUIN_DD, num_trials=M_TRIALS)
         holding_days = statistics.fmean(max(1, trade.exit_idx - trade.entry_idx) for trade in is_trades)
         plan = derive_deployment_plan(rep, ruin_dd=RUIN_DD, holding_period_days=holding_days)
+        from research.calibration import sensitivity
+        entry["sizing_validation"] = sensitivity(is_returns, rep, 63519)
         entry["holding_period_days"] = holding_days
         entry["is_xray"] = {
             "verdict": rep.verdict,
@@ -1373,7 +1389,7 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     results_dir = Path(out_dir) if out_dir else RESULTS_DIR
     results_dir.mkdir(parents=True, exist_ok=True)
-    stage5 = stage5_replay(windowed, trend_params, carry_params, stage4, results_dir)
+    stage5 = stage5_replay(windowed, trend_params, carry_params, stage4, results_dir, cutoff)
 
     metrics = {
         "stage1_hypotheses": stage1,
@@ -1389,7 +1405,7 @@ def run(out_dir: Optional[Path] = None) -> Dict[str, Any]:
             "stress_multiplier": 2.0,
         },
         "non_claims": [
-            "One 70/30 split of one historical window; no walk-forward or regime resampling.",
+            "Expanding historical window; no regime resampling." if cutoff else "One 70/30 split; no regime resampling.",
             "Trend is a long-only single-asset BTC sleeve; ETH/SOL are transfer checks only.",
             "Carry is a delta-neutral funding model on daily funding only: spot-perp basis, "
             "short-leg margin, and liquidation are NOT modeled; the 10/50/100 bps basis "
@@ -1421,13 +1437,14 @@ def stage5_replay(
     carry_params: Optional[Tuple[float, float]],
     stage4: Dict[str, Any],
     results_dir: Path,
+    cutoff: str | None = None,
 ) -> Dict[str, Any]:
     """Stage 5: genuinely distinct standalone and dual-sleeve replays."""
     cost = (FEE_BPS + SLIP_BPS) / 10_000.0
     trend_bars = windowed["BTC"]
     carry_bars_all = carry_window(trend_bars)
-    trend_is_bars, trend_oos_bars = split(trend_bars)
-    carry_is_bars, carry_oos_bars = split(carry_bars_all)
+    trend_is_bars, trend_oos_bars = split(trend_bars, cutoff)
+    carry_is_bars, carry_oos_bars = split(carry_bars_all, cutoff)
     trend_first = len(trend_is_bars)
     carry_first = len(carry_is_bars)
 
@@ -1467,8 +1484,8 @@ def stage5_replay(
             "oos_start": carry_oos_bars[0].day, "oos_end": carry_oos_bars[-1].day,
             "oos_days": len(carry_oos_bars),
         },
-        "trend_raw": _raw_metrics(trend_oos, START_EQUITY),
-        "carry_raw": _raw_metrics(carry_oos, START_EQUITY),
+        "trend_raw": _raw_metrics(trend_oos, START_EQUITY, trend_oos_bars, "trend", cost),
+        "carry_raw": _raw_metrics(carry_oos, START_EQUITY, carry_oos_bars, "carry", cost),
     }
 
     trend_plan = stage4.get("trend_convex", {})
@@ -1506,7 +1523,7 @@ def stage5_replay(
     if carry_plan and carry_plan.get("deploy") and carry_plan.get("plan_config"):
         carry_cfg = RiskConfig(**carry_plan["plan_config"])
         carry_start_in_canary = bool(carry_plan.get("start_in_canary"))
-    if carry_oos and carry_cfg is not None:
+    if carry_oos and carry_cfg is not None and carry_plan:
         out["carry_plan_protected"] = _run_single(
             results_dir, "carry_plan", carry_oos_bars, carry_oos, "carry",
             cost, carry_is_returns, carry_prior_returns,
@@ -1532,21 +1549,40 @@ def stage5_replay(
             carry_prior_returns,
             history_bars=carry_is_bars,
         )
+        out["dual_sleeve"]["label"] = "diagnostic_only"
+        trend_cfg = RiskConfig(**trend_plan["plan_config"]) if trend_planned else None
+        if trend_cfg and carry_cfg and trend_cfg != carry_cfg:
+            out["portfolio_deployment"] = {"status": "INCOMPATIBLE_SHARED_CONFIG", "trades": 0}
+        else:
+            portfolio = _run_dual(
+                results_dir, trend_oos if trend_cfg else [], carry_oos_bars,
+                carry_oos if carry_cfg else [], carry_cfg or trend_cfg,
+                carry_start_in_canary, cost, carry_is_returns, carry_prior_returns,
+                history_bars=carry_is_bars, name="portfolio_deployment",
+                trend_canary=bool(trend_cfg and trend_plan.get("start_in_canary")), sweep_every=0,
+            )
+            portfolio["label"] = "deployment"
+            portfolio["eligible"] = {"trend": bool(trend_cfg), "carry": bool(carry_cfg)}
+            out["portfolio_deployment"] = portfolio
+    for kind, planned, active in (
+        ("trend", trend_planned, out.get("trend_diagnostic_protected")),
+        ("carry", bool(carry_cfg), out.get("carry_plan_protected")),
+    ):
+        window = trend_oos_bars if kind == "trend" else carry_oos_bars
+        cash = _book_metrics(_Book(kind, START_EQUITY, equity_curve=[START_EQUITY] * len(window)), START_EQUITY)
+        out[kind + "_deployment"] = {
+            "status": "BLOCKED" if not planned else "ACTIVE" if active and "protected" in active else "NO_OPPORTUNITIES",
+            "metrics": active["protected"] if planned and active and "protected" in active else cash,
+        }
     return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out-dir", default=None, help="override results directory")
-    parser.add_argument("--clean", action="store_true", help="purge prior raw audit/state files first")
+    parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--dataset", required=True, type=Path)
     args = parser.parse_args()
-    results_dir = Path(args.out_dir) if args.out_dir else RESULTS_DIR
-    if args.clean and results_dir.exists():
-        stale_files = [stale for pattern in ("*.jsonl", "*_state.json") for stale in results_dir.glob(pattern)]
-        with acquire_file_ownership(stale_files):
-            for stale in stale_files:
-                stale.unlink()
-    metrics = run(results_dir)
+    metrics = run(args.out_dir, args.dataset)
     print(json.dumps(
         {
             "dataset": metrics["dataset"],
