@@ -38,6 +38,7 @@ from inverse_fragility.json_utils import reject_duplicate_keys
 from inverse_fragility.json_utils import reject_nonfinite_constant as _reject_nonfinite_json
 from inverse_fragility.market_stress import CryptoMarketTelemetry, compute_crypto_stress_mult
 from inverse_fragility.risk_core import Position, RiskCore
+from inverse_fragility.recovery import evidence
 from inverse_fragility.sidecar import LocalMonotonicClock, SidecarEngine
 
 
@@ -1380,6 +1381,7 @@ class PaperSession:
             if code != 200:
                 raise RuntimeError(f"paper close producer registration rejected: {payload}")
         self.broker = PaperBroker(cash=cfg.equity)
+        self.checkpoint_enabled = False
         self.history: Deque[Tuple[float, float]] = deque()
         self.ticks = _DiskSequence()
         self.trades = _DiskSequence()
@@ -1436,6 +1438,17 @@ class PaperSession:
                 return
             self.sleep(min(remaining, 0.25))
 
+    def checkpoint(self, finished: bool = False) -> None:
+        payload = {
+            "phase": "finished" if finished else "running", "error": self.error,
+            "broker": asdict(self.broker), "strategy_id": self.cfg.strategy_id,
+            "producer": self.close_producer, "sequence": self.close_sequence,
+            "pending_action": self.pending_action, "tick": self.tick_index,
+            "last_funding_hour": self.last_funding_hour, "audit_head": self.engine.last_audit_hash,
+            "evidence": evidence(self.ticks_path.parent) if finished else None,
+        }
+        _atomic_write_text(self.ticks_path.with_name("broker.json"), json.dumps(payload, allow_nan=False))
+
     def _record(self, ticks_file: Any, record: Dict[str, Any]) -> None:
         failures = getattr(self.client, "http_failure_counts", None)
         if failures is not None:
@@ -1448,6 +1461,9 @@ class PaperSession:
         self.ticks.append(record)
         ticks_file.write(json.dumps(_json_safe(record), allow_nan=False) + "\n")
         ticks_file.flush()
+        if self.checkpoint_enabled:
+            os.fsync(ticks_file.fileno())
+            self.checkpoint()
 
     def _record_execution_attempt(
         self, book: BookSnapshot, action: Dict[str, Any], side: str,
@@ -2631,11 +2647,13 @@ def _run_paper_session_owned(
     summary_path = out_dir / "live_run_summary.json"
     execution_path = out_dir / "execution.jsonl"
     trades_path = out_dir / "trades.jsonl"
+    reserved = (state_path, audit_path, ticks_path, summary_path, execution_path,
+                trades_path, out_dir / "run.log", out_dir / "broker.json")
     if getattr(args, "clean", False):
-        for stale in (state_path, audit_path, ticks_path, summary_path, execution_path, trades_path, out_dir / "run.log"):
+        for stale in reserved:
             if stale.exists():
                 stale.unlink()
-    if any(path.exists() for path in (state_path, audit_path, ticks_path, summary_path, execution_path, trades_path, out_dir / "run.log")):
+    if any(path.exists() for path in reserved):
         raise FileExistsError(
             f"{out_dir} already contains a paper run; choose a fresh --out-dir"
         )
@@ -2716,6 +2734,8 @@ def _run_paper_session_with_client(
     )
     session = PaperSession(engine, client, cfg, ticks_path, clock=clock, stop_request=stop_request)
     with closing(session):
+        session.checkpoint_enabled = True
+        session.checkpoint()
         session.run()
 
         report = analyze_audit_log(audit_path)
@@ -2906,6 +2926,7 @@ def _run_paper_session_with_client(
         _atomic_write_text(
             summary_path, json.dumps(_json_safe(summary), indent=2, allow_nan=False) + "\n"
         )
+        session.checkpoint(finished=True)
         print(f"Saved paper-run summary to {summary_path}", flush=True)
         if session.error is not None:
             raise RuntimeError(session.error)

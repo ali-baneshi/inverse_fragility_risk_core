@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from inverse_fragility import hyperliquid_paper
+from inverse_fragility.recovery import reconcile
 from inverse_fragility.file_ownership import acquire_file_ownership
 from inverse_fragility.hyperliquid_paper import HyperliquidPublicClient, StopRequest
 from tests.test_hardening import _FakeClock, _SummaryClient
@@ -94,6 +95,20 @@ class PaperClientLifecycleTests(unittest.TestCase):
         for store in (retained[0].ticks, retained[0].trades, retained[0].equity_curve):
             with self.assertRaises(sqlite3.ProgrammingError):
                 store._database.execute("SELECT 1")
+
+    def test_reconcile_rejects_stale_or_interrupted_session(self):
+        self.run_with(TrackingClient())
+        self.assertFalse(reconcile(self.root)["resume_allowed"])
+        with (self.root / "execution.jsonl").open("a") as journal:
+            journal.write("{}\n")
+        with self.assertRaisesRegex(ValueError, "evidence changed"):
+            reconcile(self.root)
+        path = self.root / "broker.json"
+        checkpoint = json.loads(path.read_bytes())
+        checkpoint["phase"] = "running"
+        path.write_text(json.dumps(checkpoint))
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            reconcile(self.root)
 
     def test_successful_session_closes_client_and_releases_locks(self):
         client = TrackingClient()

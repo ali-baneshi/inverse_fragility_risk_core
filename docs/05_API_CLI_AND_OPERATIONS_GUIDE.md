@@ -313,6 +313,15 @@ python3 -m inverse_fragility.hyperliquid_paper --coin BTC --duration 1800 --poll
 pid=$!
 ```
 
+The CLI reserves `broker.json` and atomically checkpoints its simulated ledger
+at initialization, each recorded tick and summary completion. After exit, run
+`python3 -m inverse_fragility.recovery <out-dir>` for read-only reconciliation.
+Missing or unfinished checkpoints, inconsistent state, pending actions, open
+exposure or changed evidence require manual investigation. Preserve all files;
+never use `--clean` for recovery. A flat result only describes this local
+simulation. The hashes are not authenticated, there is no independent venue
+query, and no outcome authorizes resuming the session.
+
 After it has initialized, request stop and wait for its actual exit status; inspect the resulting artifacts without using `--clean`:
 
 ```bash
