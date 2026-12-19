@@ -3,13 +3,27 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from inverse_fragility.risk_core import RiskConfig
-from research.archive import experiment, verify, write
+from research.archive import digest, experiment, verify, write
+from research.evidence import validate_run
 from research.economics import allocation, events
 from research.strategy_research import START_EQUITY, DailyBar, Trade, _run_single
 from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_publication_pins_status_even_if_local_manifest_is_replaced(self):
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            with experiment(target, {}):
+                write(target / "metrics.json", {"value": 1.0})
+            status = target / "status.json"
+            summary = {"metrics": {"value": 1}, "status_sha256": digest(status.read_bytes())}
+            validate_run(target, summary)
+            status.write_bytes(status.read_bytes() + b"\n")
+            verify(target)
+            with self.assertRaisesRegex(ValueError, "unregistered"):
+                validate_run(target, summary)
+
     def test_gap_scenarios(self):
         for shock in SCENARIOS.values():
             self.assertEqual(settle(shock, 0)["final_equity"], 10000)
