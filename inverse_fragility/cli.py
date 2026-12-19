@@ -18,7 +18,7 @@ from inverse_fragility.forensics import analyze_audit_log, print_report
 from inverse_fragility.file_ownership import OwnershipError, acquire_file_ownership
 from inverse_fragility.json_utils import json_safe as _json_safe
 from inverse_fragility.json_utils import reject_duplicate_keys
-from examples.pipeline_demo import DeploymentPlan, derive_deployment_plan
+from inverse_fragility.deployment import DeploymentPlan, derive_deployment_plan
 from inverse_fragility.risk_core import Position, RiskConfig, RiskCore, TradeIntent
 from inverse_fragility.xray import run_xray
 

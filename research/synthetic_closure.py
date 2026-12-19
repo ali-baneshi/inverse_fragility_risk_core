@@ -32,6 +32,7 @@ INPUT_FILES = (
     "research/synthetic_closure.py",
     "examples/pipeline_demo.py",
     "examples/__init__.py",
+    "inverse_fragility/deployment.py",
     "inverse_fragility/xray.py",
     "inverse_fragility/risk_core.py",
     "inverse_fragility/json_utils.py",

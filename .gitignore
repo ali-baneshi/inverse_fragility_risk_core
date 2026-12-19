@@ -29,3 +29,5 @@ research/results/path_a_summary.json
 # Foundry build outputs (Solidity blueprint tests)
 out/
 cache/
+
+research_store/

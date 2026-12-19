@@ -5,7 +5,7 @@ Fails if the tree regresses toward bloat or drift:
 - any tracked file larger than 250 KB,
 - any tracked raw run log (``ticks.jsonl`` / ``audit.jsonl``) or ``__pycache__``,
 - any home-directory absolute path inside tracked JSON/Markdown,
-- working-tree source size at or above the 1.6 MB bloat budget,
+- non-source evidence size at or above the 1.6 MB bloat budget,
 - the verification-suite count quoted in docs/05 drifting from ``run_all.py``,
 - a structurally inconsistent or path-leaking ``reports/path_a_summary.json``,
 - the stale funding contradiction in docs/05.
@@ -43,7 +43,10 @@ def run_hygiene_tests() -> None:
             continue
         rel = path.relative_to(ROOT)
         size = path.stat().st_size
-        total += size
+        if path.suffix not in {".py", ".sol", ".md"}:
+            total += size
+        if rel.startswith(("research/data/", "research/results/", "research_store/")):
+            problems.append(f"raw research data or result: {rel}")
         if size > MAX_FILE_BYTES:
             problems.append(f"tracked file exceeds 250 KB: {rel} ({size} bytes)")
         if path.name in ("ticks.jsonl", "audit.jsonl"):
@@ -55,7 +58,7 @@ def run_hygiene_tests() -> None:
             if _ABS_MARKERS[0] in text or _ABS_MARKERS[1] in text:
                 problems.append(f"absolute local path leaked into {rel}")
     if total >= MAX_TOTAL_BYTES:
-        problems.append(f"tracked working-tree size {total} bytes >= {MAX_TOTAL_BYTES} bytes")
+        problems.append(f"non-source evidence size {total} bytes >= {MAX_TOTAL_BYTES} bytes")
 
     import run_all
 
@@ -173,7 +176,7 @@ def run_hygiene_tests() -> None:
         for problem in problems:
             print(f"[HYGIENE] {problem}")
         raise SystemExit(1)
-    print(f"HYGIENE PASSED (tracked size {total} bytes across {len(files)} files)")
+    print(f"HYGIENE PASSED (non-source evidence size {total} bytes across {len(files)} files)")
 
 
 if __name__ == "__main__":

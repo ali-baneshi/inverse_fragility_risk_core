@@ -74,7 +74,7 @@ percentage points; terminal-equity differences use synthetic equity units.
 
 ## Reproduce
 
-From a fresh checkout, use CPython 3.12.8 and choose two new output paths outside
+From a fresh checkout of frozen revision `a9007c43b632fdd128e5ec3b6e50b08198336e06`, use CPython 3.12.8 and choose two new output paths outside
 the checkout. The study uses only the Python standard library, does not download
 data, and refuses to overwrite an existing output file. For example, from the
 repository root:

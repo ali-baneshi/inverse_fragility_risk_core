@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "studies": [
+    {
+      "id": "synthetic_closure",
+      "status": "reproducible",
+      "revision": "a9007c43b632fdd128e5ec3b6e50b08198336e06",
+      "sha256": "8e1c2011643e80d5b7e9397b7083f0d0746c8ad1a6131380b687492d1ef15e52",
+      "finding": "All three plans blocked; no active intervention."
+    },
+    {
+      "id": "path_a_summary",
+      "status": "unreproducible",
+      "limitations": [
+        "Six archived datasets differ from original hashes",
+        "Trade-close and daily drawdown clocks differ",
+        "Same-bar trades skipped only in protected replay",
+        "Cross-sleeve ordering depends on book order"
+      ]
+    },
+    {
+      "id": "live_paper_summary",
+      "status": "historical_only",
+      "limitations": [
+        "Simulated execution; no independent venue truth"
+      ]
+    },
+    {
+      "id": "soak_release_final_v2",
+      "status": "local_only",
+      "events": 981,
+      "flat": true
+    },
+    {
+      "id": "soak_release_final",
+      "status": "local_only",
+      "events": 1001,
+      "flat": false,
+      "fault": "FUNDING_SETTLEMENT_UNRESOLVED"
+    }
+  ]
+}
