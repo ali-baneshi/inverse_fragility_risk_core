@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from inverse_fragility.risk_core import RiskConfig
 from research.archive import digest, experiment, verify, write
+from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
 from research.economics import allocation, events
@@ -12,6 +13,25 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_carry_open_exit_excludes_exit_day_funding_and_high(self):
+        bars = [DailyBar("d0", 100, 102, 100, 102, 10, 0.01),
+                DailyBar("d1", 103, 150, 100, 110, 10, None)]
+        trade = Trade(0, 1, "d0", "d1", 0)
+        result = settle_carry(bars, trade, 0.25, 0)
+        self.assertFalse(result["forced"])
+        self.assertAlmostEqual(result["funding"], 0.0102)
+        self.assertAlmostEqual(result["fees"], 0.0007 * 4.06)
+        self.assertAlmostEqual(result["spot_pnl"], -result["perp_pnl"])
+        forced = settle_carry(bars, Trade(0, 1, "d0", "d1", 0, True), 0.25, 0)
+        self.assertTrue(forced["forced"])
+        self.assertAlmostEqual(forced["penalty"], 0.03)
+        self.assertLess(forced["short_balance"], 0)
+
+    def test_carry_close_requires_funding(self):
+        trade = Trade(0, 0, "d0", "d0", 0, True)
+        with self.assertRaisesRegex(ValueError, "funding"):
+            settle_carry([DailyBar("d0", 100, 100, 100, 100, 10, None)], trade, 0.25, 0)
+
     def test_independent_drawdown_and_blocked_wealth(self):
         record = dict(valuation="daily_close", equity_curve=[4000, 5000, 4500, 4200],
                       final_equity=4200, max_drawdown=0.2, total_return=-0.16,

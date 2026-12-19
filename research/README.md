@@ -34,7 +34,9 @@ python3 -m research.verify research_store/development
 
 The public fetch stages a new content-addressed snapshot. Keep the entire
 ignored store: hashes cannot recover missing data. Historical verification
-checks artifact integrity, not economic correctness. The alternative single
+checks artifact integrity and, for expanding v2, reconstructs daily drawdown,
+checks fold boundaries and reconciles final balances against audited state.
+It does not independently reconstruct fills from market data. The alternative single
 split (`python3 -m research.strategy_research --dataset "$snapshot" --out-dir research_store/single`)
 uses the full dataset; do not run it on a reserved window. The expanding
 study reserves the last 90 days, restarts flat each fold and uses only the
@@ -49,6 +51,21 @@ timestamp receives that payment. In-sample selection uses only in-sample bars
 and closes remaining exposure at the final in-sample close; out-of-sample
 signals retain earlier history but exclude split-spanning trades. These
 conventions can change metrics relative to archived results.
+
+## Two-leg carry sensitivity
+
+Run `python3 -m research.carry_legs --dataset "$snapshot" --history research_store/development --out-dir research_store/legs`
+against the matching expanding study. This reuses diagnostic opportunities
+without changing the screen or accessing reserved observations for signals.
+The snapshot contains perpetual candles, not an independent spot series.
+Assume equal entry prices and quantities, discount spot at exit, and pay
+7 bp per side per leg on actual modeled notionals. Capital includes spot,
+isolated short margin and entry fees. Approximate daily funding using closing
+notional; exclude open-exit days. Test maintenance at the daily high before
+funding and again at close after funding. An opening exit only tests the open.
+At or below 5% maintenance, close both legs at the modeled breach mark,
+charge 2% extra on the short, and retain any deficit. This is a sensitivity
+test, not a reconstruction of intraday liquidation or venue rules.
 
 ## Joint gap sensitivity
 

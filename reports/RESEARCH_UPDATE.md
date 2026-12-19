@@ -47,6 +47,27 @@ Archive them externally before relying on reproducibility. Freeze a new
 protocol before any sensitivity or prospective evaluation. Require independent
 broker reconciliation and explicit leg-level economics before deployment.
 
+## Follow-up: accounting and carry sensitivity
+
+Independent recalculation checked 35 retained curves and reconciled 11
+audit checkpoints across three folds. This verifies internal consistency,
+not the accuracy of the original marks. Only three diagnostic carry trades
+were available (1, 0 and 2 by fold); none were deployment trades.
+
+At 10% isolated margin, two trades hit modeled forced exits. At 25% and
+50%, none did. With 25% margin, a 10 bp assumed exit spot discount yielded
+trade returns on committed capital of +0.109%, +0.241% and +0.172%.
+At 50 bp all three became negative. These are scenarios using synthetic
+spot prices, not measured basis. Do not select margin from this sample.
+Collect independently timestamped spot and perpetual quotes, mark prices
+and settlement observations before testing more realistic execution.
+
+The first attempt stopped on floating-point differences below 2e-18.
+The rerun required equal opportunity counts and absolute agreement within
+1e-14 on legacy returns. Its local `legs-v2/outcomes.json` SHA-256 is
+`128cd4ef669ddf33e82d868826c5b6761c9bb7d180832267c47439f18444736e`.
+This exploratory run is separate from the original December ZIP.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
