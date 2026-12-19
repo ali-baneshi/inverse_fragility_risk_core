@@ -46,3 +46,30 @@ remain local in `research_store/`; verification requires those files.
 Archive them externally before relying on reproducibility. Freeze a new
 protocol before any sensitivity or prospective evaluation. Require independent
 broker reconciliation and explicit leg-level economics before deployment.
+
+## December evidence recovery
+
+The local `research_store/december-v1.zip` contains 144 files (6,682,612
+compressed archive bytes). Its SHA-256 is
+`6780cc5cb55166166c4b947a4c6c3a32a5dd98e95e06c1adaeb8076b729d4075`.
+Keep a copy off-host; Git does not store this ZIP. Check the digest against
+this trusted checkout before extracting to a fresh directory:
+
+```sh
+sha256sum research_store/december-v1.zip
+restored=$(mktemp -d)
+python3 -m zipfile -e research_store/december-v1.zip "$restored"
+python3 -m research.evidence --store "$restored"
+python3 -m research.verify "$restored/experiments/pilot-v1"
+python3 -m research.verify "$restored/experiments/confirmation-v1"
+```
+
+To rebuild from the intact local store, run
+`python3 -m research.bundle --output research_store/rebuilt.zip` in a checkout
+containing commit `5a61d46c3ac8778b3d16a41ebdb7d40f3aab58ca`. The exporter
+checks completed-study source hashes against that revision and validates a
+temporary extraction before publishing to a new path. Two local builds were
+byte-identical; compression may differ on other systems. The failed historical
+attempt retains its published error and metadata, not its original runner.
+Restoring and recomputing summaries checks retained outcomes, not whether the
+simulation model or historical assumptions are correct.
