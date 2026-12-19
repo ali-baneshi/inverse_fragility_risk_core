@@ -74,6 +74,24 @@ to spot bid. These top-of-book ratios exclude depth, fees and execution delay.
 UBTC is a distinct instrument, not independently custodied BTC. Preserve
 failed directories and use a fresh path for each run.
 
+## Live settlement boundaries
+
+```bash
+python3 -m research.boundaries --hours 2 --out-dir research_store/live-pairs
+python3 -m research.verify research_store/live-pairs
+```
+
+The foreground process waits for 1–24 UTC hour boundaries, allowing at least
+one minute of lead time. Keep the machine awake and the checkout unchanged.
+It requests public observations 30 seconds before and after each hour.
+Starts more than five seconds late count as missed. No retries replace
+failures. Both books must be on the expected side of the boundary, and the
+latest funding record must belong to the preceding or current hour,
+respectively. A missing publication at +30 seconds does not imply that
+funding was never settled. Inspect both the paired count and the per-attempt
+reasons in `coverage.json`; successful verification can mean zero valid pairs.
+An interrupted process without `status.json` is not a completed experiment.
+
 ## Historical settlement coverage
 
 ```bash
