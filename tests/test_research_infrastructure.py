@@ -5,12 +5,24 @@ from tempfile import TemporaryDirectory
 from inverse_fragility.risk_core import RiskConfig
 from research.archive import digest, experiment, verify, write
 from research.evidence import validate_run
+from research.historical_verify import check_curve
 from research.economics import allocation, events
 from research.strategy_research import START_EQUITY, DailyBar, Trade, _run_single
 from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_independent_drawdown_and_blocked_wealth(self):
+        record = dict(valuation="daily_close", equity_curve=[4000, 5000, 4500, 4200],
+                      final_equity=4200, max_drawdown=0.2, total_return=-0.16,
+                      longest_drawdown_steps=2, unrecovered_steps=2, ruined=False,
+                      trades=1, trade_returns=[-0.16])
+        check_curve(record, 4)
+        with self.assertRaisesRegex(ValueError, "blocked"):
+            check_curve(record, 4, blocked=True)
+        with self.assertRaisesRegex(ValueError, "metrics"):
+            check_curve(dict(record, max_drawdown=0.16), 4)
+
     def test_publication_pins_status_even_if_local_manifest_is_replaced(self):
         with TemporaryDirectory() as directory:
             target = Path(directory) / "run"
