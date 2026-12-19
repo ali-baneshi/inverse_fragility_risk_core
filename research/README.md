@@ -104,6 +104,25 @@ threshold. A recorded file is provisional until the archive is complete.
 The status command verifies completed archives and reconstructs the paired
 count; it does not infer process health from file presence.
 
+## Paired depth diagnostics
+
+After the archive is complete, run
+`python3 -m research.boundary_depth research_store/live-pairs`. The analyzer
+verifies the archive, retains failed boundaries and requires both pre-event
+books to precede the actual settlement timestamp and both post-event books
+to follow it. Book offsets are in milliseconds, ordered spot and perpetual
+before, then spot and perpetual after.
+
+Each scenario buys spot and sells perpetual before settlement and reverses
+both afterward. It walks displayed depth for 0.001, 0.01, 0.1 and 1 unit
+independently. Incomplete legs exclude the scenario from return calculations.
+The signed break-even credit is the quote currency needed to offset the
+price difference and assumed 5 bp fees on each of four fills. Negative means
+a surplus before funding. Basis points use initial spot cost, not total
+capital. The reported funding rate is not credited: the observations do
+not prove the settlement notional, eligibility, fills or actual payments.
+The books are asynchronous and cannot guarantee simultaneous execution.
+
 ## Historical settlement coverage
 
 ```bash
