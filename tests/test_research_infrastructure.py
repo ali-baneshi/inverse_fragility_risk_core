@@ -6,9 +6,17 @@ from inverse_fragility.risk_core import RiskConfig
 from research.archive import experiment, verify, write
 from research.economics import allocation, events
 from research.strategy_research import START_EQUITY, DailyBar, Trade, _run_single
+from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_gap_scenarios(self):
+        for shock in SCENARIOS.values():
+            self.assertEqual(settle(shock, 0)["final_equity"], 10000)
+        self.assertEqual(settle(Shock(btc=0.2), 1)["final_equity"], 10000)
+        self.assertEqual(settle(Shock(basis=0.1), 1)["final_equity"], 9600)
+        self.assertTrue(settle(SCENARIOS["combined"], 1)["forced_exit"])
+
     def test_daily_dip_and_final_close(self):
         bars = [DailyBar("d0", 100, 100, 80, 80, 10, 0),
                 DailyBar("d1", 80, 100, 80, 100, 10, 0),

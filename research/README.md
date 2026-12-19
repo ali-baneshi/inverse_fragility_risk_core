@@ -50,6 +50,16 @@ and closes remaining exposure at the final in-sample close; out-of-sample
 signals retain earlier history but exclude split-spanning trades. These
 conventions can change metrics relative to archived results.
 
+## Joint gap sensitivity
+
+`python3 -m research.stress --out-dir research_store/gaps` applies ten
+one-step scenarios at four capital fractions. At full scale, 4,000 buys
+ETH, 4,000 buys BTC and 2,000 margins a matching short BTC perpetual.
+Unused capital stays outside the venue. A 5% maintenance breach adds 2%
+forced-close cost; negative margin remains a liability. Venue impairment
+applies only to positive residual margin. These are illustrative assumptions,
+not exchange rules, calibrated probabilities or kernel performance tests.
+
 ## Stages
 
 1. `HYPOTHESES` fixes causal stories before parameter evaluation.
