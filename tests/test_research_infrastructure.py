@@ -8,12 +8,35 @@ from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
 from research.observe import spot_symbol, summarize
+from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
 from research.strategy_research import START_EQUITY, DailyBar, Trade, _run_single
 from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_settlement_coverage_keeps_every_expected_hour(self):
+        def candle(symbol, offset, active=1):
+            start = HOUR + offset * MINUTE
+            return dict(t=start, T=start + MINUTE - 1, s=symbol, i="1m", n=active, v=active, c=100)
+
+        spec = {"first_hour": HOUR, "hours": 3}
+        payment = {"time": HOUR + 1, "coin": "BTC", "fundingRate": "0.001"}
+        data = {"metadata": {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
+                             "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]},
+                "spot": [candle("@2", -1), candle("@2", 1)],
+                "perp": [candle("BTC", -1), candle("BTC", 1)],
+                "funding": [payment, dict(payment, time=2 * HOUR + MINUTE)]}
+        result = coverage(spec, data)
+        self.assertEqual(result["accepted"], 1)
+        self.assertEqual(result["failures"], {"late_settlement": 1, "missing_settlement": 1})
+        data["spot"] = [candle("@2", -1, 0), candle("@2", 0)]
+        result = coverage(spec, data)
+        self.assertEqual(result["rejected"], 3)
+        self.assertEqual(result["rows"][0]["reasons"], ["before_spot_inactive", "after_spot_missing"])
+        with self.assertRaisesRegex(ValueError, "multiple settlements"):
+            coverage(spec, dict(data, funding=[payment, payment]))
+
     def test_observation_identity_time_and_settlement(self):
         metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
                     "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
