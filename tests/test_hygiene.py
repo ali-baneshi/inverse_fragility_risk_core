@@ -45,7 +45,7 @@ def run_hygiene_tests() -> None:
         size = path.stat().st_size
         if path.suffix not in {".py", ".sol", ".md"}:
             total += size
-        if rel.startswith(("research/data/", "research/results/", "research_store/")):
+        if rel.as_posix().startswith(("research/data/", "research/results/", "research_store/")):
             problems.append(f"raw research data or result: {rel}")
         if size > MAX_FILE_BYTES:
             problems.append(f"tracked file exceeds 250 KB: {rel} ({size} bytes)")
