@@ -68,6 +68,17 @@ The rerun required equal opportunity counts and absolute agreement within
 `128cd4ef669ddf33e82d868826c5b6761c9bb7d180832267c47439f18444736e`.
 This exploratory run is separate from the original December ZIP.
 
+## Public observation smoke test
+
+On December 19, 2026, the local run `research_store/experiments/observations-v1`
+recorded three UBTC/USDC and BTC perpetual book pairs with 547–1,090 ms
+exchange-time separation. Verification reconstructed the summaries from
+stored responses. All samples shared one historical funding settlement;
+the mark response supplied no independent exchange timestamp. This tests
+collection, not profitability. Before calibrating the model, collect across
+multiple settlement boundaries and measure coverage and synchronization
+failures. This run is not in the December ZIP.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

@@ -52,6 +52,28 @@ and closes remaining exposure at the final in-sample close; out-of-sample
 signals retain earlier history but exclude split-spanning trades. These
 conventions can change metrics relative to archived results.
 
+## Read-only market observations
+
+```bash
+python3 -m research.observe --count 3 --interval 2 --out-dir research_store/observations
+python3 -m research.verify research_store/observations
+```
+
+The public collector resolves UBTC/USDC from spot metadata and records
+separate spot and BTC perpetual depth, mark context and recent funding
+responses. Use a synchronized UTC clock. The interval is a pause between
+samples, not a fixed sampling frequency. Each sample must complete in 10 s;
+books must be at most 5 s old, no more than 2 s apart, and advance between
+samples. Requests are sequential, not atomic. Mark timestamps bound local
+request and receipt only, not the exchange calculation time. Indicative
+funding is distinct from historical rates; deduplicate settlements by event
+time across samples. Neither rate proves an account payment.
+
+Entry basis compares perpetual bid to spot ask; exit compares perpetual ask
+to spot bid. These top-of-book ratios exclude depth, fees and execution delay.
+UBTC is a distinct instrument, not independently custodied BTC. Preserve
+failed directories and use a fresh path for each run.
+
 ## Two-leg carry sensitivity
 
 Run `python3 -m research.carry_legs --dataset "$snapshot" --history research_store/development --out-dir research_store/legs`
