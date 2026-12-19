@@ -79,6 +79,21 @@ collection, not profitability. Before calibrating the model, collect across
 multiple settlement boundaries and measure coverage and synchronization
 failures. This run is not in the December ZIP.
 
+## Historical settlement coverage
+
+The historical backfill covered 72 hourly boundaries from December 16,
+2026 at 19:00 UTC through December 19 at 18:00 UTC. All 72 had a BTC
+funding record and active UBTC/USDC and BTC perpetual minute bars on both
+sides of the settlement minute. The latest event timestamp offset was
+97 ms after the hour. The median absolute change in closing basis across
+the two bars was 1.1074 bp. This is descriptive, not a funding effect:
+minute closes may represent different trade times. Live quote skew and
+missed requests across boundaries remain unmeasured.
+
+The local `research_store/experiments/settlements-v1/status.json` SHA-256 is
+`4c7f1c101cc616b618f9654987696ca214a5f3d19d01f76373e9ecd3b644d9f6`.
+The original December ZIP predates this capture.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

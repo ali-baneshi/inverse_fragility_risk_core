@@ -74,6 +74,23 @@ to spot bid. These top-of-book ratios exclude depth, fees and execution delay.
 UBTC is a distinct instrument, not independently custodied BTC. Preserve
 failed directories and use a fresh path for each run.
 
+## Historical settlement coverage
+
+```bash
+python3 -m research.settlements --hours 72 --out-dir research_store/settlements
+python3 -m research.verify research_store/settlements
+```
+
+Use a fresh directory. The rolling window covers 1–72 hourly boundaries
+with two completed minutes after the last boundary. For a settlement in
+the first minute of the hour, compare the previous minute's close with
+the following minute's close, excluding the event minute. Require trades
+on both legs in both bars. Basis is 10,000 × (perpetual close / spot close
+− 1). Missing or late events and missing or inactive legs remain in the
+denominator; one rejected hour can have multiple reasons. Duplicate events
+or bars invalidate the run. The verifier reconstructs coverage offline.
+Matching buckets do not establish simultaneous trades or executable prices.
+
 ## Two-leg carry sensitivity
 
 Run `python3 -m research.carry_legs --dataset "$snapshot" --history research_store/development --out-dir research_store/legs`
