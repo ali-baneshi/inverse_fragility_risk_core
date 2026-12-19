@@ -38,5 +38,7 @@ select = ["F"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["inverse_fragility/json_utils.py"]
+explicit_package_bases = true
+follow_imports = "silent"
+files = ["inverse_fragility/json_utils.py", "inverse_fragility/deployment.py", "research/archive.py", "research/economics.py", "research/calibration.py", "research/active.py", "research/strategy_research.py", "research/fetch_public_data.py"]
 check_untyped_defs = true

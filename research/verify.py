@@ -1,0 +1,49 @@
+"""Verify stored evidence and independently reconstruct paired point estimates."""
+
+import argparse
+import json
+import math
+import statistics
+from pathlib import Path
+
+from research.active import POLICIES, ExperimentSpec, analyze, stream
+from research.archive import verify
+
+
+def check(directory: Path) -> dict:
+    verify(directory)
+    specification = json.loads((directory / "specification.json").read_bytes())
+    if "spec" not in specification:
+        return {"status": "verified artifacts"}
+    spec = ExperimentSpec(**specification["spec"])
+    groups = []
+    differences = []
+    for number in range(spec.groups):
+        group = json.loads((directory / f"group-{number:04d}.json").read_bytes())
+        if group["index"] != number or group["training"] != stream(spec, number, "training"):
+            raise ValueError("group identity mismatch")
+        for index, path in enumerate(group["paths"]):
+            if path["seed"] != stream(spec, number, "evaluation", index):
+                raise ValueError("path identity mismatch")
+            policies = path["policies"]
+            if set(policies) != set(POLICIES) or policies["cash"]["final_equity"] != specification["initial"]:
+                raise ValueError("policy coverage mismatch")
+            if not group["plan"]["deploy"] and policies["deployment"] != policies["cash"]:
+                raise ValueError("blocked policy participated")
+            for row in policies.values():
+                if sum(row["actions"].values()) != spec.steps:
+                    raise ValueError("incomplete decisions")
+            differences.append(policies["kernel"]["max_drawdown"] - policies["matched"]["max_drawdown"])
+        groups.append(group)
+    recorded = json.loads((directory / "metrics.json").read_bytes())
+    if not math.isclose(recorded["drawdown_pp"], 100 * statistics.fmean(differences), abs_tol=1e-10):
+        raise ValueError("paired mean mismatch")
+    if recorded != analyze(groups, spec):
+        raise ValueError("stored summary differs from reconstructed outcomes")
+    return {"status": "verified", "paths": len(differences), "drawdown_pp": recorded["drawdown_pp"]}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    print(json.dumps(check(parser.parse_args().directory)))
