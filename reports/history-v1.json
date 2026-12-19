@@ -1,0 +1,52 @@
+{
+  "specification": {
+    "days": 180,
+    "folds": 3,
+    "policy": "flat restart, discard spanning signals",
+    "reserved_days": 180,
+    "study": "expanding_v1"
+  },
+  "provenance": {
+    "implementation": "CPython",
+    "python": "3.14.10",
+    "revision": "367d695b41ad710b509e05653b2e579fb56cd6cd",
+    "source_sha256": {
+      "examples/__init__.py": "6e9f8d36d65e229d5e5809a24757ec5a6375e905e46edfa2e1ea8b8f9338eef4",
+      "examples/adapter_example.py": "eba816003d7a271f50d4f8368ad4a09445f25675478140fa7b38a15cb0c45684",
+      "examples/demo_scenarios.py": "4373294f1e528ac9ea6f4966ce3516701238ba9f93a20c3563a32e9fc47dfffc",
+      "examples/pipeline_demo.py": "7301f2f3db265cc796b2364fd652825d15f1138c46c5986b07c5ce61378c8abb",
+      "examples/reference_bot.py": "d70b43b46a37e99ffae002b82a06be857711b1379656b645c2d376a3959ebf75",
+      "inverse_fragility/__init__.py": "3c6a3df6f6e4e034da682994c807d949e36cbc10b858f9d1fda30409e271ae3f",
+      "inverse_fragility/cli.py": "e13870dfc8a8521bb386ba99ff0cee9db0528d71ff594042c9d9787b071093c1",
+      "inverse_fragility/deployment.py": "d61e26fa4a3c1e0d04e44986bcd52e3453ea83b8d4b4f7027f36274e089dc2eb",
+      "inverse_fragility/file_ownership.py": "6ac97570e8ac861b1413054ff2d33dabab0f8a77ca0b059b4a63614bc9a26234",
+      "inverse_fragility/forensics.py": "d24241a759f6f32ed5072558f8ff62fe28830a524bb9dfa8fe7484f283d1b1eb",
+      "inverse_fragility/hyperliquid_paper.py": "a46139d97a406a03bf753df8894688837f87f8462c302b97d207d5024fb12589",
+      "inverse_fragility/json_utils.py": "373ffd7ba39ba5ec3e8fb1a7aca02a99e2e8c3305aa1f534cbafebcd59dc1e40",
+      "inverse_fragility/market_stress.py": "557267c732f41a7b6e32e21dd97930b1dd2fe041ec369928792fff5750775fc1",
+      "inverse_fragility/risk_core.py": "8ff6c0651cc080d0fd33f2e403c0a80488d45d511e39d69c6e417cd6dcba20c9",
+      "inverse_fragility/sidecar.py": "b5b925308cb7bcb47d861b81bc276485183adf6eceb658dd4319dd4d425339cc",
+      "inverse_fragility/xray.py": "316ddb6b063d95b3b84798bcb8e215539d3b533a764107ce88581149acf1c8bc",
+      "research/ACTIVE_PROTOCOL.md": "08e003efb972d7fb1c5a71d4cc7bc6e7012a81392fc3ef6df760eec734609eba",
+      "research/PREREGISTRATION.md": "22d94370d8761f27c409e02ecff49b89b91f25ccccc9d74e265cd62d78d53351",
+      "research/README.md": "e262cab51b4ba08e472e4a8cc497a727b849e525f3a6440370775a6c169ce784",
+      "research/active.py": "e24712e80f335418347dd02c82554b840f2d52751263f09f1092283b209bf24b",
+      "research/archive.py": "f5807fe73512fde7f30431b8a3b85baafa8e32cb450db95d99e1abf0995cda02",
+      "research/calibration.py": "fd04ac4eafe550569917fb5f400ffff75f2dbb7099d8704cccc941449c0294d2",
+      "research/economics.py": "2200590f361ae21c2984ffe34698dc9753a66119fcc1bb5b2d8100beb01f9ba1",
+      "research/fetch_public_data.py": "c2ed6fb3ca3f87584b67fb6375c9b11a1f6153886183fd6155c21931d6f00e3c",
+      "research/soak_release.py": "8f47dcd3ead5f066d1d11a83d979fb2091c4591862d9b8ebb694ca8d0a242e1c",
+      "research/strategy_research.py": "b68fc53da637e4a4813fd0f6c3c2a080f3e42575a1fd471cb16f75b97a198ed9",
+      "research/synthetic_closure.py": "0f72e7e5e38ea3a2405bacf92dcbd20eac21e93edd041da91242feea8b7f828b",
+      "research/test_research.py": "4325fbacd1526c022f701c10197ccaa46da97ad47f5cd4dfcc1c30285403b600",
+      "research/verify.py": "fbe64f363a58bb0aa9dc6c050b36111a0791d9888bb8e7e767ece7ba77094e10",
+      "research/walk_forward.py": "cf83d88c512cbeb434041d7bd6ba3d4387d42a4ce20ffd7427e6e4b40ebc950c"
+    }
+  },
+  "failed": {
+    "detail": "incomplete funding while carry exposed on 2023-07-02",
+    "error": "ValueError",
+    "status": "failed"
+  },
+  "dataset_id": "67de53f846b01f5912776d6ef19f6fdf2d024539e384b4ad9f97948e45e5708d"
+}

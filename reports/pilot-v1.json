@@ -1,0 +1,276 @@
+{
+  "specification": {
+    "config": {
+      "canary_floor_ratio": 0.85,
+      "canary_ratio": 0.05,
+      "canary_unlock_ret": 0.12,
+      "canary_unlock_sec": 86400,
+      "canary_unlock_trades": 15,
+      "config_timelock_sec": 86400,
+      "hedge_alpha": 0.25,
+      "initial_floor_ratio": 0.75,
+      "lease_ttl_sec": 30,
+      "max_in_flight_reservations": 1024,
+      "max_recon_drift": 0.02,
+      "max_s_struct": 0.3,
+      "max_slippage_vol_mult": 0.5,
+      "min_s_price": 10,
+      "vol_floor": 0.03
+    },
+    "cost": 0.0007,
+    "initial": 10000,
+    "pilot_digest": null,
+    "policies": [
+      "cash",
+      "raw",
+      "quarter",
+      "half",
+      "three_quarters",
+      "matched",
+      "volatility",
+      "price",
+      "kernel",
+      "deployment"
+    ],
+    "spec": {
+      "groups": 30,
+      "paths": 100,
+      "regime": "clustered",
+      "resamples": 10000,
+      "seed": 90173,
+      "stage": "pilot",
+      "steps": 252
+    }
+  },
+  "provenance": {
+    "implementation": "CPython",
+    "python": "3.14.10",
+    "revision": "367d695b41ad710b509e05653b2e579fb56cd6cd",
+    "source_sha256": {
+      "examples/__init__.py": "6e9f8d36d65e229d5e5809a24757ec5a6375e905e46edfa2e1ea8b8f9338eef4",
+      "inverse_fragility/__init__.py": "3c6a3df6f6e4e034da682994c807d949e36cbc10b858f9d1fda30409e271ae3f",
+      "inverse_fragility/deployment.py": "d61e26fa4a3c1e0d04e44986bcd52e3453ea83b8d4b4f7027f36274e089dc2eb",
+      "inverse_fragility/json_utils.py": "373ffd7ba39ba5ec3e8fb1a7aca02a99e2e8c3305aa1f534cbafebcd59dc1e40",
+      "inverse_fragility/risk_core.py": "8ff6c0651cc080d0fd33f2e403c0a80488d45d511e39d69c6e417cd6dcba20c9",
+      "inverse_fragility/xray.py": "316ddb6b063d95b3b84798bcb8e215539d3b533a764107ce88581149acf1c8bc",
+      "research/ACTIVE_PROTOCOL.md": "08e003efb972d7fb1c5a71d4cc7bc6e7012a81392fc3ef6df760eec734609eba",
+      "research/active.py": "e24712e80f335418347dd02c82554b840f2d52751263f09f1092283b209bf24b",
+      "research/archive.py": "f5807fe73512fde7f30431b8a3b85baafa8e32cb450db95d99e1abf0995cda02",
+      "research/calibration.py": "fd04ac4eafe550569917fb5f400ffff75f2dbb7099d8704cccc941449c0294d2",
+      "research/economics.py": "2200590f361ae21c2984ffe34698dc9753a66119fcc1bb5b2d8100beb01f9ba1"
+    }
+  },
+  "metrics": {
+    "classification": "INCONCLUSIVE",
+    "daily_log_ci": [
+      -0.000005715407541523124,
+      0.000007826892920051486
+    ],
+    "daily_log_delta": 8.92203353296221e-7,
+    "deployments": 0,
+    "drawdown_ci": [
+      -0.6906144127735396,
+      -0.36299722981022287
+    ],
+    "drawdown_pp": -0.5321205650080979,
+    "group_se_pp": 0.07909674529391907,
+    "planned_groups": 30,
+    "policies": {
+      "cash": {
+        "actions": {
+          "CASH": 756000
+        },
+        "avoided_losses": 24033.31237163457,
+        "cost": 0,
+        "final_equity": 10000,
+        "hit_rate": 0,
+        "log_growth": 0,
+        "longest_drawdown_steps": 0,
+        "max_drawdown": 0,
+        "mean_exposure": 0,
+        "median_wealth": 10000,
+        "missed_gains": 29258.395995304556,
+        "ruined": 0,
+        "trades": 0,
+        "unrecovered_steps": 0,
+        "worst_5pct_mean": 10000
+      },
+      "deployment": {
+        "actions": {
+          "CASH": 756000
+        },
+        "avoided_losses": 24033.31237163457,
+        "cost": 0,
+        "final_equity": 10000,
+        "hit_rate": 0,
+        "log_growth": 0,
+        "longest_drawdown_steps": 0,
+        "max_drawdown": 0,
+        "mean_exposure": 0,
+        "median_wealth": 10000,
+        "missed_gains": 29258.395995304556,
+        "ruined": 0,
+        "trades": 0,
+        "unrecovered_steps": 0,
+        "worst_5pct_mean": 10000
+      },
+      "half": {
+        "actions": {
+          "STATIC": 756000
+        },
+        "avoided_losses": 13739.334646493639,
+        "cost": 2018.0027756563986,
+        "final_equity": 12961.203511579974,
+        "hit_rate": 0.4106666666666667,
+        "log_growth": 0.0008445596122342492,
+        "longest_drawdown_steps": 119.08566666666667,
+        "max_drawdown": 0.24100402543220018,
+        "mean_exposure": 0.499999541969085,
+        "median_wealth": 12331.688538284598,
+        "missed_gains": 16700.54331312153,
+        "ruined": 0,
+        "trades": 252,
+        "unrecovered_steps": 77.83166666666666,
+        "worst_5pct_mean": 6439.277599636982
+      },
+      "kernel": {
+        "actions": {
+          "CANARY": 1158,
+          "REJECT": 140,
+          "RESIZE": 754702
+        },
+        "avoided_losses": 18512.399795461835,
+        "cost": 1125.3743124420075,
+        "final_equity": 11654.09128375923,
+        "hit_rate": 0.04666666666666667,
+        "log_growth": 0.0005440215191358382,
+        "longest_drawdown_steps": 118.148,
+        "max_drawdown": 0.14317344615469527,
+        "mean_exposure": 0.29334381939476606,
+        "median_wealth": 11419.231038394844,
+        "missed_gains": 22483.18126308906,
+        "ruined": 0,
+        "trades": 251.95333333333335,
+        "unrecovered_steps": 76.58566666666667,
+        "worst_5pct_mean": 8072.417111134436
+      },
+      "matched": {
+        "actions": {
+          "STATIC": 756000
+        },
+        "avoided_losses": 18345.719810105544,
+        "cost": 1123.4966902271308,
+        "final_equity": 11652.847009483485,
+        "hit_rate": 0.084,
+        "log_growth": 0.000543129315782542,
+        "longest_drawdown_steps": 116.46,
+        "max_drawdown": 0.14849465180477622,
+        "mean_exposure": 0.2941620773708569,
+        "median_wealth": 11440.970183832695,
+        "missed_gains": 22314.41440741721,
+        "ruined": 0,
+        "trades": 252,
+        "unrecovered_steps": 74.26233333333333,
+        "worst_5pct_mean": 7815.19665349015
+      },
+      "price": {
+        "actions": {
+          "REJECT": 382,
+          "RESIZE": 755618
+        },
+        "avoided_losses": 11890.555919156068,
+        "cost": 3021.658611664552,
+        "final_equity": 14510.124902457786,
+        "hit_rate": 0.528,
+        "log_growth": 0.0011029977058216551,
+        "longest_drawdown_steps": 138.30266666666665,
+        "max_drawdown": 0.2529043343557631,
+        "mean_exposure": 0.6483177250673509,
+        "median_wealth": 12230.102768351855,
+        "missed_gains": 13698.23120785403,
+        "ruined": 0,
+        "trades": 251.87266666666667,
+        "unrecovered_steps": 104.21433333333333,
+        "worst_5pct_mean": 7691.833113440728
+      },
+      "quarter": {
+        "actions": {
+          "STATIC": 756000
+        },
+        "avoided_losses": 19264.10324991376,
+        "cost": 943.7242904517152,
+        "final_equity": 11389.88043771294,
+        "hit_rate": 0.04133333333333333,
+        "log_growth": 0.00047035936965109364,
+        "longest_drawdown_steps": 116.00533333333334,
+        "max_drawdown": 0.1274875920573647,
+        "mean_exposure": 0.24999952789243912,
+        "median_wealth": 11228.880247390272,
+        "missed_gains": 23433.755181899214,
+        "ruined": 0,
+        "trades": 252,
+        "unrecovered_steps": 73.53533333333333,
+        "worst_5pct_mean": 8128.334220494126
+      },
+      "raw": {
+        "actions": {
+          "STATIC": 756000
+        },
+        "avoided_losses": 0.011989568648190651,
+        "cost": 4625.639704628105,
+        "final_equity": 16750.22877266523,
+        "hit_rate": 0.881,
+        "log_growth": 0.0013005653868199912,
+        "longest_drawdown_steps": 124.92733333333334,
+        "max_drawdown": 0.4310602593455007,
+        "mean_exposure": 0.9999995330055471,
+        "median_wealth": 13924.470010122708,
+        "missed_gains": 0.014583447627206342,
+        "ruined": 0,
+        "trades": 252,
+        "unrecovered_steps": 86.002,
+        "worst_5pct_mean": 3721.8664729471247
+      },
+      "three_quarters": {
+        "actions": {
+          "STATIC": 756000
+        },
+        "avoided_losses": 7356.101413824378,
+        "cost": 3239.2418423925233,
+        "final_equity": 14738.279739307962,
+        "hit_rate": 0.7203333333333334,
+        "log_growth": 0.0011218139508006946,
+        "longest_drawdown_steps": 122.09666666666666,
+        "max_drawdown": 0.3418007640032304,
+        "mean_exposure": 0.7499995438999502,
+        "median_wealth": 13244.031986266356,
+        "missed_gains": 8935.531351277492,
+        "ruined": 0,
+        "trades": 252,
+        "unrecovered_steps": 81.35833333333333,
+        "worst_5pct_mean": 4966.21789017302
+      },
+      "volatility": {
+        "actions": {
+          "RESIZE": 756000
+        },
+        "avoided_losses": 10967.090559308717,
+        "cost": 3241.743849126544,
+        "final_equity": 14860.42778022227,
+        "hit_rate": 0.5373333333333333,
+        "log_growth": 0.0012891702569594787,
+        "longest_drawdown_steps": 113.54233333333333,
+        "max_drawdown": 0.2751869029481302,
+        "mean_exposure": 0.7478179580517751,
+        "median_wealth": 13808.469521872952,
+        "missed_gains": 12464.076177951909,
+        "ruined": 0,
+        "trades": 252,
+        "unrecovered_steps": 70.221,
+        "worst_5pct_mean": 6200.55760899391
+      }
+    },
+    "stage": "pilot"
+  },
+  "status_sha256": "896e02cc77e477528669db3193287a3bbd377ee911ebef8fc38d0b367a25f819"
+}

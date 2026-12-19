@@ -17,19 +17,29 @@ of this synthetic study.
 
 ## Reproduce
 
+Use fresh output directories. Keep the same source and Git revision between
+pilot and confirmation. The full active study is CPU-intensive.
+
 ```bash
-python3 -m research.fetch_public_data            # fresh public snapshot + SHA-256 manifest
-python3 -m research.strategy_research            # full 5-stage study
-python3 -m research.test_research                 # fast offline checks (synthetic fixture)
+python3 -m research.test_research
+python3 -m research.active --out-dir research_store/pilot
+python3 -m research.active --pilot research_store/pilot --out-dir research_store/confirmation
+python3 -m research.verify research_store/confirmation
+python3 -m research.fetch_public_data
+snapshot=research_store/datasets/REPLACE_WITH_PRINTED_ID
+python3 -m research.fetch_public_data --verify "$snapshot"
+python3 -m research.walk_forward --dataset "$snapshot" --out-dir research_store/development
+python3 -m research.verify research_store/development
 ```
 
-Fetching uses Hyperliquid's public `info` endpoint without keys and overwrites named datasets and manifest in `research/data/`; `--clean` first deletes **all JSON files** there. The runner overwrites named state/audit outputs; its `--clean` deletes matching JSONL and state files in the results directory. Preserve evidence first. Default raw data/results are ignored, but older datasets remain in Git history. Their six candle/funding hashes do not match `reports/path_a_summary.json`; those blobs do not establish its inputs. Counts and outcomes depend on data and code. The offline test runs twice on a deterministic synthetic fixture; `run_all.py` needs no fetched data.
-
-Downloads are validated before replacing dataset files; the study checks the nonempty snapshot manifest and dataset integrity before replay. A new fetch is a new dataset, not a reproduction of the archived summary. Retain inputs, manifest, code revision and invocation for any new claim.
-
-Each dataset is replaced separately. An interrupted refresh can leave files
-inconsistent with the previous manifest; verification rejects that snapshot,
-but the previous complete dataset is not restored automatically.
+The public fetch stages a new content-addressed snapshot. Keep the entire
+ignored store: hashes cannot recover missing data. Historical verification
+checks artifact integrity, not economic correctness. The alternative single
+split (`python3 -m research.strategy_research --dataset "$snapshot" --out-dir research_store/single`)
+uses the full dataset; do not run it on a reserved window. The expanding
+study reserves the last 90 days, restarts flat each fold and uses only the
+common training suffix following the last initial funding gap. See
+`../reports/RESEARCH_UPDATE.md` for limitations and results.
 
 Funding observations are grouped into half-open UTC days and require one
 record in each of the 24 UTC hour buckets. An incomplete day while carry is

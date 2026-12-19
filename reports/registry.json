@@ -37,6 +37,30 @@
       "events": 1001,
       "flat": false,
       "fault": "FUNDING_SETTLEMENT_UNRESOLVED"
+    },
+    {
+      "id": "pilot-v1",
+      "status": "summary_only",
+      "path": "reports/pilot-v1.json",
+      "sha256": "2ce36a994505eaf1f6d81e51c5a351f88af0567ba5ff46c512e7c2e9031cd8e7"
+    },
+    {
+      "id": "confirmation-v1",
+      "status": "summary_only",
+      "path": "reports/confirmation-v1.json",
+      "sha256": "ff7ed7db49cbf79fc9f1699b5bd29116fc1ba27d21c99e57479bad6f95ea956e"
+    },
+    {
+      "id": "history-v1",
+      "status": "failed",
+      "path": "reports/history-v1.json",
+      "sha256": "03784da4f9c31f46fcfc748e3e7917b2a18a20f1767bd245ede477e5342dab3b"
+    },
+    {
+      "id": "history-v2",
+      "status": "summary_only",
+      "path": "reports/history-v2.json",
+      "sha256": "a8911b553870c70bb6b216851c12764baf56d9ab603d4f9ce8798c30812c2f0a"
     }
   ]
 }

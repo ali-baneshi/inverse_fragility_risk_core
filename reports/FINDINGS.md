@@ -74,7 +74,7 @@ percentage points; terminal-equity differences use synthetic equity units.
 
 ## Reproduce
 
-From a fresh checkout of frozen revision `a9007c43b632fdd128e5ec3b6e50b08198336e06`, use CPython 3.12.8 and choose two new output paths outside
+From the current repository with the reference JSON present, use CPython 3.12.8 and choose two new output paths outside
 the checkout. The study uses only the Python standard library, does not download
 data, and refuses to overwrite an existing output file. For example, from the
 repository root:
@@ -82,8 +82,10 @@ repository root:
 ```sh
 python3 -c "import platform; assert platform.python_implementation() == 'CPython' and platform.python_version() == '3.12.8'"
 study_dir=$(python3 -c 'import tempfile; print(tempfile.mkdtemp(prefix="inverse-fragility-study-"))')
-python3 -m research.synthetic_closure --output "$study_dir/replay-1.json"
-python3 -m research.synthetic_closure --output "$study_dir/replay-2.json"
+mkdir "$study_dir/source"
+git archive a9007c43b632fdd128e5ec3b6e50b08198336e06 | tar -x -C "$study_dir/source"
+(cd "$study_dir/source" && python3 -m research.synthetic_closure --output "$study_dir/replay-1.json")
+(cd "$study_dir/source" && python3 -m research.synthetic_closure --output "$study_dir/replay-2.json")
 python3 - "$study_dir/replay-1.json" "$study_dir/replay-2.json" reports/synthetic_closure.json <<'PY'
 import json
 import math

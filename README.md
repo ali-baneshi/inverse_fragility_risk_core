@@ -93,6 +93,8 @@ fault acknowledgement, schemas and exact configuration defaults.
 ## Research closure
 
 The registered synthetic study is complete for its narrow offline question:
+See `reports/RESEARCH_UPDATE.md` for active-risk and walk-forward results,
+and `research/README.md` for run commands. For the original synthetic study,
 `research/PREREGISTRATION.md` fixes the design, `reports/FINDINGS.md` reports
 the result and exact reproduction steps, and `reports/synthetic_closure.json`
 preserves the paired outcomes. All three plans blocked trading, making their
