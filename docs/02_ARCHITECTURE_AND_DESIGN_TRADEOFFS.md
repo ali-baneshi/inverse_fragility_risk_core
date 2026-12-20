@@ -1,11 +1,15 @@
 # 02 — Architecture, Design Tradeoffs & Evolution
 
-This document records the design and its evolution. It is not a production certification: runtime gaps and current verification status are in `docs/PRODUCTION_READINESS_PLAN.md`. The modeled factors do not guarantee limits on losses, prevent venue liquidations, or guarantee strategy outcomes.
+This document describes implemented behavior and its limits. The
+[readiness assessment](PRODUCTION_READINESS_PLAN.md) is historical.
+For current operating constraints use the [operator guide](05_API_CLI_AND_OPERATIONS_GUIDE.md).
+Modeled limits do not cap realized losses or prevent liquidation.
 
 ## Runtime architecture and trust boundaries
 
 ```text
-CSV -> cli.py xray (xray.py + pipeline_demo.py) -> plan.json -> cli.py init -> state
+CSV -> cli.py xray (xray.py + deployment.py) -> optional plan.json
+deployable plan + initial sleeve balances -> cli.py init -> state
 adapter -> sidecar HTTP -> SidecarEngine -> RiskCore -> decision/reservation
 public HTTPS -> HyperliquidPublicClient -> PaperSession -> SidecarEngine/RiskCore
                                            |                |
@@ -22,7 +26,29 @@ public HTTPS -> HyperliquidPublicClient -> PaperSession -> SidecarEngine/RiskCor
 
 ---
 
-## 1–2. Design constraints and tradeoffs
+## Decision lifecycle
+
+| Stage | Evidence created | What remains unknown |
+| --- | --- | --- |
+| Preflight | X-Ray diagnostics and a blocked, Canary or active plan | Whether a future opportunity has an edge |
+| Admission | Decision and, for approved new risk, an in-flight reservation | Whether an external order exists or will fill |
+| Settlement | Reported fill, cancellation, cashflow or close updates | Whether caller reports match a venue |
+| Reconciliation | Snapshot, modeled exposures and discrepancy checks | Whether omitted external positions or orders exist |
+| Recovery | Local state and audit linkage; paper broker checkpoint where available | Whether external execution can safely resume |
+
+The example pipeline consumes the same deployment policy as the CLI;
+production modules do not need to run the demo. A blocked plan can carry
+default configuration values for serialization. Its `deploy` flag controls
+eligibility; those values are not permission to trade. An explicitly
+unscreened research policy is a diagnostic, never a substitute deployment.
+
+Historical replay calls the sidecar in-process. Synthetic active-risk paths
+exercise the kernel without a venue. The read-only collectors record public
+observations without running a broker. The paper runner maintains its own
+simulated cash and position ledger. Its `broker.json` checkpoint is separate
+from the sidecar commit; a process crash can leave the two out of sync.
+
+## Design constraints and tradeoffs
 
 The core uses asymmetric volatility, price-survival and concentration checks, not a complete loss distribution. Same-side risk is aggregated; limited hedge credit may under-credit diversification. Reservations bridge approval and fill; a telemetry lease gates new risk. Reduce-only approval does not guarantee venue reduction.
 
@@ -72,7 +98,7 @@ $$V_{\text{portfolio}} = \max(V_{\text{long}}, V_{\text{short}}) + \alpha \cdot 
 
 ---
 
-## 4. Guards Against Six Failure Modes
+## 4. Capacity and operational guards
 
 Price capacity first adds to the smaller side at `hedge_alpha * sigma` until sides meet, then at `sigma`; Canary subtracts committed sleeve exposure and respects capacity. Synchronization, clock and retry exceptions, reservation settlement, snapshot validation, reconciliation, timelocks, audit-before-checkpoint, persistence and paper-broker limitations are specified in `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`. These drills do not establish unattended readiness.
 

@@ -6,6 +6,11 @@ trading bot, a full order-management system, custody software or an exchange
 execution adapter. Paper fills are simulations, not live executions. No result
 here guarantees future performance or limits realized losses.
 
+Start with the [documentation map](docs/README.md) for the architecture,
+operator reference, research protocols and evidence. The [research decision](reports/RESEARCH_UPDATE.md)
+is **not to promote a strategy**. The December 20 matched timing pilot is
+pending at this documentation checkpoint.
+
 ## Module maturity and scope
 
 | Module | Scope and maturity |
@@ -14,8 +19,10 @@ here guarantees future performance or limits realized losses.
 | HTTP Sidecar | Serialized local integration, state checkpoint and audit chain; requires trusted clients and transport. |
 | CLI | Offline X-Ray, initialization, evaluation and forensic tools; evaluation is not order management. |
 | Forensics | Checks audit chain and reports metrics; an unkeyed chain cannot authenticate its writer. |
-| Paper Runner | Public-data simulated execution; no keys or real orders, no crash-resumable broker. |
-| Path A Research | Offline historical strategy experiments; results depend on data, assumptions and selection. |
+| Paper Runner | Public data, simulated broker, durable local checkpoints and post-run reconciliation; no real orders or automatic resume. |
+| Synthetic research | Separates preflight participation from active sizing; conditional on simulated returns and costs. |
+| Historical research | Immutable-by-convention snapshots and expanding development folds; no independent blind result. |
+| Public observations | Read-only paired books, funding records and displayed-depth scenarios; no account or fill confirmation. |
 | Solidity Blueprint | Unaudited conceptual guard: does not execute trades or independently verify off-chain exchange state. |
 
 The Python core and tools use Python 3.10+ and only the standard library at
@@ -90,22 +97,23 @@ coordinated rollback. Reconciliation and `/acknowledge_fault` are separate
 operator steps. See `SECURITY.md` and the operations guide for recovery,
 fault acknowledgement, schemas and exact configuration defaults.
 
-## Research closure
+## Research status
 
-The registered synthetic study is complete for its narrow offline question:
-See `reports/RESEARCH_UPDATE.md` for active-risk and walk-forward results,
-and `research/README.md` for run commands. For the original synthetic study,
-`research/PREREGISTRATION.md` fixes the design, `reports/FINDINGS.md` reports
-the result and exact reproduction steps, and `reports/synthetic_closure.json`
-preserves the paired outcomes. All three plans blocked trading, making their
-gated outcomes identical to cash. This does not establish live-market
-performance, safety, or production readiness. Reproduction uses CPython 3.12.8
-and a fresh output path; the findings include a comparison command.
+The [original synthetic study](reports/FINDINGS.md) is complete. All three
+plans stayed in cash. That tests the screen, not active risk reduction.
+The separate [active-risk comparison](research/ACTIVE_PROTOCOL.md) found
+lower mean drawdown in simulation but did not establish preserved growth.
+Neither historical sleeve qualified in the three development folds.
 
-`research/README.md`, `reports/`, `LIVE_AUDIT_REPORT.md` and
-`docs/audit_runs/INDEX.md` distinguish historical observations, including core
-v0.2.4, from current
-verification. History retains author metadata, archived data and raw logs;
+Use the [research guide](research/README.md) to distinguish offline replay,
+new public-data collection and verification of retained evidence. A fresh
+download is a new dataset. Some published results have tracked summaries
+but require local inputs and manifests for full verification. The
+[report inventory](reports/README.md) identifies those dependencies.
+
+The [audit index](docs/audit_runs/INDEX.md) and [historical paper report](LIVE_AUDIT_REPORT.md)
+describe earlier runs, not current certification. History retains author
+metadata, archived data and raw logs;
 review privacy and redistribution rights before sharing. `MANIFESTO.md` is in
 Persian. Original contributions use the MIT License in `LICENSE`; maintainers
 should confirm that choice before publishing.
