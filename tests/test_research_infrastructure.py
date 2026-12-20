@@ -259,6 +259,9 @@ class ResearchInfrastructure(unittest.TestCase):
             directory = Path(root) / "matched"
             self.capture_v2_fixture(directory, overrides)
             verify(directory)
+            result = check(directory)
+            self.assertEqual(result["status"], "verified matched V2 windows")
+            self.assertEqual(result, matched_v2.progress(directory))
             report = json.loads((directory / "matched.json").read_bytes())
             self.assertEqual(len(report["rows"]), 18)
             self.assertEqual(report["by_minutes"]["10"]["pairs"], 5)
@@ -277,6 +280,67 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertIsNone(stages["context"]["failed"]["median_ns"])
             with self.assertRaises(FileExistsError):
                 matched_v2.capture(directory)
+
+    def test_matched_v2_rejects_rehashed_inconsistent_archives(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "matched"
+            self.capture_v2_fixture(directory)
+            status = directory / "status.json"
+            manifest = json.loads(status.read_bytes())
+            slot = f"slot-{3 * HOUR - 15 * MINUTE}.json"
+            for filename, keys, value, message in (
+                ("matched.json", ["timing", "stages", "spot", "attempted"], 60, "stage coverage"),
+                ("matched.json", ["timing", "complete", "median_ns"], 31, "timing distribution"),
+                ("matched.json", ["rows", 0, "delta_bps"], 1, "comparison mismatch"),
+                ("matched.json", ["feasible"], 1, "comparison mismatch"),
+                ("provenance.json", ["source_sha256", "research/observe.py"], "bad", "source mismatch"),
+                ("specification.json", ["quantity"], 0.02, "specification mismatch"),
+                (slot, ["trace", 0, "stage"], "perp", "request timing"),
+                (slot, ["started"], 3 * HOUR, "slot start"),
+            ):
+                with self.subTest(keys=keys):
+                    path = directory / filename
+                    original = path.read_bytes()
+                    payload = json.loads(original)
+                    parent = payload
+                    for key in keys[:-1]:
+                        parent = parent[key]
+                    parent[keys[-1]] = value
+                    path.write_text(json.dumps(payload))
+                    manifest["sha256"][filename] = digest(path.read_bytes())
+                    status.write_text(json.dumps(manifest))
+                    with self.assertRaisesRegex(ValueError, message):
+                        check(directory)
+                    path.write_bytes(original)
+                    manifest["sha256"][filename] = digest(original)
+            status.write_text(json.dumps(manifest))
+            (directory / slot).unlink()
+            with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                matched_v2.progress(directory)
+            status.unlink()
+            pending = matched_v2.progress(directory)
+            self.assertEqual(pending, {"status": "incomplete", "scheduled": 61, "recorded_unverified": 60,
+                                       "next_missing_utc": "1970-01-01T02:45:00+00:00"})
+
+    def test_matched_v2_interruption_and_inadequate_coverage(self):
+        with TemporaryDirectory() as root:
+            failed = Path(root) / "failed"
+            with patch.object(matched_v2, "_Client") as client:
+                client.return_value.post.side_effect = TimeoutError("metadata")
+                with self.assertRaises(TimeoutError):
+                    matched_v2.capture(failed)
+            self.assertEqual(matched_v2.progress(failed), {"status": "failed", "error": "TimeoutError"})
+            self.assertFalse((failed / "status.json").exists())
+            directory = Path(root) / "matched"
+            targets = matched_v2.schedule(matched_v2.specification(2 * HOUR - 16 * MINUTE))
+            missed = {target: {"started": target + 5001, "error": "missed_slot", "trace": [], "elapsed_ns": None}
+                      for target in targets}
+            self.capture_v2_fixture(directory, missed)
+            result = check(directory)
+            self.assertFalse(result["feasible"])
+            self.assertEqual(result["by_minutes"]["10"], {"pairs": 0, "mean_delta_bps": None})
+            self.assertEqual(result["timing"]["missed_slots"], 61)
+            self.assertEqual(result["timing"]["complete"], {"count": 0, "median_ns": None, "max_ns": None})
 
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"

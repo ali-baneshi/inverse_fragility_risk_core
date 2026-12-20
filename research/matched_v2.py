@@ -1,15 +1,17 @@
 """Scheduled read-only matched V2 observations with request-stage timings."""
 
+import argparse
 import http.client
 import json
 import statistics
 import time
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from research import matched
-from research.archive import canonical, digest, experiment, write
+from research.archive import canonical, digest, experiment, verify, write
 from research.boundaries import now_ms
 from research.fetch_public_data import _Client
 from research.observe import collect, spot_symbol
@@ -155,3 +157,34 @@ def capture(directory: Path) -> None:
             validate_slot(target, record)
             write(directory / f"slot-{target}.json", record)
         write(directory / "matched.json", analyze(directory, spec))
+
+
+def progress(directory: Path) -> dict:
+    spec = json.loads((directory / "specification.json").read_bytes())
+    targets = schedule(spec)
+    if (directory / "status.json").exists():
+        from research.matched_v2_audit import check_matched_v2
+
+        verify(directory)
+        return check_matched_v2(directory, spec)
+    if (directory / "failed.json").exists():
+        return {"status": "failed", "error": json.loads((directory / "failed.json").read_bytes())["error"]}
+    pending = [target for target in targets if not (directory / f"slot-{target}.json").is_file()]
+    return {"status": "incomplete", "recorded_unverified": len(targets) - len(pending),
+            "scheduled": len(targets), "next_missing_utc": datetime.fromtimestamp(
+                pending[0] / 1000, timezone.utc).isoformat() if pending else None}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--status", type=Path, help="inspect a V2 archive offline")
+    mode.add_argument("--out-dir", type=Path, help="fresh V2 directory for authorized collection")
+    parser.add_argument("--allow-live", action="store_true", help="enable public network requests for --out-dir")
+    args = parser.parse_args()
+    if args.allow_live != (args.out_dir is not None):
+        parser.error("--allow-live and --out-dir must be used together")
+    if args.status is not None:
+        print(json.dumps(progress(args.status), indent=2))
+    else:
+        capture(args.out_dir)
