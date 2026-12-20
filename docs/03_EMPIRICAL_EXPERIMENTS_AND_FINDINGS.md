@@ -1,6 +1,54 @@
 # 03 — Empirical Experiments & Simulation Findings
 
-Historical results do not prove readiness or future performance and are not automatically reproduced with changed code/data. Harnesses for Experiments 1, 2 and 4–10 and some raw data are absent; tests cover selected claims. Current limitations: `docs/PRODUCTION_READINESS_PLAN.md`. Prior text: `git show 4afa9b6:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`.
+## Current evidence — December 20, 2026
+
+**Decision: no strategy promotion.** The studies answer different questions.
+Use the [detailed results](../reports/RESEARCH_UPDATE.md) for assumptions,
+effect estimates and artifact digests. The [research guide](../research/README.md)
+separates new experiments from verification of existing runs.
+
+| Study | Unit of evidence | What the result supports |
+| --- | --- | --- |
+| Original synthetic closure | Three registered cases | All plans blocked; a cash outcome cannot establish active protection. |
+| Active-risk confirmation | 30 calibration groups × 100 paired 252-day paths | Mean maximum drawdown was lower, but preserved growth was not established. This comparison bypasses preflight. |
+| Expanding historical development | Three consecutive 90-day folds | Both strategies were blocked throughout. The reserved period is not independently blind. |
+| Two-leg sensitivity | Three diagnostic opportunities, nine scenarios each | Results changed with assumed basis and margin. Repeated scenarios are not new trades. |
+| Historical funding coverage | 72 BTC hourly boundaries | Both instruments had active minute bars in the selected buckets; trade times may differ. |
+| Live book pairs | Two consecutive boundaries, four sizes each | All modeled quantities fit displayed depth. Costs exceeded 19 bp before funding in every scenario. No fills or credits were observed. |
+| Matched timing pilot | Six scheduled hours, three paired durations per hour | Pending. No completion, feasibility or effect estimate is asserted. |
+
+### How to read the confirmation
+
+The primary difference is the unscreened kernel minus a fixed fraction
+matched on **training**, not evaluation, exposure. Drawdown uses daily marks.
+The mean difference was −0.5616 percentage points (95% interval −0.7624
+to −0.3190). The mean daily log-growth difference was +0.00000225
+(−0.00000493 to +0.00001049). The growth interval includes negative values,
+so the joint success criterion was not met. These are differences, not
+annualized returns, loss bounds or predictions about a venue.
+
+The bootstrap resampled calibration groups and then paired paths within
+groups 10,000 times, using the same sampled indices for both endpoints.
+Treating all 3,000 paths as independent calibrations would ignore their shared
+training data. More bootstrap draws do not create additional markets. Five
+of 30 confirmation calibrations passed the separate deployment screen; that
+count does not describe participation by the unscreened kernel.
+
+### What would change the interpretation?
+
+Report exposure, participation and growth alongside losses. For observational
+studies distinguish a price change from a fee, an indicative rate from a
+settled rate, and a published rate from a credited payment. The matched
+control follows the event, so differences can reflect time trends. The
+[frozen design](../research/MATCHED_PROTOCOL.md) specifies how to handle
+incomplete observations; do not substitute a later window or select the
+best duration after inspection.
+
+## Earlier numbered experiments
+
+These records are not automatically reproduced by the current checkout.
+Harnesses for Experiments 1, 2 and 4–10 and some raw data are absent.
+Tests cover selected claims. Prior text: `git show 4afa9b6:docs/03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md`.
 
 ## Experiments 1–2 — Historical Floor and Bulkhead Studies
 
