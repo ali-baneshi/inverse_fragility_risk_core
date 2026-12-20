@@ -14,6 +14,7 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
+from research import matched
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -22,6 +23,61 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    @staticmethod
+    def matched_sample(target, symbol):
+        def record(response):
+            return {"sent": target, "received": target, "response": response}
+
+        levels = [[{"px": "99", "sz": "1"}], [{"px": "101", "sz": "1"}]]
+        sample = {
+            "spot": record({"coin": symbol, "time": target, "levels": levels}),
+            "perp": record({"coin": "BTC", "time": target, "levels": levels}),
+            "context": record([{"universe": [{"name": "BTC"}]}, [{"markPx": 100, "funding": 0.001}]]),
+            "funding": record([{"coin": "BTC", "time": target // HOUR * HOUR + 5, "fundingRate": 0.001}]),
+        }
+        return {"started": target, "sample": sample}
+
+    def test_matched_capture_and_coverage(self):
+        metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
+                    "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
+        launch = 2 * HOUR - 16 * MINUTE
+        spec = matched.specification(launch)
+        self.assertEqual(spec["first_hour"], 3 * HOUR)
+        with self.assertRaises(ValueError):
+            matched.schedule(dict(spec, hours=7))
+        for missing in (0, 1, 2, 6):
+            skipped = set(matched.endpoints((3 + index) * HOUR, 10)[0] for index in range(missing))
+
+            def attempt(target, symbol):
+                if target in skipped:
+                    return {"started": target, "error": "TimeoutError"}
+                return self.matched_sample(target, symbol)
+
+            with self.subTest(missing=missing), TemporaryDirectory() as root, \
+                    patch.object(matched, "_Client") as client, patch.object(matched, "now_ms", return_value=launch), \
+                    patch.object(matched, "attempt", side_effect=attempt) as calls:
+                client.return_value.post.return_value = metadata
+                directory = Path(root) / "matched"
+                matched.capture(directory)
+                self.assertEqual(calls.call_count, 61)
+                result = check(directory)
+                self.assertEqual(matched.progress(directory), result)
+                self.assertEqual(result["feasible"], missing <= 1)
+                self.assertEqual(result["by_minutes"]["10"]["pairs"], 6 - missing)
+                self.assertEqual(result["by_minutes"]["10"]["mean_delta_bps"], None if missing == 6 else 0)
+
+    def test_matched_exclusions_and_delta_direction(self):
+        hour = 3 * HOUR
+        targets = matched.endpoints(hour, 10)
+        records = {target: self.matched_sample(target, "@2") for target in targets}
+        exit_sample = records[targets[1]]["sample"]
+        exit_sample["spot"]["response"]["levels"] = [[{"px": "100", "sz": "1"}], [{"px": "101", "sz": "1"}]]
+        self.assertGreater(matched.compare(hour, 10, records, "@2")["delta_bps"], 0)
+        exit_sample["spot"]["response"]["levels"][0][0]["sz"] = "0.001"
+        self.assertEqual(matched.compare(hour, 10, records, "@2")["excluded"], "insufficient_depth")
+        exit_sample["funding"]["response"][0]["fundingRate"] = 0.002
+        self.assertEqual(matched.compare(hour, 10, records, "@2")["excluded"], "inconsistent_settlement")
+
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"
         report = json.loads(path.read_bytes())
