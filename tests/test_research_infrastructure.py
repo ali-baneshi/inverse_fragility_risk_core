@@ -14,7 +14,7 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
-from research import matched, matched_latency
+from research import matched, matched_latency, matched_v2
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -162,6 +162,57 @@ class ResearchInfrastructure(unittest.TestCase):
                 pass
             with self.assertRaisesRegex(ValueError, "matched V1"):
                 matched_latency.analyze(other)
+
+    def test_matched_v2_stages_use_monotonic_time_without_changing_sample(self):
+        target = 3 * HOUR
+        expected = self.matched_sample(target, "@2")["sample"]
+        responses = [expected[stage]["response"] for stage in matched_v2.STAGES]
+        with patch.object(matched_v2, "now_ms", return_value=target), \
+                patch("research.observe.time.time_ns", return_value=target * 1000000), \
+                patch("research.matched_v2.time.monotonic_ns", side_effect=range(10)), \
+                patch.object(matched_v2._Client, "post", side_effect=responses) as post:
+            record = matched_v2.capture_slot(target, "@2")
+        self.assertEqual(record["sample"], expected)
+        self.assertEqual(record["elapsed_ns"], 9)
+        self.assertEqual(record["trace"], [{"stage": stage, "elapsed_ns": 1}
+                                           for stage in ("spot", "perp", "context", "funding")])
+        self.assertEqual([(call.args[0]["type"], call.args[0].get("coin")) for call in post.call_args_list],
+                         [("l2Book", "@2"), ("l2Book", "BTC"), ("metaAndAssetCtxs", None), ("fundingHistory", "BTC")])
+        for changes in ({"elapsed_ns": 3}, {"trace": record["trace"][:-1]},
+                        {"trace": record["trace"][::-1]}, {"trace": [{"stage": "spot", "elapsed_ns": False},
+                                                                   *record["trace"][1:]]}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                matched_v2.validate_trace({**record, **changes})
+
+    def test_matched_v2_failure_keeps_only_attempted_stages(self):
+        target = 3 * HOUR
+        for index, stage in enumerate(matched_v2.STAGES):
+            with self.subTest(stage=stage), patch.object(matched_v2, "now_ms", return_value=target + 5000), \
+                    patch("research.matched_v2.time.monotonic_ns", side_effect=range(10)), \
+                    patch.object(matched_v2._Client, "post", side_effect=[{}] * index + [TimeoutError("private")]), \
+                    patch.object(matched_v2._Client, "_close") as close:
+                record = matched_v2.capture_slot(target, "@2")
+                close.assert_called_once()
+                self.assertEqual(record["elapsed_ns"], 2 * index + 3)
+                self.assertEqual(record["error"], "TimeoutError")
+                self.assertNotIn("sample", record)
+                self.assertNotIn("private", json.dumps(record))
+                self.assertEqual(len(record["trace"]), index + 1)
+                self.assertEqual(record["trace"][-1], {"stage": stage, "elapsed_ns": 1, "error": "TimeoutError"})
+                with self.assertRaisesRegex(ValueError, "inconsistent request error"):
+                    matched_v2.validate_trace(dict(record, error="OSError"))
+
+    def test_matched_v2_does_not_send_early_or_missed_requests(self):
+        target = 3 * HOUR
+        with patch.object(matched_v2, "now_ms", side_effect=[target - 1, target + 5001]), \
+                patch.object(matched_v2, "_TimedClient") as client:
+            with self.assertRaisesRegex(ValueError, "not due"):
+                matched_v2.capture_slot(target, "@2")
+            record = matched_v2.capture_slot(target, "@2")
+            client.assert_not_called()
+            matched_v2.validate_trace(record)
+            self.assertEqual(record, {"started": target + 5001, "error": "missed_slot",
+                                      "trace": [], "elapsed_ns": None})
 
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"

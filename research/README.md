@@ -222,6 +222,12 @@ the main verifier's endpoint exclusions. It does not independently establish
 timestamp accuracy, funding eligibility or real execution. A successful
 archive check with insufficient coverage is still an inconclusive pilot.
 
+The [prospective V2 protocol](MATCHED_PROTOCOL_V2.md) keeps the same
+acceptance rules and adds monotonic request timings and failure stages.
+Only single-slot instrumentation is provided. It has no scheduler or launch
+command. A future V2 run requires separate authorization, a reviewed runner
+and verifier, and a fresh archive. The V1 commands do not produce V2 data.
+
 ## Historical settlement coverage
 
 ```bash
