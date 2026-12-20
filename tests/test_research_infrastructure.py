@@ -65,6 +65,14 @@ class ResearchInfrastructure(unittest.TestCase):
                 self.assertEqual(result["feasible"], missing <= 1)
                 self.assertEqual(result["by_minutes"]["10"]["pairs"], 6 - missing)
                 self.assertEqual(result["by_minutes"]["10"]["mean_delta_bps"], None if missing == 6 else 0)
+                if missing == 0:
+                    report = json.loads((directory / "matched.json").read_bytes())
+                    report["rows"][0]["event"]["fees_quote"] += 0.01
+                    with self.assertRaisesRegex(ValueError, "audit mismatch: fees"):
+                        matched.reconcile(directory, spec, report)
+                    write(directory / "slot-0.json", {})
+                    with self.assertRaisesRegex(ValueError, "unexpected matched slot"):
+                        matched.reconcile(directory, spec, matched.analyze(directory, spec))
 
     def test_matched_exclusions_and_delta_direction(self):
         hour = 3 * HOUR

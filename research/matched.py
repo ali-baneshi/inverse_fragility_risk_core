@@ -10,6 +10,7 @@ from research.archive import digest, experiment, verify, write
 from research.boundaries import attempt, evaluate, now_ms
 from research.boundary_depth import FEE_BPS, round_trip
 from research.fetch_public_data import _Client
+from research.matched_audit import reconcile
 from research.observe import HOUR, spot_symbol
 
 STUDY = "matched_timing_v1"
@@ -87,6 +88,7 @@ def check_matched(directory: Path, spec: dict) -> dict:
     report = analyze(directory, spec)
     if report != json.loads((directory / "matched.json").read_bytes()):
         raise ValueError("matched report mismatch")
+    reconcile(directory, spec, report)
     return {"status": "verified matched windows", **{key: value for key, value in report.items() if key != "rows"}}
 
 
