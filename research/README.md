@@ -146,6 +146,15 @@ and target times are ordered event entry, event exit, control entry,
 control exit. A positive difference favors event timing before funding;
 `feasible` only indicates sufficient primary coverage, not a profitable trade.
 
+For completed runs, verification also rebuilds the 61-slot schedule and
+18 pairings, then independently walks the retained depth with decimal
+arithmetic for rows that reached execution modeling. It checks quantities,
+prices, fees, partial fills, event-minus-control differences, observed counts,
+means and the five-of-six primary coverage threshold. This second pass uses
+the main verifier's endpoint exclusions. It does not independently establish
+timestamp accuracy, funding eligibility or real execution. A successful
+archive check with insufficient coverage is still an inconclusive pilot.
+
 ## Historical settlement coverage
 
 ```bash
