@@ -214,6 +214,70 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(record, {"started": target + 5001, "error": "missed_slot",
                                       "trace": [], "elapsed_ns": None})
 
+    def capture_v2_fixture(self, directory, overrides=None):
+        clock = 2 * HOUR - 16 * MINUTE
+        targets = matched_v2.schedule(matched_v2.specification(clock))
+
+        def advance(seconds):
+            nonlocal clock
+            self.assertTrue(0 < seconds <= 30)
+            clock += round(seconds * 1000)
+
+        def slot(target, symbol):
+            self.assertEqual(target, clock)
+            if overrides and target in overrides:
+                return overrides[target]
+            trace = [{"stage": stage, "elapsed_ns": 5} for stage in matched_v2.STAGES]
+            return {**self.matched_sample(target, symbol), "trace": trace, "elapsed_ns": 30}
+
+        with patch.object(matched_v2, "_Client") as client, patch.object(matched_v2, "now_ms", side_effect=lambda: clock), \
+                patch.object(matched_v2.time, "sleep", side_effect=advance), \
+                patch.object(matched_v2, "capture_slot", side_effect=slot) as capture:
+            client.return_value.post.return_value = self.MATCHED_METADATA
+            matched_v2.capture(directory)
+            client.assert_called_once_with(retries=0)
+            self.assertEqual([call.args[0] for call in capture.call_args_list], targets)
+
+    def test_matched_v2_scheduler_and_unique_timing_counts(self):
+        launch = 2 * HOUR - 16 * MINUTE
+        spec = matched_v2.specification(launch)
+        self.assertEqual(spec["study"], "matched_timing_v2")
+        self.assertEqual(spec["first_hour"], 3 * HOUR)
+        self.assertEqual(len(matched_v2.schedule(spec)), 61)
+        for changed in ({"hours": 7}, {"study": matched.STUDY}, {"v2_protocol_sha256": "other"}):
+            with self.assertRaisesRegex(ValueError, "specification mismatch"):
+                matched_v2.schedule({**spec, **changed})
+        shared = matched.endpoints(3 * HOUR, 30)[3]
+        missed = matched.endpoints(3 * HOUR, 10)[0]
+        overrides = {
+            shared: {"started": shared, "error": "TimeoutError", "elapsed_ns": 23,
+                     "trace": [{"stage": "spot", "elapsed_ns": 7},
+                               {"stage": "perp", "elapsed_ns": 12, "error": "TimeoutError"}]},
+            missed: {"started": missed + 5001, "error": "missed_slot", "trace": [], "elapsed_ns": None},
+        }
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "matched"
+            self.capture_v2_fixture(directory, overrides)
+            verify(directory)
+            report = json.loads((directory / "matched.json").read_bytes())
+            self.assertEqual(len(report["rows"]), 18)
+            self.assertEqual(report["by_minutes"]["10"]["pairs"], 5)
+            self.assertEqual(report["by_minutes"]["30"]["pairs"], 4)
+            self.assertTrue(report["feasible"])
+            timing = report["timing"]
+            self.assertEqual(timing["missed_slots"], 1)
+            self.assertEqual(timing["complete"], {"count": 59, "median_ns": 30, "max_ns": 30})
+            self.assertEqual(timing["interrupted"], {"count": 1, "median_ns": 23, "max_ns": 23})
+            stages = timing["stages"]
+            self.assertEqual(stages["spot"]["successful"], {"count": 60, "median_ns": 5, "max_ns": 7})
+            self.assertEqual(stages["perp"]["attempted"], 60)
+            self.assertEqual(stages["perp"]["failed"], {"count": 1, "median_ns": 12, "max_ns": 12})
+            self.assertEqual(stages["perp"]["errors"], {"TimeoutError": 1})
+            self.assertEqual(stages["funding"]["attempted"], 59)
+            self.assertIsNone(stages["context"]["failed"]["median_ns"])
+            with self.assertRaises(FileExistsError):
+                matched_v2.capture(directory)
+
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"
         report = json.loads(path.read_bytes())
