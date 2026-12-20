@@ -185,7 +185,23 @@ Preserve the original directory. Inspect its status or verify it offline:
 ```bash
 python3 -m research.matched --status research_store/experiments/matched-v1
 python3 -m research.verify research_store/experiments/matched-v1
+python3 -m research.matched_latency research_store/experiments/matched-v1
 ```
+
+The latency command requires a completed, verified V1 archive. It prints
+JSON to stdout; redirect only **outside** the archive. Match the manifest
+digest to the published record. Join `comparisons[].targets` to
+`slots[].target` by UTC epoch millisecond. Each unique slot contributes once
+to `slot_counts` and at most once to `summary_ms`. A slot with different
+outcomes across uses is marked `mixed`; the comparison retains each reason.
+Pair-level exclusions such as insufficient depth need not imply a bad slot.
+
+The timing denominator includes rejected samples with complete, ordered
+timestamps. Each request measures receipt minus send; `span` includes gaps
+from the first send to the final receipt. `over_limit` counts spans strictly
+above 10,000 ms. Missing or disordered timings are null, not zero. Failed
+requests retain exception types but not which stage failed. These wall-clock
+measurements cannot identify the cause of a delay.
 
 To start a separately authorized replication, use `python3 -m research.matched
 --out-dir NEW_DIRECTORY`. The first center is the first whole UTC hour

@@ -14,7 +14,7 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
-from research import matched
+from research import matched, matched_latency
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -23,6 +23,9 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    MATCHED_METADATA = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
+                        "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
+
     @staticmethod
     def matched_sample(target, symbol):
         def record(response):
@@ -38,8 +41,6 @@ class ResearchInfrastructure(unittest.TestCase):
         return {"started": target, "sample": sample}
 
     def test_matched_capture_and_coverage(self):
-        metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
-                    "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
         launch = 2 * HOUR - 16 * MINUTE
         spec = matched.specification(launch)
         self.assertEqual(spec["first_hour"], 3 * HOUR)
@@ -56,7 +57,7 @@ class ResearchInfrastructure(unittest.TestCase):
             with self.subTest(missing=missing), TemporaryDirectory() as root, \
                     patch.object(matched, "_Client") as client, patch.object(matched, "now_ms", return_value=launch), \
                     patch.object(matched, "attempt", side_effect=attempt) as calls:
-                client.return_value.post.return_value = metadata
+                client.return_value.post.return_value = self.MATCHED_METADATA
                 directory = Path(root) / "matched"
                 matched.capture(directory)
                 self.assertEqual(calls.call_count, 61)
@@ -85,6 +86,82 @@ class ResearchInfrastructure(unittest.TestCase):
         self.assertEqual(matched.compare(hour, 10, records, "@2")["excluded"], "insufficient_depth")
         exit_sample["funding"]["response"][0]["fundingRate"] = 0.002
         self.assertEqual(matched.compare(hour, 10, records, "@2")["excluded"], "inconsistent_settlement")
+
+    def test_matched_latency_counts_unique_slots_and_preserves_pair_exclusions(self):
+        launch = 2 * HOUR
+        shared = matched.endpoints(3 * HOUR, 30)[3]
+        timeout, slow, limit, invalid = matched.endpoints(3 * HOUR, 10)
+        shallow = matched.endpoints(5 * HOUR, 1)[0]
+
+        def attempt(target, symbol):
+            if target == timeout:
+                return {"started": target, "error": "TimeoutError"}
+            record = self.matched_sample(target, symbol)
+            sample = record["sample"]
+            if target in (shared, slow, limit):
+                sample["funding"]["sent"] += 20
+                sample["funding"]["received"] += 10000 if target == limit else 10001
+            if target == invalid:
+                sample["context"]["received"] -= 1
+            if target == shallow:
+                sample["spot"]["response"]["levels"][1][0]["sz"] = "0.001"
+            return record
+
+        with TemporaryDirectory() as root, patch.object(matched, "_Client") as client, \
+                patch.object(matched, "now_ms", return_value=launch), \
+                patch.object(matched, "attempt", side_effect=attempt):
+            client.return_value.post.return_value = self.MATCHED_METADATA
+            directory = Path(root) / "matched"
+            matched.capture(directory)
+            report = matched_latency.analyze(directory)
+            self.assertEqual(report["source_sha256"], digest((directory / "status.json").read_bytes()))
+            self.assertEqual(report["slot_counts"], {"accepted": 57, "invalid_sample": 3, "request_failed": 1})
+            self.assertEqual(report["request_errors"], {"TimeoutError": 1})
+            self.assertEqual((report["timed_slots"], report["over_limit"]), (59, 2))
+            self.assertEqual(report["summary_ms"]["span"], {"median": 0, "max": 10001})
+            self.assertEqual(report["summary_ms"]["funding"]["max"], 9981)
+            slots = {slot["target"]: slot for slot in report["slots"]}
+            self.assertEqual(len(slots), 61)
+            self.assertIsNone(slots[timeout]["duration_ms"])
+            self.assertIsNone(slots[invalid]["duration_ms"])
+            self.assertEqual(slots[limit]["reason"], "accepted")
+            self.assertEqual(len(report["comparisons"]), 18)
+            self.assertEqual(report["excluded_pairs"], 4)
+            self.assertEqual(report["comparisons"][6]["excluded"], "insufficient_depth")
+            self.assertTrue(report["feasible"])
+            self.assertEqual(report["by_minutes"]["10"]["pairs"], 5)
+            (directory / f"slot-{shared}.json").unlink()
+            with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                matched_latency.analyze(directory)
+
+    def test_matched_latency_no_samples_and_invalid_archives(self):
+        def missed(target, symbol):
+            return {"started": target + 5001, "error": "missed_slot"}
+
+        with TemporaryDirectory() as root, patch.object(matched, "_Client") as client, \
+                patch.object(matched, "now_ms", return_value=2 * HOUR), \
+                patch.object(matched, "attempt", side_effect=missed):
+            client.return_value.post.return_value = self.MATCHED_METADATA
+            directory = Path(root) / "matched"
+            matched.capture(directory)
+            report = matched_latency.analyze(directory)
+            self.assertFalse(report["feasible"])
+            self.assertEqual(report["timed_slots"], 0)
+            self.assertEqual(report["summary_ms"]["spot"], {"median": None, "max": None})
+            self.assertEqual(report["slot_counts"], {"missed_slot": 61})
+            self.assertEqual(report["request_errors"], {})
+            self.assertEqual(report["excluded_pairs"], 18)
+            (directory / "matched.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                matched_latency.analyze(directory)
+            (directory / "status.json").unlink()
+            with self.assertRaises(FileNotFoundError):
+                matched_latency.analyze(directory)
+            other = Path(root) / "other"
+            with experiment(other, {"study": "other"}):
+                pass
+            with self.assertRaisesRegex(ValueError, "matched V1"):
+                matched_latency.analyze(other)
 
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"
