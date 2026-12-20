@@ -94,6 +94,41 @@ The local `research_store/experiments/settlements-v1/status.json` SHA-256 is
 `4c7f1c101cc616b618f9654987696ca214a5f3d19d01f76373e9ecd3b644d9f6`.
 The original December ZIP predates this capture.
 
+## Live boundary follow-up — December 20, 2026
+
+The December 19 observations at 19:00 and 20:00 UTC both bracketed their
+actual funding events. All four scheduled requests for paired books passed;
+spot and perpetual exchange timestamps differed by 525–1,144 ms. The books
+were not simultaneous. Two consecutive hours cannot estimate long-run
+availability, and four quantities on the same books are not independent.
+
+Modeled round-trip results in basis points of initial spot cost, after
+5 bp per fill on four fills, **before funding**:
+
+| BTC-equivalent quantity | 19:00 UTC | 20:00 UTC |
+|---:|---:|---:|
+| 0.001 | −20.438 | −19.794 |
+| 0.01 | −20.438 | −19.980 |
+| 0.1 | −20.694 | −20.525 |
+| 1 | −21.289 | −21.326 |
+
+All legs fit displayed depth in these independent scenarios. The published
+funding rates were 0.116405 and 0.125 bp of funding notional. Those rates
+are not account credits and have a different denominator from the table.
+At one unit the modeled break-even credits were 99.7152 and 99.9950 quote
+units. No orders were submitted. The observations do not support deploying
+a one-settlement round trip. They do not test longer holding periods.
+
+The collector's 39 recorded source hashes match Git revision `6c37e6d`.
+The tracked `boundaries-v1.json` retains the consumed levels, timestamps
+relative to each event, modeled fills and the local manifest digest. Run
+`python3 -m unittest tests.test_research_infrastructure.ResearchInfrastructure.test_published_boundary_costs_from_displayed_depth`
+to recalculate costs independently using decimal arithmetic. With the local
+archive, regenerate using `python3 -m research.boundary_depth research_store/experiments/boundaries-v1 --evidence`.
+This is separate from the December ZIP. Before further collection, freeze
+the holding horizon, fee assumptions, missing-data rules and matched
+non-settlement comparison windows.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

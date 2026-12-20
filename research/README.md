@@ -122,6 +122,9 @@ a surplus before funding. Basis points use initial spot cost, not total
 capital. The reported funding rate is not credited: the observations do
 not prove the settlement notional, eligibility, fills or actual payments.
 The books are asynchronous and cannot guarantee simultaneous execution.
+Add `--evidence` to include the price and size levels used in the scenarios
+for offline cost reconciliation. This subset cannot replace the full archive
+for verifying data freshness, provenance or funding timestamps.
 
 ## Historical settlement coverage
 

@@ -6,6 +6,8 @@ See `registry.json` for evidence status. Historical raw and protected drawdowns 
 
 Tracked summaries:
 
+- `boundaries-v1.json`: two live settlement pairs and the displayed levels used for modeled fills. See `RESEARCH_UPDATE.md` for limitations.
+
 - `FINDINGS.md` and `synthetic_closure.json`: registered cash-versus-1× study, frozen code at `a9007c4`.
 
 - `path_a_summary.json`: Path A 5-stage real-data study.
