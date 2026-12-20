@@ -36,3 +36,14 @@ feed integrity. Protect tokens from command-line and process-list disclosure.
 The paper runner uses public data and simulated fills. Neither paper results nor
 offline research validate execution, liquidity, liquidation behavior, venue
 truth, security, or future performance.
+
+## Evidence handling
+
+Treat run directories as sensitive operational records even when their
+market inputs are public. Strategy IDs, positions, file paths and console
+output can disclose local information. Keep private credentials out of
+logs and archives. Preserve an access-controlled original and review a
+copy before sharing. A matching local digest cannot authenticate its own
+manifest. Compare transferred evidence against a separately trusted digest
+before extraction. See the [operator runbook](docs/05_API_CLI_AND_OPERATIONS_GUIDE.md)
+and [evidence inventory](reports/README.md).

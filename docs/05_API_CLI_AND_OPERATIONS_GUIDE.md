@@ -292,13 +292,35 @@ Programmatic `PaperSession` requires a dedicated fresh-looking core: integrity h
 | HTTP | `http.client` reuses TLS connections and closes on success or failure. HTTP 429 and 5xx use exponential backoff and honor numeric or HTTP-date `Retry-After` across polls. Delays over `--backoff-max-sec` cause local failures until the deadline, not blocking; an invalid `Retry-After` fails the request without imposing a permanent cooldown. Malformed JSON and transient transport failures retry up to `--max-retries`. `requests` counts attempts, `successful_responses` valid JSON HTTP 200 responses, and `retries` retries scheduled within a call. Cooldowns are in memory, not coordinated across processes. |
 | Exit | Momentum flip, `--max-hold-sec` or end of run schedules `reduce_only` exits. Shutdown retries eligible pre-fill failures up to three attempts, checks funding before a closing snapshot, and preserves the original exit decision reference across partial fills; ambiguous state-changing failures are not retried. Exposure after three partial attempts marks `PAPER_SHUTDOWN_OPEN_EXPOSURE`; an exhausted close error with exposure marks `PAPER_SHUTDOWN_CLOSE_FAILED` unless already halted. Both fail the session; fault persistence can fail. |
 
-`--out-dir` contains `state.json`, `audit.jsonl`, `ticks.jsonl`, `live_run_summary.json` and, when recorded, `execution.jsonl`; redirect console separately. Summary statistics cover finite `S_price` (not reduce-only `Infinity`), `S_struct`, `sigma_eff`, spread, latency, context age/errors, broker/core gap, HTTP request/retry/reconnect counts, trades, depth, drawdown, forensics and a tamper-copy check. HTTP `failure_counts` classify status, invalid JSON, transport and oversized responses; `last_failure` records request type, attempt, start clock, status and exception type, not body/text. Ticks retain only the latest failure between ticks; successful latency includes prior failures and backoff. Crashes/startup failures can prevent summaries; network history is incomplete. Trades retain each exit's `decision_mid`, `fill_price`, `filled_qty`, `levels_consumed`; `exit_slippage_bps` is quantity-weighted, `exit_fill_count` counts all exits and `partial_exit_fill_count` nonfinal fills. Historical `partial_exit_fills` counted all fills. Default `artifacts/live_latest` is ignored; no automatic purge or copy to `reports/` occurs. Reserved names must not exist unless `--clean` deletes them; it does not resume.
+The runner reserves the following names in `--out-dir`. The default
+`artifacts/live_latest` is ignored. Use a new directory for each session.
+
+| File | What it records | When it may be missing |
+| --- | --- | --- |
+| `state.json`, `audit.jsonl` | Core state, audit head and serialized event chain | Startup or storage failure |
+| `broker.json` | Simulated ledger, pending action, close producer and sequence, tick and funding cursor, audit head and checkpoint phase | Before initialization or in older runs |
+| `ticks.jsonl` | Per-tick observations and decisions | Early startup failure |
+| `execution.jsonl` | Attempted simulated fills and displayed levels, not exchange receipts | No attempt was recorded |
+| `trades.jsonl` | Exported trade records at reporting time | Interrupted session or reporting failure |
+| `live_run_summary.json` | Final metrics, errors and run information | Crash or startup/reporting failure |
+| `run.log` | Reserved name, not automatic console capture | Redirect console output separately, e.g. to `console.log` |
+
+`--clean` deletes reserved evidence rather than resuming a session.
+It is not a directory backup or a secure erase. Preserve console output,
+ownership files and recorded evidence before any investigation.
+
+Summary statistics cover finite `S_price` (not reduce-only `Infinity`), `S_struct`, `sigma_eff`, spread, latency, context age/errors, broker/core gap, HTTP request/retry/reconnect counts, trades, depth, drawdown, forensics and a tamper-copy check. HTTP `failure_counts` classify status, invalid JSON, transport and oversized responses; `last_failure` records request type, attempt, start clock, status and exception type, not body/text. Ticks retain only the latest failure between ticks; successful latency includes prior failures and backoff. Crashes/startup failures can prevent summaries; network history is incomplete. Trades retain each exit's `decision_mid`, `fill_price`, `filled_qty`, `levels_consumed`; `exit_slippage_bps` is quantity-weighted, `exit_fill_count` counts all exits and `partial_exit_fill_count` nonfinal fills. Historical `partial_exit_fills` counted all fills.
 
 Fill slippage in basis points is `10_000 * (fill_price / decision_mid - 1)` for a buy, negated for a sell; positive is adverse. Completed-trade exit slippage is quantity-weighted with denominator `max(total_exit_qty, 1e-12)`. A stale exit's `outage_gap_bps = 10_000 * (current_mid / original_decision_mid - 1)` is a signed price change, not side-adjusted slippage. Exit gross PnL is `qty * (exit_price - entry_price)` for a long, negated for a short; net subtracts entry/exit fees and adds funding. Completed return divides net by positive initial notional; price, notional and PnL retain computed floats. A nonzero cash change absorbed by broker or sleeve cash, an underflowed fee or exit PnL, or underflowed/nonfinite estimated funding faults before booking as `PAPER_CASHFLOW_UNREPRESENTABLE`. This does not eliminate ordinary float rounding or prove venue accounting.
 
 Shutdown close and error ticks omit normal-book latency, skew, spread and context fields; related summary distributions exclude them. Funding at shutdown may lack enough tick data for independent reconstruction.
 
-Limitations: estimated funding is not finalized or cursor-durable. Timestamp checks rely on an accurate local anchor and honest venue times, cannot detect stale prices with new timestamps and can reject a fast venue clock. Approval and execution share a book without added post-approval latency. Minimum-order and price rules are absent; size metadata can change between polls. Momentum retains its active window and preceding observation; ticks, trades and equity history use disk-backed storage, and exact summary quantiles use temporary disk-backed storage. Queue position, hidden liquidity, maker rebates, cross-margin, liquidation and real order management are unmodeled. Depth need not be executable; short sessions cannot validate edge. After accounting and shutdown, broker cash is compared to sleeve equity; after snapshots, unrealized and marked equity are also compared. Finite pairs may differ by at most `max(1e-8, 16 * ulp(max(1, abs(broker), abs(core))))`; larger gaps fail and attempt a sticky fault. Agreement proves neither venue truth nor crash-safe recovery.
+Funding context is an input to the stress estimate, not evidence of a
+settled account payment. The paper checkpoint records the last funding
+hour. It does not authorize a restart or resolve missing settlements.
+An exposed hour crossing can halt the run; do not assume a zero payment.
+
+Timestamp checks rely on an accurate local anchor and honest venue times, cannot detect stale prices with new timestamps and can reject a fast venue clock. Approval and execution share a book without added post-approval latency. Minimum-order and price rules are absent; size metadata can change between polls. Momentum retains its active window and preceding observation; ticks, trades and equity history use disk-backed storage, and exact summary quantiles use temporary disk-backed storage. Queue position, hidden liquidity, maker rebates, cross-margin, liquidation and real order management are unmodeled. Depth need not be executable; short sessions cannot validate edge. After accounting and shutdown, broker cash is compared to sleeve equity; after snapshots, unrealized and marked equity are also compared. Finite pairs may differ by at most `max(1e-8, 16 * ulp(max(1, abs(broker), abs(core))))`; larger gaps fail and attempt a sticky fault. Agreement proves neither venue truth nor crash-safe recovery.
 
 ### Operator stop
 
@@ -326,8 +348,11 @@ After it has initialized, request stop and wait for its actual exit status; insp
 
 ```bash
 kill -TERM "$pid"
-wait "$pid"
+paper_status=0
+wait "$pid" || paper_status=$?
+printf 'Paper process exit: %s\n' "$paper_status"
 python3 -m inverse_fragility.forensics "$run_dir/audit.jsonl"
+python3 -m inverse_fragility.recovery "$run_dir"
 ```
 
 **Modeling assumption:** The closing action is still a simulated displayed-book fill, not an exchange order.
@@ -337,6 +362,45 @@ python3 -m inverse_fragility.forensics "$run_dir/audit.jsonl"
 ---
 
 ## 7. Operational Runbook & Known Boundaries
+
+### After a stop, crash or uncertain write
+
+1. Stop submitting new risk. Confirm that the writer has exited before
+   investigating its files. Do not remove lock files to force ownership.
+2. Preserve the directory and command line, exit status, interpreter and
+   source revision. Keep credentials out of reports. Diagnose a copy; do
+   not overwrite or truncate an audit chain to make a check pass.
+3. Run forensics and recovery separately. If your shell stops on nonzero
+   exit, record the first failure before running the second command.
+   A valid audit does not establish a flat broker, and a summary can exist
+   even when the process failed.
+4. Reconcile discrepancies before any independent new session. A paper run
+   is never resumed. For an external adapter, obtain authoritative orders,
+   fills, balances, open positions and funding history from its own system.
+   Reject duplicate or ambiguous actions rather than submitting replacements.
+
+| Observation | Interpretation and next action |
+| --- | --- |
+| Recovery reports `flat` and `resume_allowed: false` | Local finished checkpoint, evidence, audit/state binding, balances and close sequence passed checks. Archive the run. This is not an exchange acknowledgement. |
+| Missing file, `running` checkpoint after exit, or a recorded error | Incomplete or failed session. Preserve it as such; do not construct a synthetic final checkpoint. |
+| Pending action, position, reservation, halt or mismatch | Exposure is unresolved. Inspect the last consistent state and attempted fills. Never reset the core to clear a discrepancy. |
+| Changed evidence, invalid audit, state mismatch or producer sequence mismatch | Quarantine the run. Compare independently retained copies or anchors and investigate before accepting any results. |
+
+The final paper checkpoint hashes ticks, summary and any execution and
+trade exports. It does not hash the console log. The audit separately binds
+the core state. No single transaction covers those files, and their hashes
+cannot establish the integrity of a compromised host.
+
+### Choosing a research check
+
+Use `python3 -m research.verify DIRECTORY` for a completed research
+experiment, not paper recovery. For a running capture use the appropriate
+`--status` command in the [research guide](../research/README.md).
+Stop and preserve the original folder on verification failure. A dataset
+verification, experiment integrity check and broker reconciliation answer
+different questions.
+
+### Integration constraints
 
 - **Crash and reconciliation:** Reconcile balances, fills, funding and orders; never invent a capital flow to force a match. See the core and HTTP references for restart, fault, audit, lock and clock boundaries; the paper broker cannot resume.
 - **Risk scope:** Linear exposures are modeled; non-linear options or LPs need external worst-case stress notional. Monitor exchange liquidation distance separately for cross-margin accounts.

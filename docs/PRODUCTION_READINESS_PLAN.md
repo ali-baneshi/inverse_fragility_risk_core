@@ -1,5 +1,13 @@
 # Historical production readiness assessment
 
+> **December 20, 2026 reading note:** The status table below has not been
+> rescored. The current CLI checkpoints the simulated broker and offers
+> [read-only reconciliation](05_API_CLI_AND_OPERATIONS_GUIDE.md). That
+> addition does not make broker and core writes atomic or provide safe
+> restart. Public observations and scenario studies are research evidence,
+> not proof of external fills, margin safety or production readiness.
+> See the [current evidence review](03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md).
+
 This is a historical readiness assessment, not an active release plan. The
 paper runner is **not production-ready**; the following work is deferred and is
 outside the completed synthetic research scope. The table preserves its earlier

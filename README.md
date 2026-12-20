@@ -112,7 +112,8 @@ but require local inputs and manifests for full verification. The
 [report inventory](reports/README.md) identifies those dependencies.
 
 The [audit index](docs/audit_runs/INDEX.md) and [historical paper report](LIVE_AUDIT_REPORT.md)
-describe earlier runs, not current certification. History retains author
+describe earlier runs, including historical core v0.2.4, not current
+certification. History retains author
 metadata, archived data and raw logs;
 review privacy and redistribution rights before sharing. `MANIFESTO.md` is in
 Persian. Original contributions use the MIT License in `LICENSE`; maintainers
