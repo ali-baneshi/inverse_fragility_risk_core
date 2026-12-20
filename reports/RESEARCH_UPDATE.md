@@ -1,4 +1,4 @@
-# Research update — December 19, 2026
+# Research update — December 19–20, 2026
 
 ## Decision
 
@@ -129,6 +129,22 @@ This is separate from the December ZIP. Before further collection, freeze
 the holding horizon, fee assumptions, missing-data rules and matched
 non-settlement comparison windows.
 
+## Matched timing pilot — pending
+
+The [local protocol](../research/MATCHED_PROTOCOL.md) was committed at
+`6d158f2` before launch. The collector runs from a frozen copy of `7058f99`.
+It schedules six consecutive event centers from 04:00 through 09:00 UTC
+on December 20, 2026, each with a control 30 minutes later. The 61 scheduled
+snapshots cover 18 comparisons, not 18 independent market events. The last
+scheduled snapshot is at 09:45 UTC. No interim outcomes are reported.
+
+After completion, verify the archive before interpreting any results.
+Report failed endpoints and exclusions, the number of usable pairs at
+each duration, and the event return minus the control return, both after
+modeled fees and before funding. Five or more usable 10-minute pairs establish
+collection feasibility only. The 1- and 30-minute results are descriptive.
+Do not combine the two earlier settlement hours with this sample.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
@@ -144,6 +160,7 @@ python3 -m zipfile -e research_store/december-v1.zip "$restored"
 python3 -m research.evidence --store "$restored"
 python3 -m research.verify "$restored/experiments/pilot-v1"
 python3 -m research.verify "$restored/experiments/confirmation-v1"
+python3 -m research.verify "$restored/experiments/history-v2"
 ```
 
 To rebuild from the intact local store, run

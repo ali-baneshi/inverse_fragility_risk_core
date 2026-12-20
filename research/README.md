@@ -1,30 +1,72 @@
-# Path A — Real-Data Structural-Edge Research
+# Research workflows and reproducibility
 
-`inverse_fragility/risk_core.py` does not import this harness. It calls the checked-out, unfrozen `SidecarEngine` in-process, not over HTTP.
+Run from the repository root. The historical harness calls the checked-out
+`SidecarEngine` in-process, not over HTTP. The core does not import this
+harness. Public collectors use network access but do not send orders.
+For a study-by-study index see the [documentation map](../docs/README.md).
+
+## Choose the task
+
+| Goal | Input | Action |
+| --- | --- | --- |
+| Check a retained run offline | Complete experiment directory | `python3 -m research.verify DIRECTORY` |
+| Compare published December records | Local store or restored ZIP | `python3 -m research.evidence --store research_store` |
+| Exercise synthetic wiring | Fresh output path, no network | `python3 -m research.active --smoke --out-dir research_store/smoke` |
+| Study historical development | Validated snapshot | Use expanding folds below; do not consume the reserve. |
+| Monitor a running matched study | Existing directory | Use `--status`, not `--out-dir`. |
+
+Experiment runs create an exclusive output directory with
+`specification.json` and `provenance.json`. A completed run has
+`status.json` with SHA-256 digests; lock files are excluded. A caught
+failure can leave `failed.json`. A hard interruption may leave neither.
+Keep the whole directory. Never edit or complete a manifest by hand.
+The manifest detects drift, not a coordinated rewrite. Verify against a
+separately trusted digest before accepting a transferred archive.
 
 ## Synthetic research closure
 
 `PREREGISTRATION.md` fixes the separate offline synthetic study;
 `../reports/FINDINGS.md` contains its results and exact reproduction and
 comparison commands, and `../reports/synthetic_closure.json` retains all paired
-paths. With CPython 3.12.8, run `python3 -m research.synthetic_closure --output
-<new-output.json>` to generate a result without fetching data; the command
-refuses to overwrite an existing file. All three registered plans block before
+paths. For exact reproduction, follow the [frozen-source instructions](../reports/FINDINGS.md)
+using CPython 3.12.8. Running `python3 -m research.synthetic_closure --output
+<new-output.json>` in the current checkout instead tests current code. The
+command uses no network and refuses an existing output file. All three registered plans block before
 trading, so their gated outcomes are no-trade cash. This is a simulation result,
 not evidence of a live edge or a loss guarantee. The Path A summary described
 below is historical evidence with missing original inputs, not a reproduction
 of this synthetic study.
 
-## Reproduce
+## Active synthetic comparison
 
-Use fresh output directories. Keep the same source and Git revision between
-pilot and confirmation. The full active study is CPU-intensive.
+Use fresh output directories. Keep the same interpreter, relevant source
+hashes and Git revision between pilot and confirmation. A smoke run cannot
+size confirmation. The full study is CPU-intensive; `--workers` controls
+concurrency. Only the clustered specification is confirmatory. See the
+[active protocol](ACTIVE_PROTOCOL.md) before interpreting any interval.
 
 ```bash
 python3 -m research.test_research
 python3 -m research.active --out-dir research_store/pilot
+python3 -m research.verify research_store/pilot
 python3 -m research.active --pilot research_store/pilot --out-dir research_store/confirmation
 python3 -m research.verify research_store/confirmation
+```
+
+Each group file retains training identity, policy decisions summarized by
+action counts and paired path outcomes. Verification checks identities,
+participation and reconstructed summary values. It does not simulate each
+path again. Use the deployment policy to assess screen participation; use
+kernel minus matched for the primary intervention comparison. Exposure is
+matched on training observations, not forced equal after evaluation.
+
+## Historical development
+
+The fetch prints the snapshot directory. Set `snapshot` to that full
+path, or point to an existing snapshot to work offline. Skip the fetch
+when reproducing a particular input.
+
+```bash
 python3 -m research.fetch_public_data
 snapshot=research_store/datasets/REPLACE_WITH_PRINTED_ID
 python3 -m research.fetch_public_data --verify "$snapshot"
@@ -128,19 +170,32 @@ for verifying data freshness, provenance or funding timestamps.
 
 ## Matched timing pilot
 
-`MATCHED_PROTOCOL.md` fixes six UTC hours, three durations and a later
+[The matched protocol](MATCHED_PROTOCOL.md) fixes six UTC hours, three durations and a later
 non-settlement control. The collector uses 61 unique paired snapshots;
 shared endpoints are not new independent observations. It takes roughly
 six to seven hours. Use a fresh directory, a synchronized clock and
 unchanged source. Do not restart to replace missing data.
 
+The December 20, 2026 pilot is **pending** at this documentation checkpoint.
+Its frozen collector uses revision `7058f99`. The scheduled observations
+span 03:45–09:45 UTC (07:15–13:15 Tehran), not six hours of continuous
+quotes. Do not launch a replacement. Monitor the original directory:
+
 ```bash
-python3 -m research.matched --out-dir research_store/experiments/matched-v1
 python3 -m research.matched --status research_store/experiments/matched-v1
+```
+
+After collection has finished and `status.json` exists:
+
+```bash
 python3 -m research.verify research_store/experiments/matched-v1
 ```
 
-Run the status command in another terminal during collection. Only the
+To start a separately authorized replication, use `python3 -m research.matched
+--out-dir NEW_DIRECTORY`. The first center is the first whole UTC hour
+strictly more than 16 minutes after launch. The primary comparison uses
+10 minutes; 1 and 30 minutes are descriptive. Each control is centered
+30 minutes later. Shared endpoints are sampled once. Only the
 completed archive supports verification. In `matched.json`, the reasons
 and target times are ordered event entry, event exit, control entry,
 control exit. A positive difference favors event timing before funding;
@@ -197,13 +252,20 @@ forced-close cost; negative margin remains a liability. Venue impairment
 applies only to positive residual margin. These are illustrative assumptions,
 not exchange rules, calibrated probabilities or kernel performance tests.
 
-## Stages
+## Path A selection and replay
 
 1. `HYPOTHESES` fixes causal stories before parameter evaluation.
-2. Sleeves use chronological 70/30 splits; carry funding starts 2023-06-08. All 18 in-sample trials count toward `M`.
+2. The single-split study uses chronological 70/30 windows. Expanding folds instead use explicit cutoff dates. Carry history starts no earlier than 2023-06-08. All 18 in-sample trials count toward `M`.
 3. In-sample gates test ±30% neighbours (edge neighbours are probes, not extra trials), doubled friction, unmodified ETH/SOL transfer, top-three-outlier removal and minimum trade counts.
 4. `xray.py` and `derive_deployment_plan` use in-sample returns with `num_trials=M`. One-shot holdout does not determine Stage 5 config or Canary state; no retuning follows.
-5. `RiskCore`, `SidecarEngine` and `Forensics` replay protected trend/carry diagnostics, the actual carry plan and an isolated dual-sleeve run on a monotonic intraday clock.
+5. Compare `trend_deployment` and `carry_deployment` with their diagnostics. A blocked sleeve stays in cash; an admitted sleeve can still have no opportunities. `dual_sleeve` is diagnostic. `portfolio_deployment` uses eligible plans only; incompatible shared configurations produce `INCOMPATIBLE_SHARED_CONFIG`.
+
+Open exits precede entries; closing exits follow entries. Same-day
+open-to-close trades are representable, but same-day open-to-open pairs
+are skipped. Raw and protected outcomes use daily closing marks, including
+tracked vault cash. The reference ledger checks model arithmetic, not
+venue fills. Daily marks do not bound intraday loss. The two-leg sensitivity
+is a separate analysis and does not replace Path A's simplified carry model.
 
 ## Historical outcome (see `reports/path_a_summary.json`)
 
