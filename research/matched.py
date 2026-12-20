@@ -42,9 +42,10 @@ def schedule(spec: dict) -> list[int]:
                    for target in endpoints(spec["first_hour"] + index * HOUR, duration)})
 
 
-def compare(hour: int, duration: int, records: dict[int, dict], symbol: str) -> dict:
+def compare(hour: int, duration: int, records: dict[int, dict], symbol: str, *, include_context: bool = True) -> dict:
     targets = endpoints(hour, duration)
-    attempts = [evaluate(records[target], symbol, hour, target - hour) for target in targets]
+    attempts = [evaluate(records[target], symbol, hour, target - hour, include_context=include_context)
+                for target in targets]
     row: dict = {"hour": hour, "minutes": duration, "targets": targets, "delta_bps": None,
                  "reasons": [result["reason"] for result in attempts]}
     if any(reason != "accepted" for reason in row["reasons"]):
@@ -74,13 +75,17 @@ def analyze(directory: Path, spec: dict) -> dict:
     targets = schedule(spec)
     symbol = spot_symbol(json.loads((directory / "metadata.json").read_bytes()))
     records = {target: json.loads((directory / f"slot-{target}.json").read_bytes()) for target in targets}
-    rows = [compare(spec["first_hour"] + index * HOUR, duration, records, symbol)
+    return comparisons(spec, records, symbol, include_context=True)
+
+
+def comparisons(spec: dict, records: dict[int, dict], symbol: str, *, include_context: bool) -> dict:
+    rows = [compare(spec["first_hour"] + index * HOUR, duration, records, symbol, include_context=include_context)
             for index in range(spec["hours"]) for duration in DURATIONS]
     summary: dict[str, dict] = {}
     for duration in DURATIONS:
         values = [row["delta_bps"] for row in rows if row["minutes"] == duration and row["delta_bps"] is not None]
         summary[str(duration)] = {"pairs": len(values), "mean_delta_bps": statistics.fmean(values) if values else None}
-    return {"slots": len(targets), "scheduled_hours": spec["hours"], "by_minutes": summary,
+    return {"slots": len(records), "scheduled_hours": spec["hours"], "by_minutes": summary,
             "feasible": summary["10"]["pairs"] >= 5, "rows": rows}
 
 

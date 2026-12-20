@@ -14,7 +14,7 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
-from research import matched, matched_latency, matched_v2
+from research import matched, matched_latency, matched_v2, matched_v3
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -223,7 +223,8 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertTrue(0 < seconds <= 30)
             clock += round(seconds * 1000)
 
-        def slot(target, symbol):
+        def slot(target, symbol, *, stages):
+            self.assertEqual(stages, ("spot", "perp", "context", "funding"))
             self.assertEqual(target, clock)
             if overrides and target in overrides:
                 return overrides[target]
@@ -341,6 +342,67 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(result["by_minutes"]["10"], {"pairs": 0, "mean_delta_bps": None})
             self.assertEqual(result["timing"]["missed_slots"], 61)
             self.assertEqual(result["timing"]["complete"], {"count": 0, "median_ns": None, "max_ns": None})
+
+    def capture_v3_fixture(self, directory, failures=None):
+        clock = 2 * HOUR - 16 * MINUTE
+        targets = matched_v3.schedule(matched_v3.specification(clock))
+        requests = {}
+
+        def sleep(seconds):
+            nonlocal clock
+            self.assertTrue(0 < seconds <= 30)
+            clock += round(seconds * 1000)
+
+        def respond(client, payload):
+            self.assertEqual(client.retries, 0)
+            if payload == {"type": "spotMeta"}:
+                return self.MATCHED_METADATA
+            stage = {("l2Book", "@2"): "spot", ("l2Book", "BTC"): "perp",
+                     ("fundingHistory", "BTC"): "funding"}[payload["type"], payload["coin"]]
+            requests.setdefault(clock, []).append(stage)
+            if stage == "funding":
+                self.assertEqual((payload["startTime"], payload["endTime"]), (clock - 2 * HOUR, clock))
+            if failures and failures.get(clock) == stage:
+                raise TimeoutError("private")
+            return self.matched_sample(clock, "@2")["sample"][stage]["response"]
+
+        with patch.object(matched_v2.time, "time_ns", side_effect=lambda: clock * 1000000), \
+                patch.object(matched_v2.time, "sleep", side_effect=sleep), \
+                patch.object(matched_v2._Client, "post", autospec=True, side_effect=respond):
+            matched_v3.capture(directory)
+        self.assertEqual(list(requests), targets)
+        for target, calls in requests.items():
+            expected = ["spot", "perp", "funding"]
+            if failures and target in failures:
+                expected = expected[:expected.index(failures[target]) + 1]
+            self.assertEqual(calls, expected)
+
+    def test_matched_v3_schedule_and_three_request_capture(self):
+        spec = matched_v3.specification(2 * HOUR - 16 * MINUTE)
+        self.assertEqual(spec["first_hour"], 3 * HOUR)
+        self.assertEqual(len(matched_v3.schedule(spec)), 61)
+        for changed in ({"stages": list(matched_v2.STAGES)}, {"study": matched_v2.STUDY},
+                        {"v3_protocol_sha256": "other"}, {"hours": 7}):
+            with self.assertRaisesRegex(ValueError, "specification mismatch"):
+                matched_v3.schedule({**spec, **changed})
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "matched"
+            self.capture_v3_fixture(directory)
+            verify(directory)
+            report = json.loads((directory / "matched.json").read_bytes())
+            self.assertEqual(len(report["rows"]), 18)
+            self.assertTrue(all(row["delta_bps"] == 0 for row in report["rows"]))
+            self.assertEqual(set(report["timing"]["stages"]), {"spot", "perp", "funding"})
+            self.assertEqual(report["timing"]["complete"]["count"], 61)
+            for path in directory.glob("slot-*.json"):
+                sample = json.loads(path.read_bytes())["sample"]
+                self.assertEqual(set(sample), {"spot", "perp", "funding"})
+                row = summarize(sample, "@2", include_context=False)
+                self.assertFalse({"mark", "indicative_rate", "mark_sent", "mark_received"} & row.keys())
+                with self.assertRaises(KeyError):
+                    summarize(sample, "@2")
+            with self.assertRaises(FileExistsError):
+                matched_v3.capture(directory)
 
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"

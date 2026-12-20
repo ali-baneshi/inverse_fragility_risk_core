@@ -35,12 +35,13 @@ def schedule(spec: dict) -> list[int]:
 
 
 class _TimedClient(_Client):
-    def __init__(self) -> None:
+    def __init__(self, stages: tuple[str, ...]) -> None:
         super().__init__(retries=0)
+        self.stages = stages
         self.trace: list[dict] = []
 
     def post(self, payload: dict) -> Any:
-        stage = STAGES[len(self.trace)]
+        stage = self.stages[len(self.trace)]
         entry = {"stage": stage}
         start = time.monotonic_ns()
         try:
@@ -52,21 +53,21 @@ class _TimedClient(_Client):
             self.trace.append({**entry, "elapsed_ns": time.monotonic_ns() - start})
 
 
-def validate_trace(record: dict) -> None:
+def validate_trace(record: dict, stages: tuple[str, ...] = STAGES) -> None:
     trace, elapsed = record["trace"], record["elapsed_ns"]
     if record.get("error") == "missed_slot":
         if trace != [] or elapsed is not None or "sample" in record:
             raise ValueError("invalid missed slot trace")
         return
     failed = "error" in record
-    if (not isinstance(trace, list) or not 1 <= len(trace) <= len(STAGES)
+    if (not isinstance(trace, list) or not 1 <= len(trace) <= len(stages)
             or type(elapsed) is not int or elapsed < 0 or failed == ("sample" in record)
-            or not failed and len(trace) != len(STAGES)):
+            or not failed and len(trace) != len(stages)):
         raise ValueError("invalid capture trace")
     total = 0
     for index, entry in enumerate(trace):
         duration = entry["elapsed_ns"]
-        if entry["stage"] != STAGES[index] or type(duration) is not int or duration < 0:
+        if entry["stage"] != stages[index] or type(duration) is not int or duration < 0:
             raise ValueError("invalid request timing")
         if failed and index == len(trace) - 1:
             if not isinstance(entry.get("error"), str) or not entry["error"] or entry["error"] != record["error"]:
@@ -78,34 +79,34 @@ def validate_trace(record: dict) -> None:
         raise ValueError("request times exceed capture duration")
 
 
-def validate_slot(target: int, record: dict) -> None:
+def validate_slot(target: int, record: dict, stages: tuple[str, ...] = STAGES) -> None:
     started = record["started"]
     if (type(started) is not int or started < target
             or (started - target > 5000) != (record.get("error") == "missed_slot")):
-        raise ValueError("inconsistent matched V2 slot start")
-    validate_trace(record)
-    if "sample" in record and (not isinstance(record["sample"], dict) or set(record["sample"]) != set(STAGES)):
-        raise ValueError("incomplete matched V2 response set")
+        raise ValueError("inconsistent matched slot start")
+    validate_trace(record, stages)
+    if "sample" in record and (not isinstance(record["sample"], dict) or set(record["sample"]) != set(stages)):
+        raise ValueError("incomplete matched response set")
 
 
-def capture_slot(target: int, symbol: str) -> dict:
+def capture_slot(target: int, symbol: str, *, stages: tuple[str, ...] = STAGES) -> dict:
     """Record one already-due target. Scheduling and persistence belong to the runner."""
     started = now_ms()
     if started < target:
         raise ValueError("slot is not due")
     if started - target > 5000:
         return {"started": started, "error": "missed_slot", "trace": [], "elapsed_ns": None}
-    client = _TimedClient()
+    client = _TimedClient(stages)
     record: dict = {"started": started, "trace": client.trace}
     start = time.monotonic_ns()
     try:
-        record["sample"] = collect(client, symbol)
+        record["sample"] = collect(client, symbol, include_context="context" in stages)
     except REQUEST_ERRORS as error:
         record["error"] = type(error).__name__
     finally:
         record["elapsed_ns"] = time.monotonic_ns() - start
         client._close()
-    validate_trace(record)
+    validate_trace(record, stages)
     return record
 
 
@@ -114,9 +115,9 @@ def _stats(values: list[int]) -> dict:
             "max_ns": max(values, default=None)}
 
 
-def timing_summary(records: list[dict]) -> dict:
+def timing_summary(records: list[dict], stage_names: tuple[str, ...] = STAGES) -> dict:
     stages = {}
-    for stage in STAGES:
+    for stage in stage_names:
         calls = [entry for record in records for entry in record["trace"] if entry["stage"] == stage]
         stages[stage] = {
             "attempted": len(calls),
@@ -140,22 +141,26 @@ def analyze(directory: Path, spec: dict) -> dict:
     return {**report, "timing": timing_summary(records)}
 
 
+def capture_targets(directory: Path, targets: list[int], stages: tuple[str, ...]) -> None:
+    client = _Client(retries=0)
+    try:
+        metadata = client.post({"type": "spotMeta"})
+    finally:
+        client._close()
+    write(directory / "metadata.json", metadata)
+    symbol = spot_symbol(metadata)
+    for target in targets:
+        while (remaining := target - now_ms()) > 0:
+            time.sleep(min(remaining / 1000, 30))
+        record = capture_slot(target, symbol, stages=stages)
+        validate_slot(target, record, stages)
+        write(directory / f"slot-{target}.json", record)
+
+
 def capture(directory: Path) -> None:
     spec = specification(now_ms())
     with experiment(directory, spec):
-        client = _Client(retries=0)
-        try:
-            metadata = client.post({"type": "spotMeta"})
-        finally:
-            client._close()
-        write(directory / "metadata.json", metadata)
-        symbol = spot_symbol(metadata)
-        for target in schedule(spec):
-            while (remaining := target - now_ms()) > 0:
-                time.sleep(min(remaining / 1000, 30))
-            record = capture_slot(target, symbol)
-            validate_slot(target, record)
-            write(directory / f"slot-{target}.json", record)
+        capture_targets(directory, schedule(spec), STAGES)
         write(directory / "matched.json", analyze(directory, spec))
 
 
@@ -167,6 +172,10 @@ def progress(directory: Path) -> dict:
 
         verify(directory)
         return check_matched_v2(directory, spec)
+    return incomplete_status(directory, targets)
+
+
+def incomplete_status(directory: Path, targets: list[int]) -> dict:
     if (directory / "failed.json").exists():
         return {"status": "failed", "error": json.loads((directory / "failed.json").read_bytes())["error"]}
     pending = [target for target in targets if not (directory / f"slot-{target}.json").is_file()]
@@ -175,15 +184,20 @@ def progress(directory: Path) -> dict:
                 pending[0] / 1000, timezone.utc).isoformat() if pending else None}
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description: str | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=description)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--status", type=Path, help="inspect a V2 archive offline")
-    mode.add_argument("--out-dir", type=Path, help="fresh V2 directory for authorized collection")
+    mode.add_argument("--status", type=Path, help="inspect an archive offline")
+    mode.add_argument("--out-dir", type=Path, help="fresh directory for authorized collection")
     parser.add_argument("--allow-live", action="store_true", help="enable public network requests for --out-dir")
     args = parser.parse_args()
     if args.allow_live != (args.out_dir is not None):
         parser.error("--allow-live and --out-dir must be used together")
+    return args
+
+
+if __name__ == "__main__":
+    args = arguments(__doc__)
     if args.status is not None:
         print(json.dumps(progress(args.status), indent=2))
     else:

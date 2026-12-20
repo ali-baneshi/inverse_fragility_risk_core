@@ -35,7 +35,7 @@ def attempt(target: int, symbol: str) -> dict:
         client._close()
 
 
-def evaluate(record: dict, symbol: str, hour: int, offset: int) -> dict:
+def evaluate(record: dict, symbol: str, hour: int, offset: int, *, include_context: bool = True) -> dict:
     target = hour + offset
     started = record["started"]
     if not target <= started <= target + 5000:
@@ -44,7 +44,7 @@ def evaluate(record: dict, symbol: str, hour: int, offset: int) -> dict:
         return {"reason": "request_failed", "error": record["error"]}
     try:
         sample = record["sample"]
-        row = summarize(sample, symbol)
+        row = summarize(sample, symbol, include_context=include_context)
         if not started <= sample["spot"]["sent"] <= target + 5000:
             return {"reason": "missed_slot"}
         if any((row[leg]["time"] < hour) != (offset < 0) for leg in ("spot", "perp")):
