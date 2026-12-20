@@ -293,6 +293,44 @@ From the repository root, verify the completed archive using the frozen source:
 See [V2 operations](../research/README.md#matched-v2-operations) for
 interpretation and retention requirements.
 
+## Matched timing V3 launch
+
+The [three-request protocol](../research/MATCHED_PROTOCOL_V3.md) was frozen
+in `a109334`. The read-only collector launched on December 20, 2026 at
+17:00:21.196 UTC from an export of `0f4a4e951a5887f2f35c227070a4b5e2912b98bb`.
+All 49 recorded source files matched that commit. Git discovery was
+isolated from the parent repository, so the recorded revision is null.
+This local launch record is not a completion claim or independent timestamp.
+
+The 61 targets span 17:45–23:45 UTC on December 20, with six event centers
+from 18:00 through 23:00 UTC. In Tehran the first target is December 20 at
+21:15 and the last is **December 21 at 03:15**. The service
+`research-matched-v3` has automatic restarts disabled. Do not replace
+observations or pool runs. The primary requirement remains five of six
+complete 10-minute pairs.
+
+| Launch file | SHA-256 |
+| --- | --- |
+| `specification.json` | `4cfb577d4a9325a6e03bd59d0a30698cf39aad0a603c0d1166e09a4d78630138` |
+| `provenance.json` | `9c763778b18ee9d3572497695d9eb7b70dc29976347035fb38ea41630330d433` |
+| `metadata.json` | `42cfdfb55ade7e1cbf08c9fa53bc4fe2237b7a76c2450e04802c116bf188a718` |
+
+From the repository root, check progress without changing directories
+in the calling shell:
+
+```sh
+(cd research_store/source-0f4a4e9 && /usr/bin/python3 -E -s -B -m research.matched_v3 --status ../experiments/matched-v3)
+```
+
+Only after the completion manifest exists, verify from the repository root:
+
+```sh
+(cd research_store/source-0f4a4e9 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v3)
+```
+
+See [V3 operations](../research/README.md#matched-v3-operations) for the
+difference between a recorded target and a valid comparison.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

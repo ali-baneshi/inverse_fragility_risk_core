@@ -276,8 +276,8 @@ The [V3 protocol](MATCHED_PROTOCOL_V3.md) removes the context request only.
 The sequential requests are spot book, perpetual book and settled BTC
 funding history. Neither mark nor indicative rate is collected or inferred.
 The [V2 timings](../reports/RESEARCH_UPDATE.md#matched-timing-v2) motivate
-this change but cannot predict V3 coverage. No V3 collection was launched
-during implementation.
+this change but cannot predict V3 coverage. For the December 20, 2026 run,
+see the [launch record and monitoring commands](../reports/RESEARCH_UPDATE.md#matched-timing-v3-launch).
 
 Run the offline rehearsal from the repository root:
 
