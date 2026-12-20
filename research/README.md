@@ -126,6 +126,26 @@ Add `--evidence` to include the price and size levels used in the scenarios
 for offline cost reconciliation. This subset cannot replace the full archive
 for verifying data freshness, provenance or funding timestamps.
 
+## Matched timing pilot
+
+`MATCHED_PROTOCOL.md` fixes six UTC hours, three durations and a later
+non-settlement control. The collector uses 61 unique paired snapshots;
+shared endpoints are not new independent observations. It takes roughly
+six to seven hours. Use a fresh directory, a synchronized clock and
+unchanged source. Do not restart to replace missing data.
+
+```bash
+python3 -m research.matched --out-dir research_store/experiments/matched-v1
+python3 -m research.matched --status research_store/experiments/matched-v1
+python3 -m research.verify research_store/experiments/matched-v1
+```
+
+Run the status command in another terminal during collection. Only the
+completed archive supports verification. In `matched.json`, the reasons
+and target times are ordered event entry, event exit, control entry,
+control exit. A positive difference favors event timing before funding;
+`feasible` only indicates sufficient primary coverage, not a profitable trade.
+
 ## Historical settlement coverage
 
 ```bash
