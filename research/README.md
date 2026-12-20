@@ -224,6 +224,14 @@ archive check with insufficient coverage is still an inconclusive pilot.
 
 ### Matched V2 operations
 
+The [December 20 V2 archive](../reports/RESEARCH_UPDATE.md#matched-timing-v2)
+verified with only three usable primary pairs. Recheck it from the
+repository root using the original source, **not this newer checkout**:
+
+```sh
+(cd research_store/source-2ab9929 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v2)
+```
+
 The [prospective V2 protocol](MATCHED_PROTOCOL_V2.md) records the design
 at the time of its freeze. The [runner](matched_v2.py) and
 [audit](matched_v2_audit.py) now implement that design. Their availability

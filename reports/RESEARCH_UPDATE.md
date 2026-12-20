@@ -4,8 +4,8 @@
 
 Do not promote a strategy. The kernel reduced mean maximum drawdown in the
 specified synthetic comparison, but the evidence does not establish that it
-preserves growth. Historical deployment did not participate. The matched
-timing pilot missed its primary coverage threshold. Investigate collection
+preserves growth. Historical deployment did not participate. Both matched
+timing runs missed their primary coverage threshold. Investigate collection
 reliability before drawing economic conclusions.
 
 ## Paired synthetic study
@@ -195,7 +195,74 @@ Compare that digest before [offline verification](../research/README.md#matched-
 The decimal audit recomputes modeled costs and differences but uses the
 main verifier's endpoint exclusions. Neither authenticates the venue clock.
 
-## Matched timing V2 launch
+## Matched timing V2
+
+**Archive verification passed; collection feasibility failed.** Three of
+six primary 10-minute pairs qualified, below the required five. Of 61
+unique targets, none was missed, 56 returned all four responses and 51
+passed endpoint checks. Ten rejected targets excluded seven comparisons.
+
+As in V1, differences are event minus later control in bp after modeled
+fees, before funding. Letters identify exclusions, not zero returns.
+Means use unrounded paired differences. Rates are fractions from complete
+pairs only, not payments. No duration qualified at 15:00.
+
+| Event center (UTC) | 1 min | 10 min (primary) | 30 min | Observed event rate |
+| --- | ---: | ---: | ---: | ---: |
+| 11:00 | −2.570362 | −0.001926 | +1.994002 | −0.0000036507 |
+| 12:00 | A | −0.208719 | +1.331345 | −0.0000012449 |
+| 13:00 | +1.478312 | B | −0.124852 | +0.0000004811 |
+| 14:00 | +0.813037 | C | +2.849065 | +0.0000125 |
+| 15:00 | D | E, G | F | — |
+| 16:00 | H, I, J | −0.648570 | −2.469163 | −0.0000008748 |
+| Complete pairs | 3/6 | 3/6 | 5/6 | |
+| Mean (bp) | −0.093004 | −0.286405 | +0.716079 | |
+
+The 1- and 30-minute results are descriptive. The positive 30-minute
+mean is not a substitute for primary coverage or evidence of profitability.
+Shared targets, time trends and missing observations limit interpretation.
+
+### V2 exclusions and timing
+
+| ID | Target UTC | First failing check | Additional observed violation |
+| --- | --- | --- | --- |
+| A | 12:29:30 | Context timeout | — |
+| B | 13:35:00 | 16,444 ms span | — |
+| C | 14:25:00 | 16,357 ms span | 3,765 ms book skew |
+| D | 15:00:30 | 12,302 ms span | — |
+| E | 15:05:00 | Context timeout | — |
+| F | 15:15:00 | 20,967 ms span | 8,203 ms skew; 7,827 ms spot age |
+| G | 15:35:00 | 2,097 ms book skew | — |
+| H | 16:00:30 | Context timeout | — |
+| I | 16:29:30 | Spot timeout | — |
+| J | 16:30:30 | Context timeout | — |
+
+The span is wall-clock time from spot send through funding receipt.
+F served as both event exit and control entry; count it once. Additional
+violations are diagnostics from the raw timestamps, not extra exclusions.
+In particular, both the 14:00 and 15:00 primary comparisons had excessive
+skew independently of context latency.
+
+Monotonic durations in seconds (median / maximum), rounded to milliseconds.
+A stage success means a response returned, not that the slot qualified.
+All five interruptions were `TimeoutError`. No subsequent stage ran after
+a failed request.
+
+| Stage | Attempts | Successful | Success seconds | Failed | Failure seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spot | 61 | 60 | 1.375 / 15.746 | 1 | 23.421 / 23.421 |
+| Perpetual | 60 | 60 | 0.501 / 4.904 | 0 | — |
+| Context | 60 | 56 | 1.120 / 9.424 | 4 | 22.825 / 30.369 |
+| Funding | 56 | 56 | 0.511 / 2.171 | 0 | — |
+| Entire sequence | 61 | 56 | 4.030 / 20.967 | 5 | 26.522 / 32.888 |
+
+Context supplies the mark and indicative rate, neither used in the
+matched return or settled funding comparison. Omitting that request is a
+prospective reliability test, not a correction to V2. Failed requests
+do not reveal how a subsequent funding request would have behaved.
+These timings cannot identify the underlying network or venue cause.
+
+### V2 provenance and verification
 
 The [V2 protocol](../research/MATCHED_PROTOCOL_V2.md) was frozen before the
 runner was completed. On December 20, 2026 at 10:15:00.743 UTC, the read-only
@@ -204,11 +271,10 @@ All 47 source hashes matched that revision. The export is isolated from
 the parent Git checkout, so its recorded revision is null. The launch
 record is local, not an independent timestamp or a completion claim.
 
-The 61 targets span 10:45–16:45 UTC (14:15–20:15 Tehran), with six event
-centers from 11:00 through 16:00 UTC. The user service
-`research-matched-v2` has no automatic restarts. Do not replace missed
-slots, restart the study or combine it with V1. No interim outcomes are
-reported. The primary requirement remains five of six 10-minute pairs.
+The 61 targets spanned 10:45–16:45 UTC (14:15–20:15 Tehran). No automatic
+restarts were enabled. Preserve V2 separately from V1 and the December ZIP.
+The final `status.json` SHA-256 is
+`c7c7bc01f3f3d3a11dabbd041fee97579ad7abb6804201e27ecd8c5321985852`.
 
 Launch SHA-256 digests, separate from the final manifest:
 
@@ -218,15 +284,12 @@ Launch SHA-256 digests, separate from the final manifest:
 | `provenance.json` | `c627b4dd6673ee379c90a2e3f55ec960a0f177b6655ea4336c99326a17c0ccd4` |
 | `metadata.json` | `42cfdfb55ade7e1cbf08c9fa53bc4fe2237b7a76c2450e04802c116bf188a718` |
 
-From the repository root, inspect progress using the frozen source:
+From the repository root, verify the completed archive using the frozen source:
 
 ```sh
-cd research_store/source-2ab9929
-/usr/bin/python3 -E -s -B -m research.matched_v2 --status ../experiments/matched-v2
+(cd research_store/source-2ab9929 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v2)
 ```
 
-Only after `status.json` exists, from that same source directory run
-`/usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v2`.
 See [V2 operations](../research/README.md#matched-v2-operations) for
 interpretation and retention requirements.
 
