@@ -4,7 +4,9 @@
 
 Do not promote a strategy. The kernel reduced mean maximum drawdown in the
 specified synthetic comparison, but the evidence does not establish that it
-preserves growth. Historical deployment did not participate.
+preserves growth. Historical deployment did not participate. The matched
+timing pilot missed its primary coverage threshold. Investigate collection
+reliability before drawing economic conclusions.
 
 ## Paired synthetic study
 
@@ -125,25 +127,73 @@ relative to each event, modeled fills and the local manifest digest. Run
 `python3 -m unittest tests.test_research_infrastructure.ResearchInfrastructure.test_published_boundary_costs_from_displayed_depth`
 to recalculate costs independently using decimal arithmetic. With the local
 archive, regenerate using `python3 -m research.boundary_depth research_store/experiments/boundaries-v1 --evidence`.
-This is separate from the December ZIP. Before further collection, freeze
-the holding horizon, fee assumptions, missing-data rules and matched
-non-settlement comparison windows.
+This is separate from the December ZIP. The subsequent pilot fixed its
+horizons, fees, missing-data rules and controls before collection.
 
-## Matched timing pilot — pending
+## Matched timing pilot V1
 
 The [local protocol](../research/MATCHED_PROTOCOL.md) was committed at
-`6d158f2` before launch. The collector runs from a frozen copy of `7058f99`.
-It schedules six consecutive event centers from 04:00 through 09:00 UTC
-on December 20, 2026, each with a control 30 minutes later. The 61 scheduled
-snapshots cover 18 comparisons, not 18 independent market events. The last
-scheduled snapshot is at 09:45 UTC. No interim outcomes are reported.
+`6d158f2` before launch. The collector ran from a frozen copy of `7058f99`
+on December 20, 2026, from the first scheduled slot at 03:45 UTC through
+the last at 09:45 UTC. **Archive verification passed; collection feasibility
+did not.** Only four of six 10-minute pairs qualified; five were required.
+The two earlier settlement hours are not part of this study.
 
-After completion, verify the archive before interpreting any results.
-Report failed endpoints and exclusions, the number of usable pairs at
-each duration, and the event return minus the control return, both after
-modeled fees and before funding. Five or more usable 10-minute pairs establish
-collection feasibility only. The 1- and 30-minute results are descriptive.
-Do not combine the two earlier settlement hours with this sample.
+Each cell is the event return minus the return around a control centered
+30 minutes later, in basis points of each window's initial spot cost.
+Both model 0.01 BTC long spot and short perpetual, with four displayed-depth
+fills at 5 bp per fill, before funding. Positive favors the event. Letters
+refer to excluded slots below, not zero returns. Means use unrounded values.
+
+| Event center (UTC) | 1 min | 10 min (primary) | 30 min | Observed event rate (fraction) |
+| --- | ---: | ---: | ---: | ---: |
+| 04:00 | −0.452204 | −0.765178 | −1.068301 | 0.0000106682 |
+| 05:00 | C | B | A | — |
+| 06:00 | F | D, E | −3.073723 | 0.0000081799 |
+| 07:00 | G | +0.025688 | −3.339995 | 0.0000125 |
+| 08:00 | +0.390247 | −2.327235 | −3.101843 | 0.0000125 |
+| 09:00 | H, I | +2.789433 | −1.456024 | 0.0000125 |
+| Complete pairs | 2/6 | 4/6 | 5/6 | |
+| Mean (bp) | −0.030978 | −0.069323 | −2.407977 | |
+
+Rates are from complete pairs only; none qualified at 05:00. A published
+rate is not an account credit. The 1- and 30-minute windows are descriptive,
+not substitutes for the primary comparison. Shared observations, overlapping
+windows, missing pairs and a control that always follows the event limit
+interpretation. These results establish neither causality nor profitability.
+
+### Exclusions and capture timing
+
+Of 61 unique slots, 52 passed, six exceeded the 10,000 ms capture limit
+and three requests failed. These nine slots excluded seven of 18 comparisons.
+Slot A served as both event exit and control entry in the same 30-minute
+pair. Count it once for timing. Durations are wall-clock milliseconds.
+
+| ID | Target UTC | Spot | Perp | Context | Funding | Span or error |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | 05:15:00 | 5654 | 1640 | 2485 | 516 | 10295 |
+| B | 05:25:00 | 10438 | 1742 | 3276 | 1126 | 16582 |
+| C | 05:30:30 | 1059 | 409 | 16590 | 408 | 18466 |
+| D | 05:55:00 | 6232 | 416 | 3511 | 484 | 10643 |
+| E | 06:05:00 | 3956 | 801 | 2706 | 11172 | 18635 |
+| F | 06:29:30 | — | — | — | — | `gaierror` |
+| G | 06:59:30 | — | — | — | — | `TimeoutError` |
+| H | 09:00:30 | 5387 | 716 | 21083 | 919 | 28105 |
+| I | 09:30:30 | — | — | — | — | `TimeoutError` |
+| Median (58 timed slots) | | 1152 | 463.5 | 1017 | 489.5 | 3263 |
+| Maximum | | 10438 | 1742 | 21083 | 11172 | 28105 |
+
+The span runs from spot send through funding receipt, including gaps.
+The slowest stage varied. V1 retained no stage or partial timings on request
+failure. These data cannot separate connection setup, network, server or
+local delays. No failed slot was replaced.
+
+Retain the complete local `research_store/experiments/matched-v1` directory
+separately from the December ZIP. Its `status.json` SHA-256 is
+`4b4a4196f04ba942bde0bc01736805098f0f66141d502c6a5899f3de7af7ab6e`.
+Compare that digest before [offline verification](../research/README.md#matched-timing-pilot).
+The decimal audit recomputes modeled costs and differences but uses the
+main verifier's endpoint exclusions. Neither authenticates the venue clock.
 
 ## December evidence recovery
 

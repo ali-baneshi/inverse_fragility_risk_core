@@ -8,8 +8,9 @@ here guarantees future performance or limits realized losses.
 
 Start with the [documentation map](docs/README.md) for the architecture,
 operator reference, research protocols and evidence. The [research decision](reports/RESEARCH_UPDATE.md)
-is **not to promote a strategy**. The December 20 matched timing pilot is
-pending at this documentation checkpoint.
+is **not to promote a strategy**. The December 20, 2026 matched timing pilot
+finished with a verified archive but insufficient coverage: four of six
+primary pairs were usable, below the required five.
 
 ## Module maturity and scope
 

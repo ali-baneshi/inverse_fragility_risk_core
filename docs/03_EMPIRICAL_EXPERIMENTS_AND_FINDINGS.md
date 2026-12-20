@@ -15,7 +15,7 @@ separates new experiments from verification of existing runs.
 | Two-leg sensitivity | Three diagnostic opportunities, nine scenarios each | Results changed with assumed basis and margin. Repeated scenarios are not new trades. |
 | Historical funding coverage | 72 BTC hourly boundaries | Both instruments had active minute bars in the selected buckets; trade times may differ. |
 | Live book pairs | Two consecutive boundaries, four sizes each | All modeled quantities fit displayed depth. Costs exceeded 19 bp before funding in every scenario. No fills or credits were observed. |
-| Matched timing pilot | Six scheduled hours, three paired durations per hour | Pending. No completion, feasibility or effect estimate is asserted. |
+| Matched timing pilot | Six scheduled hours, three paired durations per hour | Only 4/6 primary pairs were usable (5 required). The 10-minute mean was −0.0693 bp before funding; the study did not establish collection feasibility. |
 
 ### How to read the confirmation
 

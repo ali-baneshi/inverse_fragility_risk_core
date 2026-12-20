@@ -176,18 +176,14 @@ shared endpoints are not new independent observations. It takes roughly
 six to seven hours. Use a fresh directory, a synchronized clock and
 unchanged source. Do not restart to replace missing data.
 
-The December 20, 2026 pilot is **pending** at this documentation checkpoint.
-Its frozen collector uses revision `7058f99`. The scheduled observations
-span 03:45–09:45 UTC (07:15–13:15 Tehran), not six hours of continuous
-quotes. Do not launch a replacement. Monitor the original directory:
+The [December 20, 2026 pilot](../reports/RESEARCH_UPDATE.md#matched-timing-pilot-v1)
+finished with **insufficient coverage**: 4/6 primary pairs, below the
+required five. The frozen collector at `7058f99` recorded all 61 slots
+from 03:45–09:45 UTC (07:15–13:15 Tehran), not continuous quotes.
+Preserve the original directory. Inspect its status or verify it offline:
 
 ```bash
 python3 -m research.matched --status research_store/experiments/matched-v1
-```
-
-After collection has finished and `status.json` exists:
-
-```bash
 python3 -m research.verify research_store/experiments/matched-v1
 ```
 

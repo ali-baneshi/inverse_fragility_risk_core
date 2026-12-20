@@ -22,7 +22,7 @@ current interface contract.
 | What changes when risk control participates? | [Active-risk protocol](../research/ACTIVE_PROTOCOL.md) | [Pilot](../reports/pilot-v1.json) and [confirmation](../reports/confirmation-v1.json) |
 | Did historical strategies qualify? | [Expanding study](../research/walk_forward.py) | [Failed attempt](../reports/history-v1.json) and [development folds](../reports/history-v2.json) |
 | What did the recorded books display? | [Boundary diagnostics](../research/boundary_depth.py) | [Two hourly pairs](../reports/boundaries-v1.json) |
-| Does timing differ from a later control? | [Matched pilot protocol](../research/MATCHED_PROTOCOL.md) | Pending at the December 20, 2026 documentation checkpoint; no interim estimate. |
+| Does timing differ from a later control? | [Matched pilot protocol](../research/MATCHED_PROTOCOL.md) | [V1 results and exclusions](../reports/RESEARCH_UPDATE.md#matched-timing-pilot-v1): only four of six primary pairs were usable. |
 
 ## Reading historical records
 

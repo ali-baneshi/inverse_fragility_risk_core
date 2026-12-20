@@ -18,7 +18,7 @@ this directory unless prefixed by `research_store/` (repository root).
 | Paper simulation | [Earlier summary](live_paper_summary.json) and [audit index](../docs/audit_runs/INDEX.md) | Local logs for independent review. Simulated accounting is not venue truth. |
 | Two-boundary depth | [Eight modeled scenarios](boundaries-v1.json) | Retained levels suffice for the decimal cost test. Original responses are required for timing checks. |
 | Other sensitivity and observation studies | Selected findings in the research update | Local experiment folders. These runs are outside the December ZIP. |
-| Matched timing study | [Protocol](../research/MATCHED_PROTOCOL.md) | Pending at the December 20 checkpoint. No final summary or verified sample count yet. |
+| Matched timing study | [Protocol](../research/MATCHED_PROTOCOL.md) and [all 18 comparisons](RESEARCH_UPDATE.md#matched-timing-pilot-v1) | Local `research_store/experiments/matched-v1` for verification, outside the December ZIP. All 61 slots were recorded; only 4/6 primary pairs qualified. |
 
 ## Which verification do I need?
 
