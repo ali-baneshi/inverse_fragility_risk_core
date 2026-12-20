@@ -195,6 +195,41 @@ Compare that digest before [offline verification](../research/README.md#matched-
 The decimal audit recomputes modeled costs and differences but uses the
 main verifier's endpoint exclusions. Neither authenticates the venue clock.
 
+## Matched timing V2 launch
+
+The [V2 protocol](../research/MATCHED_PROTOCOL_V2.md) was frozen before the
+runner was completed. On December 20, 2026 at 10:15:00.743 UTC, the read-only
+collector launched from an export of `2ab992921d6bc3e380de76bb11324c3e80dc5097`.
+All 47 source hashes matched that revision. The export is isolated from
+the parent Git checkout, so its recorded revision is null. The launch
+record is local, not an independent timestamp or a completion claim.
+
+The 61 targets span 10:45–16:45 UTC (14:15–20:15 Tehran), with six event
+centers from 11:00 through 16:00 UTC. The user service
+`research-matched-v2` has no automatic restarts. Do not replace missed
+slots, restart the study or combine it with V1. No interim outcomes are
+reported. The primary requirement remains five of six 10-minute pairs.
+
+Launch SHA-256 digests, separate from the final manifest:
+
+| File | SHA-256 |
+| --- | --- |
+| `specification.json` | `028c7b3b4c39066419e8d46f0a7f3b96400b659f01ba45b66f5e3b28eeb58848` |
+| `provenance.json` | `c627b4dd6673ee379c90a2e3f55ec960a0f177b6655ea4336c99326a17c0ccd4` |
+| `metadata.json` | `42cfdfb55ade7e1cbf08c9fa53bc4fe2237b7a76c2450e04802c116bf188a718` |
+
+From the repository root, inspect progress using the frozen source:
+
+```sh
+cd research_store/source-2ab9929
+/usr/bin/python3 -E -s -B -m research.matched_v2 --status ../experiments/matched-v2
+```
+
+Only after `status.json` exists, from that same source directory run
+`/usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v2`.
+See [V2 operations](../research/README.md#matched-v2-operations) for
+interpretation and retention requirements.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
