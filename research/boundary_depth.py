@@ -67,7 +67,27 @@ def analyze(directory: Path) -> dict:
             "bracketed": sum("scenarios" in row for row in results), "boundaries": results}
 
 
+def evidence(directory: Path) -> dict:
+    report = analyze(directory)
+    for pair in report["boundaries"]:
+        if "scenarios" not in pair:
+            continue
+        hour = pair["hour"]
+        depth = {}
+        for offset, names in zip(OFFSETS, (("spot_buy", "perp_sell"), ("spot_sell", "perp_buy"))):
+            sample = json.loads((directory / f"{hour}_{offset}.json").read_bytes())["sample"]
+            for name in names:
+                market, side = name.split("_")
+                levels = sample[market]["response"]["levels"][int(side == "buy")]
+                used = max(scenario["legs"][name]["levels"] for scenario in pair["scenarios"])
+                depth[name] = [[level["px"], level["sz"]] for level in levels[:used]]
+        pair["displayed_depth"] = depth
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    print(json.dumps(analyze(parser.parse_args().directory), allow_nan=False, indent=2))
+    parser.add_argument("--evidence", action="store_true", help="include consumed price and size levels")
+    args = parser.parse_args()
+    print(json.dumps((evidence if args.evidence else analyze)(args.directory), allow_nan=False, indent=2))

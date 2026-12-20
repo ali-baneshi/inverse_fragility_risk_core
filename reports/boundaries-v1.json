@@ -1,0 +1,435 @@
+{
+  "source_sha256": "dae3aeabaa145ae1f103d8eb0ef1b4a317ea0474da5804f45368ec402d5cec41",
+  "fee_bps_per_leg": 5.0,
+  "scheduled": 2,
+  "paired": 2,
+  "bracketed": 2,
+  "boundaries": [
+    {
+      "hour": 1797706800000,
+      "before": "accepted",
+      "after": "accepted",
+      "event_ms": 1797706800021,
+      "book_offsets_ms": [
+        -29688,
+        -29086,
+        30612,
+        31756
+      ],
+      "settled_rate": 1.16405e-05,
+      "scenarios": [
+        {
+          "quantity": 0.001,
+          "legs": {
+            "spot_buy": {
+              "quantity": 0.001,
+              "vwap": 46836.0,
+              "notional": 46.836,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 0.001,
+              "vwap": 46841.0,
+              "notional": 46.841,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 0.001,
+              "vwap": 46880.0,
+              "notional": 46.88,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 0.001,
+              "vwap": 46887.0,
+              "notional": 46.887,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": -0.001999999999995339,
+          "fees_quote": 0.093722,
+          "break_even_credit_quote": 0.09572199999999534,
+          "net_before_funding_bps": -20.437697497650387
+        },
+        {
+          "quantity": 0.01,
+          "legs": {
+            "spot_buy": {
+              "quantity": 0.01,
+              "vwap": 46836.0,
+              "notional": 468.36,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 0.01,
+              "vwap": 46841.0,
+              "notional": 468.41,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 0.01,
+              "vwap": 46880.0,
+              "notional": 468.8,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 0.01,
+              "vwap": 46887.0,
+              "notional": 468.87,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": -0.01999999999998181,
+          "fees_quote": 0.93722,
+          "break_even_credit_quote": 0.9572199999999819,
+          "net_before_funding_bps": -20.43769749765099
+        },
+        {
+          "quantity": 0.1,
+          "legs": {
+            "spot_buy": {
+              "quantity": 0.1,
+              "vwap": 46836.0,
+              "notional": 4683.6,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 0.1,
+              "vwap": 46841.0,
+              "notional": 4684.1,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 0.1,
+              "vwap": 46878.8006,
+              "notional": 4687.88006,
+              "levels": 3,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 0.1,
+              "vwap": 46887.0,
+              "notional": 4688.7,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": -0.3199399999994057,
+          "fees_quote": 9.37214003,
+          "break_even_credit_quote": 9.692080029999406,
+          "net_before_funding_bps": -20.69365451789095
+        },
+        {
+          "quantity": 1.0,
+          "legs": {
+            "spot_buy": {
+              "quantity": 1.0,
+              "vwap": 46838.07317,
+              "notional": 46838.07317,
+              "levels": 3,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 1.0,
+              "vwap": 46841.0,
+              "notional": 46841.0,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 1.0,
+              "vwap": 46878.08006,
+              "notional": 46878.08006,
+              "levels": 3,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 1.0,
+              "vwap": 46887.0,
+              "notional": 46887.0,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": -5.993110000003071,
+          "fees_quote": 93.722076615,
+          "break_even_credit_quote": 99.71518661500308,
+          "net_before_funding_bps": -21.289344301821345
+        }
+      ],
+      "displayed_depth": {
+        "spot_buy": [
+          [
+            "46836.0",
+            "0.28805"
+          ],
+          [
+            "46838.0",
+            "0.06268"
+          ],
+          [
+            "46839.0",
+            "1.06459"
+          ]
+        ],
+        "perp_sell": [
+          [
+            "46841.0",
+            "23.32024"
+          ]
+        ],
+        "spot_sell": [
+          [
+            "46880.0",
+            "0.02129"
+          ],
+          [
+            "46879.0",
+            "0.03748"
+          ],
+          [
+            "46878.0",
+            "1.02671"
+          ]
+        ],
+        "perp_buy": [
+          [
+            "46887.0",
+            "17.39652"
+          ]
+        ]
+      }
+    },
+    {
+      "hour": 1797710400000,
+      "before": "accepted",
+      "after": "accepted",
+      "event_ms": 1797710400035,
+      "book_offsets_ms": [
+        -30014,
+        -29464,
+        30100,
+        30625
+      ],
+      "settled_rate": 1.25e-05,
+      "scenarios": [
+        {
+          "quantity": 0.001,
+          "legs": {
+            "spot_buy": {
+              "quantity": 0.001,
+              "vwap": 46885.0,
+              "notional": 46.885,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 0.001,
+              "vwap": 46900.0,
+              "notional": 46.9,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 0.001,
+              "vwap": 46905.0,
+              "notional": 46.905,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 0.001,
+              "vwap": 46919.0,
+              "notional": 46.919,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": 0.0010000000000047748,
+          "fees_quote": 0.09380449999999999,
+          "break_even_credit_quote": 0.09280449999999521,
+          "net_before_funding_bps": -19.79407059827135
+        },
+        {
+          "quantity": 0.01,
+          "legs": {
+            "spot_buy": {
+              "quantity": 0.01,
+              "vwap": 46885.0,
+              "notional": 468.85,
+              "levels": 1,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 0.01,
+              "vwap": 46900.0,
+              "notional": 469.0,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 0.01,
+              "vwap": 46904.129,
+              "notional": 469.04129,
+              "levels": 2,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 0.01,
+              "vwap": 46919.0,
+              "notional": 469.19,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": 0.001289999999983138,
+          "fees_quote": 0.9380406450000001,
+          "break_even_credit_quote": 0.9367506450000169,
+          "net_before_funding_bps": -19.979751413032247
+        },
+        {
+          "quantity": 0.1,
+          "legs": {
+            "spot_buy": {
+              "quantity": 0.1,
+              "vwap": 46886.5628,
+              "notional": 4688.65628,
+              "levels": 3,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 0.1,
+              "vwap": 46900.0,
+              "notional": 4690.0,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 0.1,
+              "vwap": 46903.1306,
+              "notional": 4690.31306,
+              "levels": 3,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 0.1,
+              "vwap": 46919.0,
+              "notional": 4691.9,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": -0.2432199999993827,
+          "fees_quote": 9.380434670000001,
+          "break_even_credit_quote": 9.623654669999384,
+          "net_before_funding_bps": -20.525400232578754
+        },
+        {
+          "quantity": 1.0,
+          "legs": {
+            "spot_buy": {
+              "quantity": 1.0,
+              "vwap": 46888.75628,
+              "notional": 46888.75628,
+              "levels": 3,
+              "complete": true
+            },
+            "perp_sell": {
+              "quantity": 1.0,
+              "vwap": 46900.0,
+              "notional": 46900.0,
+              "levels": 1,
+              "complete": true
+            },
+            "spot_sell": {
+              "quantity": 1.0,
+              "vwap": 46901.56593,
+              "notional": 46901.56593,
+              "levels": 5,
+              "complete": true
+            },
+            "perp_buy": {
+              "quantity": 1.0,
+              "vwap": 46919.0,
+              "notional": 46919.0,
+              "levels": 1,
+              "complete": true
+            }
+          },
+          "insufficient_depth": [],
+          "gross_quote": -6.1903500000044005,
+          "fees_quote": 93.80466110500001,
+          "break_even_credit_quote": 99.99501110500441,
+          "net_before_funding_bps": -21.326010548856555
+        }
+      ],
+      "displayed_depth": {
+        "spot_buy": [
+          [
+            "46885.0",
+            "0.06"
+          ],
+          [
+            "46886.0",
+            "0.00124"
+          ],
+          [
+            "46889.0",
+            "1.28131"
+          ]
+        ],
+        "perp_sell": [
+          [
+            "46900.0",
+            "3.01941"
+          ]
+        ],
+        "spot_sell": [
+          [
+            "46905.0",
+            "0.00129"
+          ],
+          [
+            "46904.0",
+            "0.01048"
+          ],
+          [
+            "46903.0",
+            "0.1208"
+          ],
+          [
+            "46902.0",
+            "0.28773"
+          ],
+          [
+            "46901.0",
+            "1.04605"
+          ]
+        ],
+        "perp_buy": [
+          [
+            "46919.0",
+            "3.90853"
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,4 +1,6 @@
+import json
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,6 +22,33 @@ from research.stress import SCENARIOS, Shock, settle
 
 
 class ResearchInfrastructure(unittest.TestCase):
+    def test_published_boundary_costs_from_displayed_depth(self):
+        path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"
+        report = json.loads(path.read_bytes())
+        self.assertEqual((report["scheduled"], report["paired"], report["bracketed"]), (2, 2, 2))
+        self.assertEqual(report["fee_bps_per_leg"], 5)
+        self.assertEqual(len(report["boundaries"]), 2)
+        for pair in report["boundaries"]:
+            self.assertLess(max(pair["book_offsets_ms"][:2]), 0)
+            self.assertGreater(min(pair["book_offsets_ms"][2:]), 0)
+            self.assertEqual([row["quantity"] for row in pair["scenarios"]], [0.001, 0.01, 0.1, 1.0])
+            for row in pair["scenarios"]:
+                flows = {}
+                for name in ("spot_buy", "perp_sell", "spot_sell", "perp_buy"):
+                    remaining = Decimal(str(row["quantity"]))
+                    amount = Decimal(0)
+                    for price, size in pair["displayed_depth"][name]:
+                        taken = min(remaining, Decimal(size))
+                        remaining -= taken
+                        amount += taken * Decimal(price)
+                    self.assertEqual(remaining, 0)
+                    self.assertAlmostEqual(float(amount), row["legs"][name]["notional"])
+                    flows[name] = -amount if name.endswith("_buy") else amount
+                fees = sum(map(abs, flows.values())) * Decimal("0.0005")
+                net = sum(flows.values()) - fees
+                self.assertAlmostEqual(float(-net), row["break_even_credit_quote"])
+                self.assertAlmostEqual(float(-10000 * net / flows["spot_buy"]), row["net_before_funding_bps"])
+
     def test_paired_depth_requires_full_matched_quantity(self):
         book = {"response": {"levels": [
             [{"px": "99", "sz": "1"}],
