@@ -222,11 +222,45 @@ the main verifier's endpoint exclusions. It does not independently establish
 timestamp accuracy, funding eligibility or real execution. A successful
 archive check with insufficient coverage is still an inconclusive pilot.
 
-The [prospective V2 protocol](MATCHED_PROTOCOL_V2.md) keeps the same
-acceptance rules and adds monotonic request timings and failure stages.
-Only single-slot instrumentation is provided. It has no scheduler or launch
-command. A future V2 run requires separate authorization, a reviewed runner
-and verifier, and a fresh archive. The V1 commands do not produce V2 data.
+### Matched V2 operations
+
+The [prospective V2 protocol](MATCHED_PROTOCOL_V2.md) records the design
+at the time of its freeze. The [runner](matched_v2.py) and
+[audit](matched_v2_audit.py) now implement that design. Their availability
+does not authorize collection. Do not pool results with V1 or restart an
+interrupted run. The V1 commands do not produce V2 data.
+
+For an existing V2 directory, these commands are offline:
+
+```bash
+python3 -m research.matched_v2 --status DIRECTORY
+python3 -m research.verify DIRECTORY
+```
+
+While incomplete, status reports unverified file counts and the first
+missing target, not outcomes. Even 61 recorded slots are insufficient
+without the completion manifest. Preserve failed or interrupted directories.
+After completion both commands check file digests, the source hash map,
+both frozen protocol digests and the schedule. Use the original source
+tree, including research Markdown files, for verification. A newer checkout
+may fail the source check. Retain the source and manifest digest separately;
+local checks do not authenticate the writer or the clock.
+
+The verifier rebuilds all 18 comparisons with V1 rules, runs the separate
+decimal depth audit, and recomputes timing summaries from 61 unique traces.
+In `matched.json`, `rows` links UTC millisecond targets to affected pairs.
+`timing` reports monotonic nanoseconds, not timestamps. A complete request
+sequence can still fail the wall-clock or book checks. Interrupted requests
+contribute timings up to and including the failed stage; missed slots
+contribute no durations. Only the five-of-six primary pair rule determines
+feasibility.
+
+**New collection only:** after separate review and explicit authorization,
+use a synchronized host and a frozen checkout for the full run. Invoke
+`python3 -m research.matched_v2 --allow-live --out-dir NEW_DIRECTORY` once
+with a nonexistent destination. This starts public network requests, not
+orders. Allow up to seven hours plus startup and finalization. The runner
+does not retry, resume, replace targets or relax the capture limits.
 
 ## Historical settlement coverage
 
