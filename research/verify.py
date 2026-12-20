@@ -12,7 +12,8 @@ from research.boundaries import STUDY as BOUNDARY_STUDY, check_boundaries
 from research.historical_verify import check_history
 from research.matched import STUDY as MATCHED_STUDY, check_matched
 from research.matched_v2 import STUDY as MATCHED_V2_STUDY
-from research.matched_v2_audit import check_matched_v2
+from research.matched_v2_audit import check_matched_v2, check_matched_v3
+from research.matched_v3 import STUDY as MATCHED_V3_STUDY
 from research.observe import STUDY, check_observations
 from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
 
@@ -20,6 +21,8 @@ from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
 def check(directory: Path) -> dict:
     verify(directory)
     specification = json.loads((directory / "specification.json").read_bytes())
+    if specification.get("study") == MATCHED_V3_STUDY or "v3_protocol_sha256" in specification:
+        return check_matched_v3(directory, specification)
     if specification.get("study") == MATCHED_STUDY:
         return check_matched(directory, specification)
     if specification.get("study") == MATCHED_V2_STUDY:

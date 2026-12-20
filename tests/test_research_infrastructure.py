@@ -389,6 +389,7 @@ class ResearchInfrastructure(unittest.TestCase):
             directory = Path(root) / "matched"
             self.capture_v3_fixture(directory)
             verify(directory)
+            self.assertEqual(matched_v3.progress(directory), check(directory))
             report = json.loads((directory / "matched.json").read_bytes())
             self.assertEqual(len(report["rows"]), 18)
             self.assertTrue(all(row["delta_bps"] == 0 for row in report["rows"]))
@@ -403,6 +404,104 @@ class ResearchInfrastructure(unittest.TestCase):
                     summarize(sample, "@2")
             with self.assertRaises(FileExistsError):
                 matched_v3.capture(directory)
+
+    def test_matched_v3_failure_prefixes_and_primary_threshold(self):
+        for missing in (1, 2):
+            failures = {matched.endpoints((3 + index) * HOUR, 10)[0]: stage
+                        for index, stage in enumerate(("spot", "perp")[:missing])}
+            failures[matched.endpoints(3 * HOUR, 30)[3]] = "funding"
+            with self.subTest(missing=missing), TemporaryDirectory() as root:
+                directory = Path(root) / "matched"
+                self.capture_v3_fixture(directory, failures)
+                result = check(directory)
+                self.assertEqual(result["status"], "verified matched V3 windows")
+                self.assertEqual(result["feasible"], missing == 1)
+                self.assertEqual(result["by_minutes"]["10"]["pairs"], 6 - missing)
+                self.assertEqual(result["by_minutes"]["30"]["pairs"], 4)
+                self.assertEqual(result["timing"]["interrupted"]["count"], missing + 1)
+                for target, stage in failures.items():
+                    record = json.loads((directory / f"slot-{target}.json").read_bytes())
+                    self.assertEqual(record["trace"][-1]["stage"], stage)
+                    self.assertNotIn("sample", record)
+                    self.assertNotIn("private", json.dumps(record))
+                    self.assertEqual(result["timing"]["stages"][stage]["errors"], {"TimeoutError": 1})
+
+    def test_matched_v3_preserves_wall_clock_book_and_settlement_limits(self):
+        hour = 3 * HOUR
+        targets = matched.endpoints(hour, 10)
+
+        def comparison(change):
+            records = {target: self.matched_sample(target, "@2") for target in targets}
+            for record in records.values():
+                del record["sample"]["context"]
+            change(records[targets[1]]["sample"])
+            return matched.compare(hour, 10, records, "@2", include_context=False)
+
+        for key, field, sign, bound in (("funding", "received", 1, 10000), ("perp", "time", -1, 2000),
+                                        ("spot", "time", -1, 5000)):
+            for extra in (0, 1):
+                def change(sample):
+                    if field == "received":
+                        sample[key][field] += sign * (bound + extra)
+                    else:
+                        sample[key]["response"][field] += sign * (bound + extra)
+                        if key == "spot":
+                            sample["perp"]["response"]["time"] -= 5000
+
+                with self.subTest(key=key, extra=extra):
+                    self.assertEqual(comparison(change)["reasons"][1], "invalid_sample" if extra else "accepted")
+        invalid = comparison(lambda sample: sample["funding"].update(response=[]))
+        self.assertEqual(invalid["reasons"][1], "invalid_sample")
+        changed = comparison(lambda sample: sample["funding"]["response"][0].update(fundingRate=0.02))
+        self.assertEqual(changed["excluded"], "inconsistent_settlement")
+        shallow = comparison(lambda sample: sample["spot"]["response"]["levels"][0][0].update(sz="0.001"))
+        self.assertEqual(shallow["excluded"], "insufficient_depth")
+        with patch.object(matched_v2, "now_ms", return_value=hour + 5001), \
+                patch.object(matched_v2, "_TimedClient") as client:
+            missed = matched_v2.capture_slot(hour, "@2", stages=matched_v3.STAGES)
+            client.assert_not_called()
+            self.assertEqual(missed["error"], "missed_slot")
+            self.assertEqual(matched_v2.timing_summary([missed], matched_v3.STAGES)["missed_slots"], 1)
+
+    def test_matched_v3_verifier_rejects_changed_evidence(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "matched"
+            self.capture_v3_fixture(directory)
+            status = directory / "status.json"
+            manifest = json.loads(status.read_bytes())
+            slot = f"slot-{3 * HOUR - 15 * MINUTE}.json"
+            for filename, keys, value, message in (
+                ("specification.json", ["study"], "unknown", "specification mismatch"),
+                ("specification.json", ["v3_protocol_sha256"], "wrong", "specification mismatch"),
+                ("provenance.json", ["source_sha256", "research/matched_v3.py"], "bad", "source mismatch"),
+                ("matched.json", ["timing", "stages", "funding", "attempted"], 60, "stage coverage"),
+                ("matched.json", ["timing", "complete", "median_ns"], -1, "distribution mismatch"),
+                ("matched.json", ["rows", 0, "event", "fees_quote"], 999, "comparison mismatch"),
+                (slot, ["trace", 2, "stage"], "context", "request timing"),
+                (slot, ["sample", "context"], {}, "response set"),
+            ):
+                with self.subTest(keys=keys):
+                    path = directory / filename
+                    original = path.read_bytes()
+                    payload = json.loads(original)
+                    parent = payload
+                    for key in keys[:-1]:
+                        parent = parent[key]
+                    parent[keys[-1]] = value
+                    path.write_text(json.dumps(payload))
+                    manifest["sha256"][filename] = digest(path.read_bytes())
+                    status.write_text(json.dumps(manifest))
+                    with self.assertRaisesRegex(ValueError, message):
+                        check(directory)
+                    path.write_bytes(original)
+                    manifest["sha256"][filename] = digest(original)
+            status.write_text(json.dumps(manifest))
+            (directory / slot).unlink()
+            with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                matched_v3.progress(directory)
+            status.unlink()
+            pending = matched_v3.progress(directory)
+            self.assertEqual((pending["status"], pending["recorded_unverified"]), ("incomplete", 60))
 
     def test_published_boundary_costs_from_displayed_depth(self):
         path = Path(__file__).resolve().parents[1] / "reports" / "boundaries-v1.json"

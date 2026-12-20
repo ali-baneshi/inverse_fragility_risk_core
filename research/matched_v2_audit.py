@@ -1,23 +1,24 @@
-"""Reconcile verified V2 archives against per-slot traces and matched depth."""
+"""Reconcile verified V2 and V3 archives against per-slot traces and matched depth."""
 
 import json
 import statistics
 from collections import Counter
 from pathlib import Path
 
-from research import matched, matched_v2
+from research import matched, matched_v2, matched_v3
 from research.archive import canonical, provenance
 from research.matched_audit import reconcile
+from research.observe import spot_symbol
 
 
 def _check_distribution(summary: dict, values: list[int]) -> None:
     expected = {"count": len(values), "median_ns": statistics.median(values) if values else None,
                 "max_ns": max(values, default=None)}
     if canonical(summary) != canonical(expected):
-        raise ValueError("matched V2 timing distribution mismatch")
+        raise ValueError("matched timing distribution mismatch")
 
 
-def _check_timing(timing: dict, records: list[dict]) -> None:
+def _check_timing(timing: dict, records: list[dict], stages: tuple[str, ...]) -> None:
     complete = []
     interrupted = []
     missed = 0
@@ -30,11 +31,11 @@ def _check_timing(timing: dict, records: list[dict]) -> None:
             complete.append(record["elapsed_ns"])
     if (set(timing) != {"complete", "interrupted", "missed_slots", "stages"}
             or canonical(timing["missed_slots"]) != canonical(missed)
-            or set(timing["stages"]) != set(matched_v2.STAGES)):
-        raise ValueError("matched V2 timing coverage mismatch")
+            or set(timing["stages"]) != set(stages)):
+        raise ValueError("matched timing coverage mismatch")
     _check_distribution(timing["complete"], complete)
     _check_distribution(timing["interrupted"], interrupted)
-    for index, stage in enumerate(matched_v2.STAGES):
+    for index, stage in enumerate(stages):
         summary = timing["stages"][stage]
         successful = []
         failed = []
@@ -52,7 +53,7 @@ def _check_timing(timing: dict, records: list[dict]) -> None:
         if (set(summary) != {"attempted", "successful", "failed", "errors"}
                 or canonical(summary["attempted"]) != canonical(len(successful) + len(failed))
                 or canonical(summary["errors"]) != canonical(dict(errors))):
-            raise ValueError("matched V2 stage coverage mismatch")
+            raise ValueError("matched stage coverage mismatch")
         _check_distribution(summary["successful"], successful)
         _check_distribution(summary["failed"], failed)
 
@@ -69,9 +70,25 @@ def check_matched_v2(directory: Path, spec: dict) -> dict:
         records.append(record)
     report = json.loads((directory / "matched.json").read_bytes())
     timing = report.pop("timing")
-    _check_timing(timing, records)
+    _check_timing(timing, records, matched_v2.STAGES)
     if canonical(report) != canonical(matched.analyze(directory, matched.specification(spec["launch"]))):
         raise ValueError("matched V2 comparison mismatch")
     reconcile(directory, spec, report)
     return {"status": "verified matched V2 windows", "timing": timing,
+            **{key: value for key, value in report.items() if key != "rows"}}
+
+
+def check_matched_v3(directory: Path, spec: dict) -> dict:
+    origin = json.loads((directory / "provenance.json").read_bytes())
+    if origin["source_sha256"] != provenance()["source_sha256"]:
+        raise ValueError("matched V3 source mismatch: use the frozen source tree")
+    records = matched_v3.load_slots(directory, spec)
+    report = json.loads((directory / "matched.json").read_bytes())
+    timing = report.pop("timing")
+    _check_timing(timing, list(records.values()), ("spot", "perp", "funding"))
+    symbol = spot_symbol(json.loads((directory / "metadata.json").read_bytes()))
+    if canonical(report) != canonical(matched.comparisons(spec, records, symbol, include_context=False)):
+        raise ValueError("matched V3 comparison mismatch")
+    reconcile(directory, spec, report)
+    return {"status": "verified matched V3 windows", "timing": timing,
             **{key: value for key, value in report.items() if key != "rows"}}

@@ -270,6 +270,46 @@ with a nonexistent destination. This starts public network requests, not
 orders. Allow up to seven hours plus startup and finalization. The runner
 does not retry, resume, replace targets or relax the capture limits.
 
+### Matched V3 operations
+
+The [V3 protocol](MATCHED_PROTOCOL_V3.md) removes the context request only.
+The sequential requests are spot book, perpetual book and settled BTC
+funding history. Neither mark nor indicative rate is collected or inferred.
+The [V2 timings](../reports/RESEARCH_UPDATE.md#matched-timing-v2) motivate
+this change but cannot predict V3 coverage. No V3 collection was launched
+during implementation.
+
+Run the offline rehearsal from the repository root:
+
+```sh
+python3 -B -m unittest tests.test_research_infrastructure -k matched_v3
+```
+
+For an **existing** V3 run, use its frozen source directory and replace
+`DIRECTORY` with the absolute path of the experiment. Both commands are
+offline. Use the second only after `status.json` exists.
+
+```sh
+python3 -B -m research.matched_v3 --status DIRECTORY
+python3 -B -m research.verify DIRECTORY
+```
+
+Status reports unverified progress until completion. Missing or failed
+manifests do not support interpretation. Verification checks the original
+source map (including research Markdown), all three protocol hashes,
+the 61-slot schedule, request traces and 18 comparisons. The timing audit
+counts each target once, including successful stages before an interruption.
+The decimal audit reconstructs depth and costs but shares endpoint
+exclusions with the primary analysis. Neither verifies venue truth.
+
+**Only after separate authorization and review**, on a synchronized host
+with frozen sources, use `python3 -B -m research.matched_v3 --allow-live
+--out-dir NEW_DIRECTORY` once. The destination must not exist. Retain
+the source snapshot and final manifest digest separately. Do not retry,
+replace slots, resume, pool earlier studies or use a different duration
+to meet the five-of-six 10-minute threshold. Even a passing result
+establishes collection feasibility only.
+
 ## Historical settlement coverage
 
 ```bash

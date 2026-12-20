@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from research import matched, matched_v2
-from research.archive import canonical, digest, experiment, write
+from research.archive import canonical, digest, experiment, verify, write
 from research.observe import spot_symbol
 
 STUDY = "matched_timing_v3"
@@ -30,6 +30,15 @@ def load_slots(directory: Path, spec: dict) -> dict[int, dict]:
     for target in schedule(spec):
         record = json.loads((directory / f"slot-{target}.json").read_bytes())
         matched_v2.validate_slot(target, record, STAGES)
+        if set(record) != {"started", "trace", "elapsed_ns", "sample" if "sample" in record else "error"}:
+            raise ValueError("unexpected matched V3 slot fields")
+        for entry in record["trace"]:
+            if set(entry) - {"stage", "elapsed_ns", "error"}:
+                raise ValueError("unexpected matched V3 trace fields")
+        if "sample" in record:
+            for response in record["sample"].values():
+                if not isinstance(response, dict) or set(response) != {"sent", "received", "response"}:
+                    raise ValueError("incomplete matched V3 request record")
         records[target] = record
     return records
 
@@ -46,3 +55,22 @@ def capture(directory: Path) -> None:
     with experiment(directory, spec):
         matched_v2.capture_targets(directory, schedule(spec), STAGES)
         write(directory / "matched.json", analyze(directory, spec))
+
+
+def progress(directory: Path) -> dict:
+    spec = json.loads((directory / "specification.json").read_bytes())
+    targets = schedule(spec)
+    if (directory / "status.json").exists():
+        from research.matched_v2_audit import check_matched_v3
+
+        verify(directory)
+        return check_matched_v3(directory, spec)
+    return matched_v2.incomplete_status(directory, targets)
+
+
+if __name__ == "__main__":
+    args = matched_v2.arguments(__doc__)
+    if args.status is not None:
+        print(json.dumps(progress(args.status), indent=2))
+    else:
+        capture(args.out_dir)
