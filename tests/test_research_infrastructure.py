@@ -14,7 +14,7 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
-from research import matched, matched_latency, matched_v2, matched_v3
+from research import matched, matched_latency, matched_v2, matched_v3, matched_v4
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -343,9 +343,9 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(result["timing"]["missed_slots"], 61)
             self.assertEqual(result["timing"]["complete"], {"count": 0, "median_ns": None, "max_ns": None})
 
-    def capture_v3_fixture(self, directory, failures=None):
+    def capture_v3_fixture(self, directory, failures=None, *, study=matched_v3):
         clock = 2 * HOUR - 16 * MINUTE
-        targets = matched_v3.schedule(matched_v3.specification(clock))
+        targets = study.schedule(study.specification(clock))
         requests = {}
 
         def sleep(seconds):
@@ -369,13 +369,44 @@ class ResearchInfrastructure(unittest.TestCase):
         with patch.object(matched_v2.time, "time_ns", side_effect=lambda: clock * 1000000), \
                 patch.object(matched_v2.time, "sleep", side_effect=sleep), \
                 patch.object(matched_v2._Client, "post", autospec=True, side_effect=respond):
-            matched_v3.capture(directory)
+            study.capture(directory)
         self.assertEqual(list(requests), targets)
         for target, calls in requests.items():
             expected = ["spot", "perp", "funding"]
             if failures and target in failures:
                 expected = expected[:expected.index(failures[target]) + 1]
             self.assertEqual(calls, expected)
+
+    def test_matched_v4_continuous_schedule(self):
+        launch = 2 * HOUR - 16 * MINUTE
+        spec = matched_v4.specification(launch)
+        targets = matched_v4.schedule(spec)
+        self.assertEqual(spec["first_hour"], 3 * HOUR)
+        self.assertEqual(matched_v4.specification(launch - 1)["first_hour"], 2 * HOUR)
+        self.assertEqual(len(targets), 721)
+        self.assertEqual(targets, sorted(set(targets)))
+        self.assertEqual(targets[0], 3 * HOUR - 15 * MINUTE)
+        self.assertEqual(targets[-1] - targets[0], 72 * HOUR)
+        for changed in ({"blocks": 11}, {"hours": 71}, {"min_primary_pairs_per_block": 4},
+                        {"v4_protocol_sha256": "other"}, {"stages": list(matched_v2.STAGES)}):
+            with self.assertRaisesRegex(ValueError, "specification mismatch"):
+                matched_v4.schedule({**spec, **changed})
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "v4"
+            self.capture_v3_fixture(directory, study=matched_v4)
+            verify(directory)
+            report = json.loads((directory / "matched.json").read_bytes())
+            self.assertEqual(len(report["rows"]), 216)
+            self.assertEqual(report["passing_blocks"], 12)
+            self.assertTrue(report["feasible"])
+            self.assertEqual(report["timing"]["complete"]["count"], 721)
+            self.assertEqual(report["by_minutes"]["10"]["pairs"], 72)
+            for index, block in enumerate(report["blocks"]):
+                self.assertEqual(block["first_hour"], (3 + 6 * index) * HOUR)
+                self.assertEqual(block["timing"]["complete"]["count"], 61)
+                self.assertEqual(block["by_minutes"]["10"]["pairs"], 6)
+            with self.assertRaises(FileExistsError):
+                matched_v4.capture(directory)
 
     def test_matched_v3_schedule_and_three_request_capture(self):
         spec = matched_v3.specification(2 * HOUR - 16 * MINUTE)

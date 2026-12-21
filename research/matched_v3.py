@@ -26,19 +26,23 @@ def schedule(spec: dict) -> list[int]:
 
 
 def load_slots(directory: Path, spec: dict) -> dict[int, dict]:
+    return read_slots(directory, schedule(spec))
+
+
+def read_slots(directory: Path, targets: list[int]) -> dict[int, dict]:
     records = {}
-    for target in schedule(spec):
+    for target in targets:
         record = json.loads((directory / f"slot-{target}.json").read_bytes())
         matched_v2.validate_slot(target, record, STAGES)
         if set(record) != {"started", "trace", "elapsed_ns", "sample" if "sample" in record else "error"}:
-            raise ValueError("unexpected matched V3 slot fields")
+            raise ValueError("unexpected matched slot fields")
         for entry in record["trace"]:
             if set(entry) - {"stage", "elapsed_ns", "error"}:
-                raise ValueError("unexpected matched V3 trace fields")
+                raise ValueError("unexpected matched trace fields")
         if "sample" in record:
             for response in record["sample"].values():
                 if not isinstance(response, dict) or set(response) != {"sent", "received", "response"}:
-                    raise ValueError("incomplete matched V3 request record")
+                    raise ValueError("incomplete matched request record")
         records[target] = record
     return records
 

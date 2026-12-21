@@ -81,12 +81,17 @@ def analyze(directory: Path, spec: dict) -> dict:
 def comparisons(spec: dict, records: dict[int, dict], symbol: str, *, include_context: bool) -> dict:
     rows = [compare(spec["first_hour"] + index * HOUR, duration, records, symbol, include_context=include_context)
             for index in range(spec["hours"]) for duration in DURATIONS]
+    summary = duration_summary(rows)
+    return {"slots": len(records), "scheduled_hours": spec["hours"], "by_minutes": summary,
+            "feasible": summary["10"]["pairs"] >= 5, "rows": rows}
+
+
+def duration_summary(rows: list[dict]) -> dict:
     summary: dict[str, dict] = {}
     for duration in DURATIONS:
         values = [row["delta_bps"] for row in rows if row["minutes"] == duration and row["delta_bps"] is not None]
         summary[str(duration)] = {"pairs": len(values), "mean_delta_bps": statistics.fmean(values) if values else None}
-    return {"slots": len(records), "scheduled_hours": spec["hours"], "by_minutes": summary,
-            "feasible": summary["10"]["pairs"] >= 5, "rows": rows}
+    return summary
 
 
 def check_matched(directory: Path, spec: dict) -> dict:
