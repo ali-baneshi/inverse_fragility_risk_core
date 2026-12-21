@@ -8,9 +8,10 @@ here guarantees future performance or limits realized losses.
 
 Start with the [documentation map](docs/README.md) for the architecture,
 operator reference, research protocols and evidence. The [research decision](reports/RESEARCH_UPDATE.md)
-is **not to promote a strategy**. Both December 20, 2026 matched timing
-archives verified, but neither met the required five of six primary pairs:
-V1 had four and [V2](reports/RESEARCH_UPDATE.md#matched-timing-v2) had three.
+is **not to promote a strategy**. [V3](reports/RESEARCH_UPDATE.md#matched-timing-v3)
+met the five-of-six primary coverage rule with six usable pairs. V1 had
+four and V2 had three. One six-hour pass does not establish reliability
+across days or profitability.
 
 ## Module maturity and scope
 

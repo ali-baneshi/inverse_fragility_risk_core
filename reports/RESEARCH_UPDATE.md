@@ -1,12 +1,12 @@
-# Research update — December 19–20, 2026
+# Research update — December 19–21, 2026
 
 ## Decision
 
 Do not promote a strategy. The kernel reduced mean maximum drawdown in the
 specified synthetic comparison, but the evidence does not establish that it
-preserves growth. Historical deployment did not participate. Both matched
-timing runs missed their primary coverage threshold. Investigate collection
-reliability before drawing economic conclusions.
+preserves growth. Historical deployment did not participate. The first two
+matched timing runs missed their primary coverage threshold. V3 passed for
+one six-hour window; reliability across days remains untested.
 
 ## Paired synthetic study
 
@@ -293,21 +293,61 @@ From the repository root, verify the completed archive using the frozen source:
 See [V2 operations](../research/README.md#matched-v2-operations) for
 interpretation and retention requirements.
 
-## Matched timing V3 launch
+## Matched timing V3
+
+**Archive verification and collection feasibility passed.** All six
+10-minute pairs qualified (five required). Of 61 unique scheduled targets,
+none was missed, 60 returned all three responses and 59 passed endpoint
+checks. Fifteen of 18 pairs qualified. Do not pool these hours with V1 or V2.
+
+Each difference is event minus the later control in bp, after modeled
+fees and before funding. Positive favors event timing. Rates are fractions,
+not credited payments. Means use unrounded differences; letters are
+exclusions, never zero returns.
+
+| Event center (UTC) | 1 min | 10 min (primary) | 30 min | Observed event rate |
+| --- | ---: | ---: | ---: | ---: |
+| 18:00 | +1.042451 | +0.487723 | A | +0.0000125 |
+| 19:00 | −0.727436 | +0.678819 | −0.636590 | +0.0000125 |
+| 20:00 | +0.358984 | −2.360935 | B | +0.0000125 |
+| 21:00 | −0.425739 | +2.379011 | B | +0.0000125 |
+| 22:00 | +3.142446 | −1.618719 | +1.782385 | +0.0000125 |
+| 23:00 | −1.317377 | −3.546949 | +0.691477 | −0.0000041999 |
+| Complete pairs | 6/6 | 6/6 | 3/6 | |
+| Mean (bp) | +0.345555 | −0.663508 | +0.612424 | |
+
+- **A, 17:45 UTC:** the spot request timed out. No later stage ran.
+- **B, 20:45 UTC:** the 13,919 ms wall-clock span exceeded 10,000 ms.
+  This was both the 20:00 control exit and the 21:00 event entry at
+  30 minutes. Count it once for timing and twice for pair exclusions.
+
+Monotonic durations in seconds, rounded to milliseconds. Success here
+means a response returned, not that the observation qualified.
+
+| Stage | Attempts | Successful | Success median / max | Failed | Failure median / max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spot | 61 | 60 | 1.055 / 12.896 | 1 | 20.304 / 20.304 |
+| Perpetual | 60 | 60 | 0.424 / 1.683 | 0 | — |
+| Funding | 60 | 60 | 0.496 / 3.335 | 0 | — |
+| Entire sequence | 61 | 60 | 2.070 / 13.919 | 1 | 20.304 / 20.304 |
+
+V3 ran at different hours than V2; the change in coverage cannot be
+attributed solely to dropping context. The primary mean was negative.
+Neither descriptive horizon replaces it, and none establishes an economic
+effect, actual execution or profitability.
+
+### V3 provenance and verification
 
 The [three-request protocol](../research/MATCHED_PROTOCOL_V3.md) was frozen
 in `a109334`. The read-only collector launched on December 20, 2026 at
 17:00:21.196 UTC from an export of `0f4a4e951a5887f2f35c227070a4b5e2912b98bb`.
 All 49 recorded source files matched that commit. Git discovery was
 isolated from the parent repository, so the recorded revision is null.
-This local launch record is not a completion claim or independent timestamp.
+These records are local, not independently timestamped.
 
-The 61 targets span 17:45–23:45 UTC on December 20, with six event centers
-from 18:00 through 23:00 UTC. In Tehran the first target is December 20 at
-21:15 and the last is **December 21 at 03:15**. The service
-`research-matched-v3` has automatic restarts disabled. Do not replace
-observations or pool runs. The primary requirement remains five of six
-complete 10-minute pairs.
+The targets spanned 17:45–23:45 UTC on December 20 (21:15 December 20
+through 03:15 December 21 in Tehran). The final `status.json` SHA-256 is
+`094979c43ad1f35fff5e9bf76c0f1c2646a41605136408d2b775ef57fb3fe9a4`.
 
 | Launch file | SHA-256 |
 | --- | --- |
@@ -315,14 +355,7 @@ complete 10-minute pairs.
 | `provenance.json` | `9c763778b18ee9d3572497695d9eb7b70dc29976347035fb38ea41630330d433` |
 | `metadata.json` | `42cfdfb55ade7e1cbf08c9fa53bc4fe2237b7a76c2450e04802c116bf188a718` |
 
-From the repository root, check progress without changing directories
-in the calling shell:
-
-```sh
-(cd research_store/source-0f4a4e9 && /usr/bin/python3 -E -s -B -m research.matched_v3 --status ../experiments/matched-v3)
-```
-
-Only after the completion manifest exists, verify from the repository root:
+Verify the completed archive from the repository root:
 
 ```sh
 (cd research_store/source-0f4a4e9 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v3)

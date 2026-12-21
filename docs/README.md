@@ -24,7 +24,7 @@ current interface contract.
 | What did the recorded books display? | [Boundary diagnostics](../research/boundary_depth.py) | [Two hourly pairs](../reports/boundaries-v1.json) |
 | Does timing differ from a later control? | [Matched pilot protocol](../research/MATCHED_PROTOCOL.md) | [V1 results and exclusions](../reports/RESEARCH_UPDATE.md#matched-timing-pilot-v1): only four of six primary pairs were usable. |
 | Where did requests fail? | [V2 protocol](../research/MATCHED_PROTOCOL_V2.md) | [V2 results and timings](../reports/RESEARCH_UPDATE.md#matched-timing-v2): four context timeouts and one spot timeout. |
-| Can three requests meet the same limits? | [V3 protocol](../research/MATCHED_PROTOCOL_V3.md) | [V3 launch and progress checks](../reports/RESEARCH_UPDATE.md#matched-timing-v3-launch). No interim result. |
+| Can three requests meet the same limits? | [V3 protocol](../research/MATCHED_PROTOCOL_V3.md) | [V3 results](../reports/RESEARCH_UPDATE.md#matched-timing-v3): six of six primary pairs qualified in one run. |
 
 ## Reading historical records
 

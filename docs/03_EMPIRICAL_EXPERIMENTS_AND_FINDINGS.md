@@ -1,6 +1,6 @@
 # 03 — Empirical Experiments & Simulation Findings
 
-## Current evidence — December 20, 2026
+## Current evidence — December 21, 2026
 
 **Decision: no strategy promotion.** The studies answer different questions.
 Use the [detailed results](../reports/RESEARCH_UPDATE.md) for assumptions,
@@ -17,6 +17,7 @@ separates new experiments from verification of existing runs.
 | Live book pairs | Two consecutive boundaries, four sizes each | All modeled quantities fit displayed depth. Costs exceeded 19 bp before funding in every scenario. No fills or credits were observed. |
 | Matched timing V1 | Six scheduled hours, three paired durations per hour | Only 4/6 primary pairs were usable (5 required). The 10-minute mean was −0.0693 bp before funding. |
 | Matched timing V2 | Six separate hours with request-stage timings | Only 3/6 primary pairs were usable (5 required); the mean was −0.2864 bp before funding. Neither run established collection feasibility. Do not pool them. |
+| Matched timing V3 | Six new hours without market context | 6/6 primary pairs qualified; the mean was −0.6635 bp before funding. The run passed collection feasibility, not an economic test. |
 
 ### How to read the confirmation
 

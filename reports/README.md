@@ -20,6 +20,7 @@ this directory unless prefixed by `research_store/` (repository root).
 | Other sensitivity and observation studies | Selected findings in the research update | Local experiment folders. These runs are outside the December ZIP. |
 | Matched timing V1 | [Protocol](../research/MATCHED_PROTOCOL.md) and [all 18 comparisons](RESEARCH_UPDATE.md#matched-timing-pilot-v1) | Local `research_store/experiments/matched-v1` for verification, outside the December ZIP. All 61 slots were recorded; only 4/6 primary pairs qualified. |
 | Matched timing V2 | [Protocol](../research/MATCHED_PROTOCOL_V2.md) and [comparisons, timings and digests](RESEARCH_UPDATE.md#matched-timing-v2) | Local `research_store/experiments/matched-v2` and frozen source `2ab9929`, outside the December ZIP. Only 3/6 primary pairs qualified. |
+| Matched timing V3 | [Protocol](../research/MATCHED_PROTOCOL_V3.md) and [results and verification](RESEARCH_UPDATE.md#matched-timing-v3) | Local `research_store/experiments/matched-v3` and frozen source `0f4a4e9`, outside the December ZIP. All six primary pairs qualified. |
 
 ## Which verification do I need?
 

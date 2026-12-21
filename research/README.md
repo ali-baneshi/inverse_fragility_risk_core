@@ -276,8 +276,13 @@ The [V3 protocol](MATCHED_PROTOCOL_V3.md) removes the context request only.
 The sequential requests are spot book, perpetual book and settled BTC
 funding history. Neither mark nor indicative rate is collected or inferred.
 The [V2 timings](../reports/RESEARCH_UPDATE.md#matched-timing-v2) motivate
-this change but cannot predict V3 coverage. For the December 20, 2026 run,
-see the [launch record and monitoring commands](../reports/RESEARCH_UPDATE.md#matched-timing-v3-launch).
+this change but cannot predict V3 coverage. The [December 20–21 V3 run](../reports/RESEARCH_UPDATE.md#matched-timing-v3)
+verified with 59 accepted snapshots and all six primary pairs. Recheck it
+from the repository root using the frozen source, not the current checkout:
+
+```sh
+(cd research_store/source-0f4a4e9 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v3)
+```
 
 Run the offline rehearsal from the repository root:
 
