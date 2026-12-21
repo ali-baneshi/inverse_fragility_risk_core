@@ -364,6 +364,32 @@ Verify the completed archive from the repository root:
 See [V3 operations](../research/README.md#matched-v3-operations) for the
 difference between a recorded target and a valid comparison.
 
+### V3 recovery bundle
+
+The separate local `research_store/matched-v3.zip` contains 66 evidence
+files and the 49 source files named in provenance, not the entire Git
+checkout. Its size is 295,191 bytes; its SHA-256 is
+`77d6b7de3383fb1e67022a1220b960b00412f46fadda6e6f454fa4b4c382096b`.
+Copy it off-host separately. The ZIP is not in Git. Verify its digest
+against this trusted record **before** extracting or running any code:
+
+```sh
+(
+  set -e
+  echo '77d6b7de3383fb1e67022a1220b960b00412f46fadda6e6f454fa4b4c382096b  research_store/matched-v3.zip' | sha256sum -c -
+  restored=$(mktemp -d)
+  python3 -m zipfile -e research_store/matched-v3.zip "$restored"
+  cd "$restored/source-0f4a4e9"
+  python3 -E -s -B -m research.verify ../experiments/matched-v3
+)
+```
+
+To rebuild from the intact local evidence and frozen source, use
+`python3 -m research.matched_bundle --output research_store/rebuilt-v3.zip`.
+The exporter checks the pinned manifest, evidence and source hashes,
+then verifies a temporary restoration before publishing a new file.
+Compression may differ between environments.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
