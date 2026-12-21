@@ -25,6 +25,7 @@ current interface contract.
 | Does timing differ from a later control? | [Matched pilot protocol](../research/MATCHED_PROTOCOL.md) | [V1 results and exclusions](../reports/RESEARCH_UPDATE.md#matched-timing-pilot-v1): only four of six primary pairs were usable. |
 | Where did requests fail? | [V2 protocol](../research/MATCHED_PROTOCOL_V2.md) | [V2 results and timings](../reports/RESEARCH_UPDATE.md#matched-timing-v2): four context timeouts and one spot timeout. |
 | Can three requests meet the same limits? | [V3 protocol](../research/MATCHED_PROTOCOL_V3.md) | [V3 results](../reports/RESEARCH_UPDATE.md#matched-timing-v3): six of six primary pairs qualified in one run. |
+| Does coverage persist across days? | [V4 protocol](../research/MATCHED_PROTOCOL_V4.md) | [V4 operations](../research/README.md#matched-v4-operations): offline rehearsal only, no live result. |
 
 ## Reading historical records
 

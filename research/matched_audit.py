@@ -1,4 +1,4 @@
-"""Independent decimal reconciliation of matched-v1 scheduled trades and averages."""
+"""Independent decimal reconciliation of matched scheduled trades and averages."""
 
 import json
 from decimal import Decimal
@@ -56,12 +56,11 @@ def _cost(entry: dict, exit_record: dict, recorded: dict) -> Decimal | None:
     return result
 
 
-def reconcile(directory: Path, spec: dict, report: dict) -> None:
-    first = (spec["launch"] // 60000 + 16) // 60 * 3600000 + 3600000
+def audit_block(directory: Path, first: int, rows: list[dict]) -> tuple[set[int], dict[int, list[Decimal]]]:
     seen = set()
     samples = {}
     differences: dict[int, list[Decimal]] = {1: [], 10: [], 30: []}
-    for index, row in enumerate(report["rows"]):
+    for index, row in enumerate(rows):
         hour = first + (index // 3) * 3600000
         duration = (1, 10, 30)[index % 3]
         start = hour - duration * 30000
@@ -87,15 +86,27 @@ def reconcile(directory: Path, spec: dict, report: dict) -> None:
         delta = event - control
         _agree(row["delta_bps"], delta, "paired difference")
         differences[duration].append(delta)
-    if len(report["rows"]) != 18 or len(seen) != 61 or report["slots"] != len(seen):
+    if len(rows) != 18 or len(seen) != 61:
         raise ValueError("matched schedule incomplete")
-    if {path.name for path in directory.glob("slot-*.json")} != {f"slot-{target}.json" for target in seen}:
-        raise ValueError("unexpected matched slot set")
+    return seen, differences
+
+
+def check_means(report: dict, differences: dict[int, list[Decimal]]) -> None:
     for duration, values in differences.items():
         summary = report["by_minutes"][str(duration)]
         if summary["pairs"] != len(values) or (not values and summary["mean_delta_bps"] is not None):
             raise ValueError("matched denominator mismatch")
         if values:
             _agree(summary["mean_delta_bps"], sum(values, Decimal(0)) / len(values), "paired mean")
+
+
+def reconcile(directory: Path, spec: dict, report: dict) -> None:
+    first = (spec["launch"] // 60000 + 16) // 60 * 3600000 + 3600000
+    seen, differences = audit_block(directory, first, report["rows"])
+    if report["slots"] != len(seen):
+        raise ValueError("matched schedule incomplete")
+    if {path.name for path in directory.glob("slot-*.json")} != {f"slot-{target}.json" for target in seen}:
+        raise ValueError("unexpected matched slot set")
+    check_means(report, differences)
     if report["feasible"] != (len(differences[10]) >= 5):
         raise ValueError("matched feasibility mismatch")

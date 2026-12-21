@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from research import matched, matched_v2, matched_v3
-from research.archive import canonical, digest, experiment, write
+from research.archive import canonical, digest, experiment, verify, write
 from research.observe import HOUR, spot_symbol
 
 STUDY = "matched_timing_v4"
@@ -64,3 +64,22 @@ def capture(directory: Path) -> None:
     with experiment(directory, spec):
         matched_v2.capture_targets(directory, schedule(spec), matched_v3.STAGES)
         write(directory / "matched.json", analyze(directory, spec))
+
+
+def progress(directory: Path) -> dict:
+    spec = json.loads((directory / "specification.json").read_bytes())
+    targets = schedule(spec)
+    if (directory / "status.json").exists():
+        from research.matched_v4_audit import check_matched_v4
+
+        verify(directory)
+        return check_matched_v4(directory, spec)
+    return matched_v2.incomplete_status(directory, targets)
+
+
+if __name__ == "__main__":
+    args = matched_v2.arguments(__doc__)
+    if args.status is not None:
+        print(json.dumps(progress(args.status), indent=2))
+    else:
+        capture(args.out_dir)

@@ -14,6 +14,8 @@ from research.matched import STUDY as MATCHED_STUDY, check_matched
 from research.matched_v2 import STUDY as MATCHED_V2_STUDY
 from research.matched_v2_audit import check_matched_v2, check_matched_v3
 from research.matched_v3 import STUDY as MATCHED_V3_STUDY
+from research.matched_v4 import STUDY as MATCHED_V4_STUDY
+from research.matched_v4_audit import check_matched_v4
 from research.observe import STUDY, check_observations
 from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
 
@@ -21,6 +23,8 @@ from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
 def check(directory: Path) -> dict:
     verify(directory)
     specification = json.loads((directory / "specification.json").read_bytes())
+    if specification.get("study") == MATCHED_V4_STUDY or "v4_protocol_sha256" in specification:
+        return check_matched_v4(directory, specification)
     if specification.get("study") == MATCHED_V3_STUDY or "v3_protocol_sha256" in specification:
         return check_matched_v3(directory, specification)
     if specification.get("study") == MATCHED_STUDY:

@@ -315,6 +315,56 @@ replace slots, resume, pool earlier studies or use a different duration
 to meet the five-of-six 10-minute threshold. Even a passing result
 establishes collection feasibility only.
 
+### Matched V4 operations
+
+The [72-hour replication](MATCHED_PROTOCOL_V4.md) keeps V3's three
+sequential requests and eligibility checks. A single schedule covers
+72 consecutive UTC event centers, grouped in twelve six-hour blocks
+starting at the first center, not at calendar boundaries. The 216 pairs
+use 721 distinct targets. The last target of each nonfinal block is also
+the first target of the next. Count it once overall and once in each
+affected block. Do not add block timing counts to obtain global counts.
+
+Run the simulated schedule, failure and integrity checks offline from
+the repository root:
+
+```sh
+python3 -B -m unittest tests.test_research_infrastructure -k matched_v4
+```
+
+For an existing run, work from its frozen source root and replace
+`DIRECTORY` with the absolute experiment path. Use the first command
+for progress; run the second only after `status.json` exists.
+
+```sh
+python3 -E -s -B -m research.matched_v4 --status DIRECTORY
+python3 -E -s -B -m research.verify DIRECTORY
+```
+
+Progress reports unverified file counts, not outcomes. An interrupted
+run remains incomplete. On completion both commands check the manifest,
+source map, frozen protocols, raw traces and comparisons. The separate
+audit reconstructs the schedule, shared targets, timing distributions,
+decimal depth costs and coverage. It shares the primary endpoint checks;
+it cannot establish venue truth. See `matched.json` for all rows, targets,
+reasons and differences. Overall means use individual usable pairs, not
+block averages. Empty means are null.
+
+**Pass only if all 12 blocks pass.** Each requires at least five usable
+10-minute pairs. Sixty of 72 can pass if each block loses exactly one;
+70 of 72 fails if both losses occur in one block. The 1- and 30-minute
+windows cannot rescue a failed block. Verification success is not a
+feasibility decision or a trading recommendation.
+
+**New collection requires separate authorization and review.** Use an
+unchanged source snapshot, synchronized clock and uninterrupted power
+and network. Allow 72 hours from first to last target plus scheduling
+lead time and finalization. Only then invoke
+`python3 -E -s -B -m research.matched_v4 --allow-live --out-dir NEW_DIRECTORY`
+once, with a nonexistent destination and automatic restarts disabled.
+Preserve the snapshot, evidence and final manifest digest separately.
+Never resume, backfill, replace a block or pool studies.
+
 ## Historical settlement coverage
 
 ```bash
