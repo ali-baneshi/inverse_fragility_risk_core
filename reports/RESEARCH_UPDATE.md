@@ -390,6 +390,56 @@ The exporter checks the pinned manifest, evidence and source hashes,
 then verifies a temporary restoration before publishing a new file.
 Compression may differ between environments.
 
+## Matched timing V4 launch
+
+The read-only collector started on December 21, 2026 at 03:12:32.327 UTC.
+It resolved UBTC/USDC to `@142`. This is a launch record, not a result.
+The [V4 protocol](../research/MATCHED_PROTOCOL_V4.md), frozen at `c0d2777`,
+requires at least five of six complete 10-minute pairs in **each** of
+twelve consecutive six-hour blocks. Overall coverage cannot compensate
+for a failed block.
+
+| Scheduled milestone | UTC | Tehran (UTC+03:30) |
+| --- | --- | --- |
+| First target | 2026-12-21 03:45 | 2026-12-21 07:15 |
+| First event center | 2026-12-21 04:00 | 2026-12-21 07:30 |
+| Last event center | 2026-12-24 03:00 | 2026-12-24 06:30 |
+| Last target | 2026-12-24 03:45 | 2026-12-24 07:15 |
+
+The 216 comparisons share 721 unique targets. The last target is not a
+guaranteed completion time. Keep the host awake and online. The user
+service `research-matched-v4` has automatic restarts disabled. If it
+stops early, preserve the incomplete archive; do not resume or backfill.
+
+All 53 source hashes matched Git revision
+`6cea294cdc7b5d4ff45e9c995d54cb056e2656e7` before launch. The frozen
+export is isolated from the parent checkout, so its provenance records
+`revision: null`. The following local launch digests do not replace
+verification of the final archive.
+
+| File | SHA-256 |
+| --- | --- |
+| `specification.json` | `4bac9c6120ab059b2bb2a42a73eb6ad1b6d8267f01300818f81387cc2e7ab57e` |
+| `provenance.json` | `f1c47829c91402062fac936628931ce35a348f7130e766a83a7eac8e9cb5b8ac` |
+| `metadata.json` | `e2497ae726a2e21246e98b43f54c87a0b3a64c934734049bfc38223ea10d20a8` |
+
+From the repository root on the collection host, check the process and
+the unverified file count separately. Before the first target, an active
+service with `incomplete` and zero recorded files is expected.
+
+```sh
+systemctl --user show research-matched-v4 -p ActiveState -p SubState -p NRestarts
+(cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.matched_v4 --status ../experiments/matched-v4)
+```
+
+Only after `research_store/experiments/matched-v4/status.json` exists,
+run the [final verification](../research/README.md#matched-v4-operations)
+from the same repository root:
+
+```sh
+(cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v4)
+```
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
