@@ -1,4 +1,4 @@
-# Research update — December 19–21, 2026
+# Research update — December 19–22, 2026
 
 ## Decision
 
@@ -6,7 +6,8 @@ Do not promote a strategy. The kernel reduced mean maximum drawdown in the
 specified synthetic comparison, but the evidence does not establish that it
 preserves growth. Historical deployment did not participate. The first two
 matched timing runs missed their primary coverage threshold. V3 passed for
-one six-hour window; reliability across days remains untested.
+one six-hour window. The [V4 interruption](#matched-timing-v4-interruption)
+left reliability across days unresolved.
 
 ## Paired synthetic study
 
@@ -423,22 +424,51 @@ verification of the final archive.
 | `provenance.json` | `f1c47829c91402062fac936628931ce35a348f7130e766a83a7eac8e9cb5b8ac` |
 | `metadata.json` | `e2497ae726a2e21246e98b43f54c87a0b3a64c934734049bfc38223ea10d20a8` |
 
-From the repository root on the collection host, check the process and
-the unverified file count separately. Before the first target, an active
-service with `incomplete` and zero recorded files is expected.
+## Matched timing V4 interruption
+
+**Incomplete, not a coverage decision.** On December 21 the host journal
+records the user services freezing and the system entering suspend at
+18:53:48 UTC (22:23:48 Tehran). The next boot's journal begins December 22
+at 02:44 UTC (06:14 Tehran). The collector was no longer running. The
+journal does not establish why the previous session did not resume.
+
+The first 151 of 721 targets have consecutive records, from 03:45 through
+18:45 UTC on December 21. Five record errors rather than samples. The first
+absent target is 18:55 UTC (22:25 Tehran). The 570 absent files are not
+recorded request failures. Neither `status.json` nor `failed.json` exists.
+Do not run final verification, resume collection, backfill, or treat the
+prefix as a shorter study. No block decision or timing effect is reported.
+
+All three launch digests matched the record above. The 53 frozen source
+files matched provenance and Git. The frozen reader checked the schedule
+prefix and slot structure, not endpoint eligibility. Inspect the retained
+count from the repository root on the collection host:
 
 ```sh
-systemctl --user show research-matched-v4 -p ActiveState -p SubState -p NRestarts
 (cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.matched_v4 --status ../experiments/matched-v4)
 ```
 
-Only after `research_store/experiments/matched-v4/status.json` exists,
-run the [final verification](../research/README.md#matched-v4-operations)
-from the same repository root:
+The local recovery ZIP contains 154 experiment files and 53 frozen source
+files (391,905 compressed bytes). A temporary restoration matched all 207
+files byte for byte and reproduced the incomplete status. Its digest pins
+the recovered bytes, not a completed experiment. Copy the ZIP off-host;
+it is not in Git. Check the digest before extracting or running code:
 
 ```sh
-(cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v4)
+(
+  set -e
+  echo 'ea4762f84d4d286e4d77b6d34c5f9077e9cdd2f84474b75a7e44f9aa5b763420  research_store/matched-v4-interrupted.zip' | sha256sum -c -
+  restored=$(mktemp -d)
+  python3 -m zipfile -e research_store/matched-v4-interrupted.zip "$restored"
+  cd "$restored/source-6cea294"
+  python3 -E -s -B -m research.matched_v4 --status ../experiments/matched-v4
+)
 ```
+
+Before any separately authorized replication, demonstrate uninterrupted
+operation on an always-on host with a clock-only rehearsal covering the
+overnight sleep window. Use a fresh directory and schedule. Keep this
+attempt separate.
 
 ## December evidence recovery
 

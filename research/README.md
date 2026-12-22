@@ -317,8 +317,9 @@ establishes collection feasibility only.
 
 ### Matched V4 operations
 
-For the December 21–24, 2026 run, see the [launch record and monitoring
-commands](../reports/RESEARCH_UPDATE.md#matched-timing-v4-launch).
+The December 21, 2026 run was interrupted. See the [incident record and
+recovery commands](../reports/RESEARCH_UPDATE.md#matched-timing-v4-interruption).
+Use only `--status` for this archive; there is no completion manifest.
 
 The [72-hour replication](MATCHED_PROTOCOL_V4.md) keeps V3's three
 sequential requests and eligibility checks. A single schedule covers
