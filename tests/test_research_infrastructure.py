@@ -14,7 +14,7 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
-from research import matched, matched_latency, matched_v2, matched_v3, matched_v4, matched_v4_audit
+from research import clock_rehearsal, matched, matched_latency, matched_v2, matched_v3, matched_v4, matched_v4_audit
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -25,6 +25,74 @@ from research.stress import SCENARIOS, Shock, settle
 class ResearchInfrastructure(unittest.TestCase):
     MATCHED_METADATA = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],
                         "universe": [{"tokens": [7, 0], "name": "@2", "index": 2}]}
+
+    def test_clock_rehearsal_full_day(self):
+        with TemporaryDirectory() as root, patch.object(clock_rehearsal, "time") as timer:
+            directory = Path(root) / "clock"
+            timer.clock_gettime_ns.return_value = 0
+            timer.monotonic_ns.return_value = 0
+            timer.time_ns.return_value = 0
+
+            def advance(seconds):
+                elapsed = round(seconds * clock_rehearsal.SECOND)
+                timer.clock_gettime_ns.return_value += elapsed
+                timer.monotonic_ns.return_value += elapsed
+                timer.time_ns.return_value += elapsed
+
+            timer.sleep.side_effect = advance
+            clock_rehearsal.capture(directory)
+            result = check(directory)
+            self.assertEqual(clock_rehearsal.progress(directory), result)
+            self.assertTrue(result["passed"])
+            self.assertEqual(result["recorded"], 1440)
+            self.assertEqual(timer.time_ns.return_value, 86400 * clock_rehearsal.SECOND)
+            with self.assertRaises(FileExistsError):
+                clock_rehearsal.capture(directory)
+            with (directory / "ticks.jsonl").open("ab") as stream:
+                stream.write(b"{}\n")
+            with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                clock_rehearsal.progress(directory)
+
+    def test_clock_rehearsal_stops_at_first_violation(self):
+        start = {"boot": 0, "monotonic": 0, "wall": 0}
+        for boot, monotonic, wall, reason in (
+                (60, 59, 60, "boot_monotonic_divergence"),
+                (66, 66, 66, "late_tick"),
+                (60, 60, 54, "wall_clock_error"),
+                (60, 60, 66, "wall_clock_error")):
+            reading = {"boot": boot * 10**9, "monotonic": monotonic * 10**9, "wall": wall * 10**9}
+            with self.subTest(reason=reason), TemporaryDirectory() as root, \
+                    patch.object(clock_rehearsal, "clocks", side_effect=[start, reading]), \
+                    patch.object(clock_rehearsal, "time") as timer:
+                timer.clock_gettime_ns.return_value = reading["boot"]
+                directory = Path(root) / "clock"
+                clock_rehearsal.capture(directory)
+                result = check(directory)
+                self.assertFalse(result["passed"])
+                self.assertEqual((result["reason"], result["recorded"]), (reason, 1))
+        self.assertIsNone(clock_rehearsal.violation((5_000_000_000, 5_000_000_000, 100_000_000)))
+
+    def test_clock_rehearsal_incomplete_and_truncated(self):
+        spec = clock_rehearsal.specification({"boot": 0, "monotonic": 0, "wall": 0})
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "clock"
+            with experiment(directory, spec):
+                with (directory / "ticks.jsonl").open("xb") as stream:
+                    stream.write(b'{"boot":60000000000,"monotonic":60000000000,"wall":60000000000}\n')
+                    stream.flush()
+                    with patch.object(clock_rehearsal.time, "time_ns", return_value=126_000_000_000):
+                        pending = clock_rehearsal.progress(directory)
+                    self.assertTrue(pending["overdue"])
+                    self.assertEqual(pending["recorded_unverified"], 1)
+                    self.assertNotIn("passed", pending)
+            with self.assertRaisesRegex(ValueError, "truncated"):
+                check(directory)
+            (directory / "status.json").unlink()
+            with (directory / "ticks.jsonl").open("ab") as stream:
+                stream.write(b'{"boot":')
+            self.assertEqual(clock_rehearsal.progress(directory)["recorded_unverified"], 1)
+            write(directory / "failed.json", {"error": "KeyboardInterrupt"})
+            self.assertEqual(clock_rehearsal.progress(directory)["status"], "failed")
 
     @staticmethod
     def matched_sample(target, symbol):

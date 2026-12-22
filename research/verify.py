@@ -9,6 +9,7 @@ from pathlib import Path
 from research.active import POLICIES, ExperimentSpec, analyze, stream
 from research.archive import verify
 from research.boundaries import STUDY as BOUNDARY_STUDY, check_boundaries
+from research.clock_rehearsal import STUDY as CLOCK_STUDY, check_clock
 from research.historical_verify import check_history
 from research.matched import STUDY as MATCHED_STUDY, check_matched
 from research.matched_v2 import STUDY as MATCHED_V2_STUDY
@@ -23,6 +24,8 @@ from research.settlements import STUDY as SETTLEMENT_STUDY, check_settlements
 def check(directory: Path) -> dict:
     verify(directory)
     specification = json.loads((directory / "specification.json").read_bytes())
+    if specification.get("study") == CLOCK_STUDY or "suspend_limit_ns" in specification:
+        return check_clock(directory, specification)
     if specification.get("study") == MATCHED_V4_STUDY or "v4_protocol_sha256" in specification:
         return check_matched_v4(directory, specification)
     if specification.get("study") == MATCHED_V3_STUDY or "v3_protocol_sha256" in specification:
