@@ -26,6 +26,7 @@ current interface contract.
 | Where did requests fail? | [V2 protocol](../research/MATCHED_PROTOCOL_V2.md) | [V2 results and timings](../reports/RESEARCH_UPDATE.md#matched-timing-v2): four context timeouts and one spot timeout. |
 | Can three requests meet the same limits? | [V3 protocol](../research/MATCHED_PROTOCOL_V3.md) | [V3 results](../reports/RESEARCH_UPDATE.md#matched-timing-v3): six of six primary pairs qualified in one run. |
 | Does coverage persist across days? | [V4 protocol](../research/MATCHED_PROTOCOL_V4.md) | [V4 interruption and recovery](../reports/RESEARCH_UPDATE.md#matched-timing-v4-interruption): 151 of 721 targets recorded; no coverage decision. |
+| Can the host stay on schedule overnight? | [Clock rehearsal](../research/README.md#clock-rehearsal) | [Clock V1 launch and progress](../reports/RESEARCH_UPDATE.md#clock-rehearsal-v1): offline only. |
 
 ## Reading historical records
 

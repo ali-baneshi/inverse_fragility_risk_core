@@ -14,6 +14,7 @@ For a study-by-study index see the [documentation map](../docs/README.md).
 | Exercise synthetic wiring | Fresh output path, no network | `python3 -m research.active --smoke --out-dir research_store/smoke` |
 | Study historical development | Validated snapshot | Use expanding folds below; do not consume the reserve. |
 | Monitor a running matched study | Existing directory | Use `--status`, not `--out-dir`. |
+| Test Linux host continuity offline | Fresh directory, uninterrupted power | [Clock rehearsal](#clock-rehearsal) |
 
 Experiment runs create an exclusive output directory with
 `specification.json` and `provenance.json`. A completed run has
@@ -368,6 +369,41 @@ lead time and finalization. Only then invoke
 once, with a nonexistent destination and automatic restarts disabled.
 Preserve the snapshot, evidence and final manifest digest separately.
 Never resume, backfill, replace a block or pool studies.
+
+## Clock rehearsal
+
+This Linux-only diagnostic tests whether the host can keep a process on
+schedule through an overnight window. It does not access the network,
+inhibit sleep, modify power settings or start a market study. For the
+December run use the [recorded monitoring command](../reports/RESEARCH_UPDATE.md#clock-rehearsal-v1)
+instead of starting a second process.
+
+For a new rehearsal, start from a frozen checkout with a synchronized
+clock, a fresh output path and no automatic restart. Choose a start time
+that spans the intended overnight interval. From that checkout:
+
+```sh
+python3 -E -s -B -m research.clock_rehearsal --out-dir NEW_DIRECTORY
+```
+
+The baseline fixes 1,440 one-minute deadlines over 24 hours. Each tick
+records boot time (including suspend), monotonic time (excluding suspend)
+and wall time in nanoseconds. The first violation ends the rehearsal:
+
+- Boot-time lateness exceeds five seconds.
+- Wall time differs from the scheduled instant by more than five seconds.
+- Elapsed boot and monotonic times differ by more than 100 ms. This flags
+  possible suspend or a pause between reads, not a diagnosis of the cause.
+
+Run `python3 -E -s -B -m research.clock_rehearsal --status DIRECTORY`
+from the same frozen source. Before completion, counts include only
+newline-terminated records. The overdue flag compares the current wall
+clock with the next deadline plus five seconds; check the process too.
+Do not resume an interrupted run. After `status.json` exists, both
+`--status` and `python3 -E -s -B -m research.verify DIRECTORY` verify
+the manifest, compare source hashes and replay the readings. A verified
+archive can have `passed: false`. Only `passed: true` means all ticks met
+the limits. This is not evidence of network reliability or 72-hour uptime.
 
 ## Historical settlement coverage
 

@@ -470,6 +470,35 @@ operation on an always-on host with a clock-only rehearsal covering the
 overnight sleep window. Use a fresh directory and schedule. Keep this
 attempt separate.
 
+## Clock rehearsal V1
+
+After the V4 interruption, a separate [offline host check](../research/README.md#clock-rehearsal)
+started on December 22, 2026 at 02:53:02 UTC (06:23:02 Tehran). The last
+of 1,440 minute ticks is scheduled for December 23 at 02:53:02 UTC
+(06:23:02 Tehran). This spans the prior night's suspension window.
+The host was on AC power with a synchronized clock at launch. The user
+service has no automatic restarts. No market collector was started.
+
+All 54 provenance files matched the frozen export of
+`b7462b18f3c33e395de41c34d9216b7b0a4fc4b4`. Git discovery was isolated
+from the parent checkout. Local launch digests:
+
+| File | SHA-256 |
+| --- | --- |
+| `specification.json` | `e4821de4911a1d642fcd0b5319d87be09b5a6db4bbe01a6d836a681161b75c2f` |
+| `provenance.json` | `5b71fd3aa921f2a91dcc974c206d42dba509bdf59cbfd024bb84a440139f7313` |
+
+From the repository root, check service state and the archive separately:
+
+```sh
+systemctl --user show research-clock-v1 -p ActiveState -p SubState -p NRestarts
+(cd research_store/source-b7462b1 && /usr/bin/python3 -E -s -B -m research.clock_rehearsal --status ../experiments/clock-v1)
+```
+
+This is a launch record, not a pass. A verified pass requires every
+scheduled tick within the fixed limits. Even a pass does not authorize
+another live study.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
