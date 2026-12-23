@@ -1,4 +1,4 @@
-# Research update — December 19–22, 2026
+# Research update — December 19–23, 2026
 
 ## Decision
 
@@ -7,7 +7,8 @@ specified synthetic comparison, but the evidence does not establish that it
 preserves growth. Historical deployment did not participate. The first two
 matched timing runs missed their primary coverage threshold. V3 passed for
 one six-hour window. The [V4 interruption](#matched-timing-v4-interruption)
-left reliability across days unresolved.
+left reliability across days unresolved. The [offline clock rehearsal](#clock-rehearsal-v1)
+passed for 24 hours but did not test network access or market data.
 
 ## Paired synthetic study
 
@@ -465,19 +466,30 @@ it is not in Git. Check the digest before extracting or running code:
 )
 ```
 
-Before any separately authorized replication, demonstrate uninterrupted
-operation on an always-on host with a clock-only rehearsal covering the
-overnight sleep window. Use a fresh directory and schedule. Keep this
-attempt separate.
+The interruption prompted a clock-only rehearsal covering the overnight
+sleep window. Keep this incomplete attempt separate from any replication.
 
 ## Clock rehearsal V1
 
-After the V4 interruption, a separate [offline host check](../research/README.md#clock-rehearsal)
-started on December 22, 2026 at 02:53:02 UTC (06:23:02 Tehran). The last
-of 1,440 minute ticks is scheduled for December 23 at 02:53:02 UTC
-(06:23:02 Tehran). This spans the prior night's suspension window.
-The host was on AC power with a synchronized clock at launch. The user
-service has no automatic restarts. No market collector was started.
+**Passed: 1,440 of 1,440 minute ticks met all three limits.** The
+[offline host check](../research/README.md#clock-rehearsal) ran from
+December 22 to December 23, 2026, starting and finishing at 02:53:02 UTC
+(06:23:02 Tehran, to the second). It covered the time of night when V4
+was interrupted. The host was on AC power with a synchronized clock at
+launch. Automatic restarts were disabled. No market collector ran as
+part of this check.
+
+| Measurement | Maximum (ms) | Limit (ms) |
+| --- | ---: | ---: |
+| Boot-time lateness | 1.535676 | 5,000 |
+| Absolute wall-clock error | 1.538564 | 5,000 |
+| Absolute divergence of elapsed boot and monotonic times | 0.028600 | 100 |
+
+An independent calculation from the baseline and raw ticks confirmed
+strictly increasing readings on all three clocks, every deadline and
+all three maxima. Both launch digests matched the original record in
+`9e8c1c2`. The final `status.json` SHA-256 is
+`797888fc05dca0db32c1917d2b8de5d3a76d736bbd344266e7e03dec80cfa959`.
 
 All 54 provenance files matched the frozen export of
 `b7462b18f3c33e395de41c34d9216b7b0a4fc4b4`. Git discovery was isolated
@@ -488,16 +500,34 @@ from the parent checkout. Local launch digests:
 | `specification.json` | `e4821de4911a1d642fcd0b5319d87be09b5a6db4bbe01a6d836a681161b75c2f` |
 | `provenance.json` | `5b71fd3aa921f2a91dcc974c206d42dba509bdf59cbfd024bb84a440139f7313` |
 
-From the repository root, check service state and the archive separately:
+Recheck the completed archive from the repository root:
 
 ```sh
-systemctl --user show research-clock-v1 -p ActiveState -p SubState -p NRestarts
-(cd research_store/source-b7462b1 && /usr/bin/python3 -E -s -B -m research.clock_rehearsal --status ../experiments/clock-v1)
+(cd research_store/source-b7462b1 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/clock-v1)
 ```
 
-This is a launch record, not a pass. A verified pass requires every
-scheduled tick within the fixed limits. Even a pass does not authorize
-another live study.
+The local recovery ZIP contains four experiment files and 54 source
+files (228,628 compressed bytes). A temporary restoration matched all
+58 files byte for byte and reproduced the pass and maxima. Copy the ZIP
+off-host; it is not in Git. Check its digest before extraction:
+
+```sh
+(
+  set -e
+  echo 'a32e1fea6b0addb5cd5d96dd03c67186509f11b260ac4973d3ccba9b2a39d499  research_store/clock-v1.zip' | sha256sum -c -
+  restored=$(mktemp -d)
+  python3 -m zipfile -e research_store/clock-v1.zip "$restored"
+  cd "$restored/source-b7462b1"
+  python3 -E -s -B -m research.verify ../experiments/clock-v1
+)
+```
+
+**Next decision:** one overnight pass does not establish 72-hour uptime
+or network reliability. Before a separately authorized replication,
+confirm uninterrupted power, sleep settings, clock synchronization and
+network availability for the full window. Retain the original V4 rules
+and frozen source, with a fresh schedule and directory. Never append to
+the interrupted archive or pool observations across attempts.
 
 ## December evidence recovery
 

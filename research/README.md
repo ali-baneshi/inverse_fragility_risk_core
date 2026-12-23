@@ -375,8 +375,7 @@ Never resume, backfill, replace a block or pool studies.
 This Linux-only diagnostic tests whether the host can keep a process on
 schedule through an overnight window. It does not access the network,
 inhibit sleep, modify power settings or start a market study. For the
-December run use the [recorded monitoring command](../reports/RESEARCH_UPDATE.md#clock-rehearsal-v1)
-instead of starting a second process.
+completed December run, see the [results and recovery commands](../reports/RESEARCH_UPDATE.md#clock-rehearsal-v1).
 
 For a new rehearsal, start from a frozen checkout with a synchronized
 clock, a fresh output path and no automatic restart. Choose a start time
