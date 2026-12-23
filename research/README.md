@@ -318,6 +318,10 @@ establishes collection feasibility only.
 
 ### Matched V4 operations
 
+For the separate December 23–26, 2026 replication, use the
+[V4-R1 launch record and monitoring commands](../reports/RESEARCH_UPDATE.md#matched-timing-v4-r1-launch).
+Its directory is `matched-v4-r1`, not `matched-v4`.
+
 The December 21, 2026 run was interrupted. See the [incident record and
 recovery commands](../reports/RESEARCH_UPDATE.md#matched-timing-v4-interruption).
 Use only `--status` for this archive; there is no completion manifest.

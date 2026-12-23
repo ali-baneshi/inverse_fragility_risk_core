@@ -27,6 +27,7 @@ current interface contract.
 | Can three requests meet the same limits? | [V3 protocol](../research/MATCHED_PROTOCOL_V3.md) | [V3 results](../reports/RESEARCH_UPDATE.md#matched-timing-v3): six of six primary pairs qualified in one run. |
 | Does coverage persist across days? | [V4 protocol](../research/MATCHED_PROTOCOL_V4.md) | [V4 interruption and recovery](../reports/RESEARCH_UPDATE.md#matched-timing-v4-interruption): 151 of 721 targets recorded; no coverage decision. |
 | Can the host stay on schedule overnight? | [Clock rehearsal](../research/README.md#clock-rehearsal) | [Clock V1 results and recovery](../reports/RESEARCH_UPDATE.md#clock-rehearsal-v1): all 1,440 ticks passed in one offline day. |
+| How do I check the separate 72-hour replication? | [V4 operations](../research/README.md#matched-v4-operations) | [V4-R1 launch and monitoring](../reports/RESEARCH_UPDATE.md#matched-timing-v4-r1-launch): fresh schedule, no pooled records. |
 
 ## Reading historical records
 

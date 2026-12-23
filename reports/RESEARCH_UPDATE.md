@@ -9,6 +9,7 @@ matched timing runs missed their primary coverage threshold. V3 passed for
 one six-hour window. The [V4 interruption](#matched-timing-v4-interruption)
 left reliability across days unresolved. The [offline clock rehearsal](#clock-rehearsal-v1)
 passed for 24 hours but did not test network access or market data.
+The [V4-R1 replication](#matched-timing-v4-r1-launch) is a separate attempt.
 
 ## Paired synthetic study
 
@@ -522,12 +523,58 @@ off-host; it is not in Git. Check its digest before extraction:
 )
 ```
 
-**Next decision:** one overnight pass does not establish 72-hour uptime
-or network reliability. Before a separately authorized replication,
-confirm uninterrupted power, sleep settings, clock synchronization and
-network availability for the full window. Retain the original V4 rules
-and frozen source, with a fresh schedule and directory. Never append to
-the interrupted archive or pool observations across attempts.
+One overnight pass does not establish 72-hour uptime or network reliability.
+
+## Matched timing V4-R1 launch
+
+The separate read-only replication started December 23, 2026 at
+03:39:27.330 UTC (07:09:27.330 Tehran). The host reported AC power, a
+synchronized clock and full network connectivity at launch. No sleep
+settings were changed. The collector resolved UBTC/USDC to `@142`.
+
+V4-R1 identifies this attempt, not a protocol change. It uses the same
+[V4 rules](../research/MATCHED_PROTOCOL_V4.md) and study ID
+`matched_timing_v4`, with a fresh schedule and directory. None of the
+151 records from the [interrupted attempt](#matched-timing-v4-interruption)
+count toward this run. The decision still requires five or more usable
+10-minute pairs in **each** of twelve six-hour blocks. There is no
+coverage decision at launch.
+
+| Scheduled milestone | UTC | Tehran (UTC+03:30) |
+| --- | --- | --- |
+| First target | 2026-12-23 03:45 | 2026-12-23 07:15 |
+| First event center | 2026-12-23 04:00 | 2026-12-23 07:30 |
+| Last event center | 2026-12-26 03:00 | 2026-12-26 06:30 |
+| Last target | 2026-12-26 03:45 | 2026-12-26 07:15 |
+
+All 98 exported files matched Git revision
+`6cea294cdc7b5d4ff45e9c995d54cb056e2656e7` before launch. The recorded
+provenance covers 53 files and matched the isolated source export.
+Local launch digests:
+
+| File | SHA-256 |
+| --- | --- |
+| `specification.json` | `ab752c9af9cc4eaf6b8e1b868634386ef417566e9d21ab0f33eb34000355cd91` |
+| `provenance.json` | `f1c47829c91402062fac936628931ce35a348f7130e766a83a7eac8e9cb5b8ac` |
+| `metadata.json` | `e2497ae726a2e21246e98b43f54c87a0b3a64c934734049bfc38223ea10d20a8` |
+
+From the repository root, check the service and unverified file count
+separately. Zero of 721 targets is expected before the first deadline.
+Keep the host awake, powered and connected. Automatic restarts are off.
+If interrupted, preserve the archive; do not resume or backfill.
+
+```sh
+systemctl --user show research-matched-v4-r1 -p ActiveState -p SubState -p NRestarts
+(cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.matched_v4 --status ../experiments/matched-v4-r1)
+```
+
+The last target is not a completion guarantee. Only after
+`research_store/experiments/matched-v4-r1/status.json` exists, run
+the [final verification](../research/README.md#matched-v4-operations):
+
+```sh
+(cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v4-r1)
+```
 
 ## December evidence recovery
 
