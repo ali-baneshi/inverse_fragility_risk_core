@@ -625,6 +625,27 @@ non-atomic sidecar audit/checkpoint commits, and the lack of an explicit
 interruption manifest after hard termination. This freeze is an operational
 checkpoint, not a strategy result or a readiness decision.
 
+## Matched timing V4-24h R1 launch
+
+After the review gates passed, the user explicitly authorized one bounded
+24-hour measurement-window collection. The frozen source is commit
+`f6b570c82762b101304fa7e3f57bb59354a43c68`, stored at
+`research_store/source-f6b570c`, with archive digest
+`b867f26b6c7b74120700ee70504c27b8279f16e70a3e427c70951bd151ab1852`.
+Authorization is recorded at
+`research_store/live_authorizations/matched-v4-24h-r1-20261224.json`.
+
+The transient unit `research-matched-v4-24h-r1.service` started on December 24,
+2026 at `15:41:40.926Z` with `Restart=no` and `KillMode=control-group`. It uses
+`matched_timing_v4_24h`, four six-hour blocks, 241 targets and no resume,
+backfill, retries or replacement slots. The fresh destination is
+`research_store/experiments/matched-v4-24h-r1-20261224`.
+
+At launch the first event center was `16:00Z` and the first target was
+`15:45Z`. The archive is incomplete until all targets are recorded; the process
+must not be restarted or interpreted early. Final interpretation requires the
+frozen-source `--status` check and `research.verify` after `status.json` exists.
+
 ### Correctness review checkpoint
 
 The first offline correctness tranche is complete. `RiskCore` now requires a
