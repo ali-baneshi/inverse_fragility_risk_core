@@ -43,34 +43,35 @@ not a release certificate.
 
 | Area | Main components | State and interfaces | Primary risks | Review disposition |
 | --- | --- | --- | --- | --- |
-| Risk kernel | `inverse_fragility/risk_core.py`, `market_stress.py` | `RiskCore`, `TradeIntent`, `Position`, JSON checkpoint; caller-supplied snapshots and fills | Caller/venue truth, reduction identity, float arithmetic, clock and reconciliation state | Split internally behind compatibility facade; fix reduction boundary first |
-| Sidecar | `inverse_fragility/sidecar.py`, `forensics.py`, `file_ownership.py` | HTTP routes, serialized engine, JSON state, JSONL audit | Audit/checkpoint split-brain, plaintext transport, writer authenticity, large mixed-responsibility module | Define one explicit durable commit/recovery protocol; retain loopback-only scope |
+| Risk kernel | `inverse_fragility/risk_core.py`, `market_stress.py` | `RiskCore`, `TradeIntent`, `Position`, JSON checkpoint; caller-supplied snapshots and fills | Caller/venue truth, reduction identity, float arithmetic, clock and reconciliation state | Reduction boundary fixed; defer internal split behind a compatibility facade |
+| Sidecar | `inverse_fragility/sidecar.py`, `forensics.py`, `file_ownership.py` | HTTP routes, serialized engine, JSON state, JSONL audit | Audit/checkpoint split-brain, plaintext transport, writer authenticity, large mixed-responsibility module | Durable commit/recovery protocol added; retain loopback-only scope |
 | CLI and recovery | `cli.py`, `xray.py`, `recovery.py`, `deployment.py` | Operator commands and readiness gates | Commands can be mistaken for venue reconciliation; recovery is intentionally conservative | Document boundaries; add negative command tests before refactor |
 | Paper runner | `hyperliquid_paper.py` | Public client, feed validation, simulated broker, session, funding, reports | No crash resume, modeled fills, funding ambiguity, disk growth, large class | Split client/feed/broker/session/reporting without changing assumptions |
-| Research archive | `research/archive.py`, `verify.py`, `evidence.py`, `bundle.py` | Experiment directories, provenance, status and failure manifests | Hard kill can leave no manifest; manifest is integrity-only, not authenticity | Add explicit interruption classification and bundle checks |
-| Matched protocols | `matched.py`, `matched_v2.py`, `matched_v3.py`, `matched_v4.py` and audits | Version-specific schedules, capture loops, audits | Duplicated schedule/capture logic; interruption and timeout handling differ | Share primitives; keep V1–V4 protocol adapters frozen |
+| Research archive | `research/archive.py`, `verify.py`, `evidence.py`, `bundle.py` | Experiment directories, provenance, status and failure manifests | Manifest is integrity-only, not authenticity; hard kills still need preservation | Explicit interruption classification added; retain bundle/authenticity limits |
+| Matched protocols | `matched.py`, `matched_v2.py`, `matched_v3.py`, `matched_v4.py` and audits | Version-specific schedules, capture loops, audits | Remaining capture duplication; interruption and timeout handling differ | Shared status/specification plumbing is extracted; keep V1–V4 protocol adapters frozen |
 | Data collection | `fetch_public_data.py`, `observe.py`, `boundaries.py`, settlements | Staged snapshots and public responses | Public data are observations, not venue/account truth; network and clock dependence | Retain read-only scope; strengthen provenance and failure manifests |
 | Strategy research | `strategy_research.py`, walk-forward and synthetic modules | Replays, folds, accounting and summaries | Large multi-purpose module; hidden coupling between path and accounting models | Separate orchestration from accounting; preserve archived readers |
 | Solidity blueprint | `contracts/src/ExAnteRiskGuard.sol` | Conceptual contract and Foundry tests | Operator/oracle supplied truth; no custody or exchange integration | Isolate as non-production blueprint; do not expand it |
-| Tests and CI | `tests/`, `run_all.py`, `.github/workflows/ci.yml` | Eleven Python suites plus Foundry | Monolithic tests, narrow Mypy scope, range dependencies, unpinned action tags | Split ownership, pin toolchain, broaden type checks deliberately |
+| Tests and CI | `tests/`, `run_all.py`, `.github/workflows/ci.yml` | Eleven Python suites plus Foundry | Monolithic tests and narrow Mypy scope | Split ownership and broaden type checks deliberately |
 | Documentation | `README.md`, `docs/`, `research/README.md`, `reports/` | Operational and historical claims | Drift between live commands, readiness language and evidence | Update this register and linked runbooks at every checkpoint |
 
 ## Confirmed Findings
 
 ### F-001 — Reduce-only approval has a ghost-position gap
 
-`RiskCore.evaluate()` returns `ALLOW` for any positive `reduce_only` intent
-before checking sleeve identity, asset, venue, collateral, side, or a recorded
-position. A fresh core can therefore approve a reduction for a nonexistent
-position. This is a correctness and adapter-safety defect, not merely a
-documentation limitation. The intended invariant is preserved by allowing a
-matching reduction to bypass ordinary telemetry/fault gates, but a matching
-recorded exposure is required. The core does not compare requested dollar
-notional with entry notional because market-price movement can make a valid
-close larger or smaller; the adapter and fill reconciliation remain responsible
-for actual quantity and residual exposure.
+Status: **resolved on 2026-12-24**. The original implementation returned
+`ALLOW` for any positive `reduce_only` intent before checking sleeve identity,
+asset, venue, collateral, side, or a recorded position. `RiskCore.evaluate()`
+now requires a matching recorded exposure while preserving the emergency
+bypass for ordinary telemetry and fault gates. It does not compare requested
+dollar notional with entry notional because market-price movement can make a
+valid close larger or smaller; the adapter and fill reconciliation remain
+responsible for actual quantity and residual exposure.
 
 ### F-002 — Sidecar persistence is fail-closed but not atomic
+
+Status: **mitigated on 2026-12-24**. The limitation remains; the recovery
+decision is now explicit and covered by failure-injection tests.
 
 The sidecar appends an audit event and then replaces the checkpoint. If the
 checkpoint write fails, the audit can durably describe a mutation that the
@@ -83,6 +84,9 @@ durable restart signal; the runtime still fails closed for the current process.
 
 ### F-003 — Hard interruption has no explicit archive state
 
+Status: **mitigated on 2026-12-24**. Interrupted directories are now classified
+as incomplete and rejected by verification.
+
 `research.archive.experiment()` records `failed.json` for caught exceptions,
 but SIGKILL, power loss, host suspend, or filesystem failure can leave neither
 `status.json` nor `failed.json`. The interrupted V4 archive demonstrated this
@@ -91,12 +95,19 @@ never as absent or complete, and the operator runbook must preserve them.
 
 ### F-004 — Audit integrity is not writer authenticity
 
+Status: **open security limitation**; local hashing cannot solve this without
+an independent trust anchor.
+
 The JSONL audit chain detects ordinary edits and truncation relative to the
 local head, but it is unkeyed and has no external anchor. A coordinated writer
 can rewrite the chain and checkpoint together. This is a documented security
 limitation, not a defect that can be solved by more local hashing.
 
 ### F-005 — The research protocol family duplicates infrastructure
+
+Status: **partially mitigated on 2026-12-24**. Shared specification validation
+and incomplete-status reporting are extracted; capture and slot semantics
+remain version-adapted and require a later compatibility review.
 
 Matched V1–V4 each carry schedule, capture and audit logic. Historical protocol
 semantics must remain frozen, but shared target generation, slot validation,
@@ -114,8 +125,8 @@ changing any study definition.
 - `strategy_research.py` mixes orchestration, replay and accounting models.
 - `tests/test_hardening.py` is a 5,000-line cross-subsystem suite; failures do
   not identify a clear ownership boundary.
-- CI uses version ranges for Ruff/Mypy and mutable action tags. Mypy is not
-  installed in the current environment and the configured scope is narrow.
+- CI action references and Ruff/Mypy versions are pinned; Mypy remains scoped
+  to eight files and is provisioned by CI rather than the base environment.
 - The conceptual Solidity blueprint, paper runner and research collectors share
   a package but have different trust and readiness models; this creates false
   production-readiness signals unless the boundaries stay explicit.
@@ -132,10 +143,13 @@ The next implementation tranches are deliberately bounded:
 3. Add explicit incomplete-run classification and recovery-bundle verification
    to the archive layer.
 4. Extract shared research primitives for schedules, slot capture, manifests
-   and status reporting; retain version adapters for existing archives.
+   and status reporting; status/specification plumbing is complete, while
+   capture and slot semantics remain version-adapted. Retain version adapters
+   for existing archives.
 5. Split modules behind compatibility facades only after the above invariants
    have regression coverage.
-6. Split tests by subsystem and pin CI tools/actions after behavior stabilizes.
+6. Split tests by subsystem and broaden the pinned CI type-check scope after
+   behavior stabilizes.
 
 ## Checkpoints
 
