@@ -645,8 +645,11 @@ sync leave the marker and force
 `AUDIT_STATE_COMMIT_INCOMPLETE` on restart. The system remains fail-closed, but
 this marker is not a distributed transaction and does not authenticate writers.
 Focused I/O, cashflow and capital-flow replay suites pass. Shared
-specification/status plumbing is extracted; capture refactoring and broader
-acceptance checks remain open.
+specification/status plumbing is extracted, and malformed JSON or invalid
+encoding in failure/status manifests now produces explicit incomplete or
+failed classifications. Boundary progress retains its legacy nested failure
+field for compatibility; capture refactoring and broader acceptance checks
+remain open.
 
 ### Validation checkpoint
 
