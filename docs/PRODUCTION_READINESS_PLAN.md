@@ -15,6 +15,16 @@ statuses and ordering, where no later milestone was complete while an earlier
 one remained incomplete. See `research/PREREGISTRATION.md` and
 `reports/FINDINGS.md` for the separate, narrow research closure.
 
+## Current review gate
+
+The operational review is recorded in [`SYSTEM_REVIEW.md`](SYSTEM_REVIEW.md).
+The live V4-R1 collector was halted and its incomplete archive was preserved on
+December 24, 2026. No new 72-hour collection is authorized until the review's
+C6 acceptance gate passes and a separate authorization records the exact
+source, protocol, host-continuity conditions, destination, interruption policy
+and independent verification command. The deferred refactors listed below are
+review work, not permission to expand the research system or resume collection.
+
 | Milestone | Status | Remaining work |
 | --- | --- | --- |
 | Core correctness and accounting | In progress | Independent execution truth, durable venue identity mapping and wider financial verification. |
