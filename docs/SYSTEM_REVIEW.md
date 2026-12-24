@@ -235,7 +235,7 @@ artifact destination, interruption policy and independent verification command.
   Additional capture failure cases and compatibility refactors remain open; no
   live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
-  both pass all 11 suites, including 457 adapter/accounting tests, the
+  both pass all 11 suites, including 460 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
   Foundry. `ruff check .` passes. Mypy 2.5.0 passes the 16 files configured in
   `pyproject.toml` from an isolated temporary target; it is not installed in
@@ -252,8 +252,8 @@ continuity.
 
 Validation recorded on 2026-12-24:
 
-- `python3 run_all.py`: all 11 suites passed (457 adapter/accounting tests).
-- `python3 -O run_all.py`: all 11 suites passed (457 adapter/accounting tests).
+- `python3 run_all.py`: all 11 suites passed (460 adapter/accounting tests).
+- `python3 -O run_all.py`: all 11 suites passed (460 adapter/accounting tests).
 - `ruff check .`: passed.
 - Mypy 2.5.0, configured 16-file scope: passed.
 - Foundry: 61 Solidity tests passed through the runner.
