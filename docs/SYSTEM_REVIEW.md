@@ -3,6 +3,7 @@
 Status: **operationally halted for review**  
 Freeze timestamp: **2026-12-24T04:10:43Z**  
 Review baseline: Git `71bcd09b82357a58e3c523256bd240990bf364a1`
+Latest review checkpoint: Git `9003391`
 
 This document is the canonical review register for the inverse-fragility
 research infrastructure. It separates confirmed behavior, documented limits,
@@ -211,7 +212,7 @@ artifact destination, interruption policy and independent verification command.
   gates. `research.archive.classify()` now identifies missing or malformed
   completion manifests as `incomplete` rather than leaking filesystem or
   manifest-shape exceptions.
-- **C4 in progress:** Sidecar commits now leave a durable `.commit` intent
+- **C4 complete (2026-12-24):** Sidecar commits now leave a durable `.commit` intent
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
   Shared matched-protocol specification validation and incomplete-status
   reporting now live in `research/matched_common.py` across V1–V4, while the
@@ -232,8 +233,10 @@ artifact destination, interruption policy and independent verification command.
   changing supported canonical state/audit symlink aliases. Hard-link aliases
   remain explicitly unsupported and documented rather than silently treated as
   equivalent ownership identities.
-  Additional capture failure cases and compatibility refactors remain open; no
-  live collection may resume while they are unresolved.
+- **C5 in progress:** Additional capture failure cases are covered by the
+  shared filesystem boundary, while capture semantics remain version-adapted.
+  Compatibility-facade splits and the final provenance/security review remain
+  open; no live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 460 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
