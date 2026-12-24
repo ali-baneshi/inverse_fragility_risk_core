@@ -19,11 +19,11 @@ one remained incomplete. See `research/PREREGISTRATION.md` and
 
 The operational review is recorded in [`SYSTEM_REVIEW.md`](SYSTEM_REVIEW.md).
 The live V4-R1 collector was halted and its incomplete archive was preserved on
-December 24, 2026. No new collection is authorized. C6 remains open while the
-fixed 24-hour `matched_timing_v4_24h` protocol, verifier, documentation and
-validation evidence are completed under `docs/LIVE_RUN_AUTHORIZATION.md`.
-The deferred refactors listed below remain review boundaries, not permission to
-expand the system or resume V4-R1.
+December 24, 2026. No new collection is authorized. The fixed 24-hour
+`matched_timing_v4_24h` protocol, verifier, documentation and validation
+evidence are complete; C6 remains open only for explicit user go/no-go under
+`docs/LIVE_RUN_AUTHORIZATION.md`. The deferred refactors listed below remain
+review boundaries, not permission to expand the system or resume V4-R1.
 
 | Milestone | Status | Remaining work |
 | --- | --- | --- |

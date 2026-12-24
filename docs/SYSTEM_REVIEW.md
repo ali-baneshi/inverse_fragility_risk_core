@@ -241,13 +241,14 @@ user authorization.
   not justified: V1–V4 capture and audit semantics differ, and a facade-only
   split would add import and drift risk without a new invariant. No expansion
   or generic capture engine is approved.
-- **C6 reopened (2026-12-24):** The prior 72-hour authorization was withdrawn
-  before launch. The final review must add and validate the fixed 24-hour
-  protocol, reconcile current documentation, and record an explicit go/no-go
-  decision. No live collection may start while this gate is open.
-- **24-hour protocol implementation in progress:** `matched_timing_v4_24h` is a
-  separate four-block adapter with 241 targets and independent verification;
-  historical V4 remains frozen and no live authorization exists.
+- **C6 pending explicit go/no-go (2026-12-24):** The prior 72-hour
+  authorization was withdrawn before launch. The fixed 24-hour protocol,
+  verifier, documentation reconciliation and validation evidence are complete;
+  only explicit user authorization remains outstanding. No live collection may
+  start while this gate is open.
+- **24-hour protocol complete:** `matched_timing_v4_24h` is a separate
+  four-block adapter with 241 targets and independent verification; historical
+  V4 remains frozen and no live authorization exists.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 463 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
@@ -257,13 +258,13 @@ user authorization.
 
 ## Acceptance State
 
-The operational freeze and bounded correctness/durability review are complete,
-but C6 remains open for the corrected 24-hour protocol review. The research
-infrastructure is **not production-ready**: capture semantics remain
-version-adapted, public data do not prove venue truth, local hashes do not
-authenticate writers, and paper execution does not establish live-money safety.
-Passing tests establish regression coverage, not venue truth or host/network
-continuity.
+The operational freeze, bounded correctness/durability review and corrected
+24-hour protocol validation are complete, but C6 remains open for explicit user
+go/no-go. The research infrastructure is **not production-ready**: capture
+semantics remain version-adapted, public data do not prove venue truth, local
+hashes do not authenticate writers, and paper execution does not establish
+live-money safety. Passing tests establish regression coverage, not venue truth
+or host/network continuity.
 
 Validation recorded on 2026-12-24:
 
@@ -276,9 +277,9 @@ Validation recorded on 2026-12-24:
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
-Open before any future run: complete the 24-hour protocol review, reconcile all
-current documents, record validation evidence and obtain explicit user
-authorization. The remaining paper, provenance and security limitations are
+Open before any future run: obtain explicit user authorization for the exact
+24-hour run after the completed review evidence is inspected. The remaining
+paper, provenance and security limitations are
 documented rather than hidden; compatibility-facade splits and generic capture
 refactoring remain explicitly deferred to avoid over-engineering. CI action
 references and developer tool versions are immutable in the workflow and
