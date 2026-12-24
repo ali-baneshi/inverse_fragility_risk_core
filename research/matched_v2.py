@@ -6,14 +6,15 @@ import json
 import statistics
 import time
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from research import matched
-from research.archive import canonical, digest, experiment, verify, write
+from research.archive import digest, experiment, verify, write
 from research.boundaries import now_ms
 from research.fetch_public_data import _Client
+from research.matched_common import incomplete_status as shared_incomplete_status
+from research.matched_common import validate_specification
 from research.observe import collect, spot_symbol
 
 STUDY = "matched_timing_v2"
@@ -29,8 +30,7 @@ def specification(launch: int) -> dict:
 
 
 def schedule(spec: dict) -> list[int]:
-    if canonical(spec) != canonical(specification(spec["launch"])):
-        raise ValueError("matched V2 specification mismatch")
+    validate_specification(spec, specification, "matched V2 specification mismatch")
     return matched.schedule(matched.specification(spec["launch"]))
 
 
@@ -176,12 +176,7 @@ def progress(directory: Path) -> dict:
 
 
 def incomplete_status(directory: Path, targets: list[int]) -> dict:
-    if (directory / "failed.json").exists():
-        return {"status": "failed", "error": json.loads((directory / "failed.json").read_bytes())["error"]}
-    pending = [target for target in targets if not (directory / f"slot-{target}.json").is_file()]
-    return {"status": "incomplete", "recorded_unverified": len(targets) - len(pending),
-            "scheduled": len(targets), "next_missing_utc": datetime.fromtimestamp(
-                pending[0] / 1000, timezone.utc).isoformat() if pending else None}
+    return shared_incomplete_status(directory, targets)
 
 
 def arguments(description: str | None) -> argparse.Namespace:

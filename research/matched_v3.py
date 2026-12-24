@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 
 from research import matched, matched_v2
-from research.archive import canonical, digest, experiment, verify, write
+from research.archive import digest, experiment, verify, write
+from research.matched_common import incomplete_status as shared_incomplete_status
+from research.matched_common import validate_specification
 from research.observe import spot_symbol
 
 STUDY = "matched_timing_v3"
@@ -20,8 +22,7 @@ def specification(launch: int) -> dict:
 
 
 def schedule(spec: dict) -> list[int]:
-    if canonical(spec) != canonical(specification(spec["launch"])):
-        raise ValueError("matched V3 specification mismatch")
+    validate_specification(spec, specification, "matched V3 specification mismatch")
     return matched.schedule(matched.specification(spec["launch"]))
 
 
@@ -69,7 +70,7 @@ def progress(directory: Path) -> dict:
 
         verify(directory)
         return check_matched_v3(directory, spec)
-    return matched_v2.incomplete_status(directory, targets)
+    return shared_incomplete_status(directory, targets)
 
 
 if __name__ == "__main__":

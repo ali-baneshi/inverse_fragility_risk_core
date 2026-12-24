@@ -163,8 +163,10 @@ artifact destination, interruption policy and independent verification command.
   manifests as `incomplete` rather than allowing a raw `FileNotFoundError`.
 - **C4 in progress:** Sidecar commits now leave a durable `.commit` intent
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
-  Shared research primitives, broader failure injection and compatibility
-  refactors remain open; no live collection may resume while they are unresolved.
+  Shared matched-protocol specification validation and incomplete-status
+  reporting now live in `research/matched_common.py`; capture semantics remain
+  version-adapted. Broader failure injection and compatibility refactors remain
+  open; no live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 455 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and

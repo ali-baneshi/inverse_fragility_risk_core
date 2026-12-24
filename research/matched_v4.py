@@ -5,7 +5,9 @@ from collections import Counter
 from pathlib import Path
 
 from research import matched, matched_v2, matched_v3
-from research.archive import canonical, digest, experiment, verify, write
+from research.archive import digest, experiment, verify, write
+from research.matched_common import incomplete_status as shared_incomplete_status
+from research.matched_common import validate_specification
 from research.observe import HOUR, spot_symbol
 
 STUDY = "matched_timing_v4"
@@ -24,8 +26,7 @@ def specification(launch: int) -> dict:
 
 
 def schedule(spec: dict) -> list[int]:
-    if canonical(spec) != canonical(specification(spec["launch"])):
-        raise ValueError("matched V4 specification mismatch")
+    validate_specification(spec, specification, "matched V4 specification mismatch")
     targets = {target for index in range(spec["hours"]) for duration in matched.DURATIONS
                for target in matched.endpoints(spec["first_hour"] + index * HOUR, duration)}
     if len(targets) != 721:
@@ -74,7 +75,7 @@ def progress(directory: Path) -> dict:
 
         verify(directory)
         return check_matched_v4(directory, spec)
-    return matched_v2.incomplete_status(directory, targets)
+    return shared_incomplete_status(directory, targets)
 
 
 if __name__ == "__main__":
