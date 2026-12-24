@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
@@ -131,6 +132,15 @@ class ResearchInfrastructure(unittest.TestCase):
             })
             with self.assertRaisesRegex(ValueError, "symbolic links are not supported"):
                 verify(symlinked)
+            special = Path(root) / "special-entry"
+            with experiment(special, {"study": "test"}):
+                write(special / "payload.json", {"value": 1})
+            os.mkfifo(special / "events.pipe")
+            self.assertEqual(classify(special), {
+                "status": "incomplete", "reason": "non-regular archive entry",
+            })
+            with self.assertRaisesRegex(ValueError, "non-regular archive entry"):
+                verify(special)
             malformed = Path(root) / "malformed"
             malformed.mkdir()
             write(malformed / "status.json", {"status": "complete"})

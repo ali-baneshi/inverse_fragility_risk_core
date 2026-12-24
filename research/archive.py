@@ -49,8 +49,11 @@ def classify(directory: Path) -> dict[str, Any]:
         return {"status": "missing", "reason": "path is a symbolic link"}
     if not directory.is_dir():
         return {"status": "missing", "reason": "path is not a directory"}
-    if any(path.is_symlink() for path in directory.rglob("*")):
-        return {"status": "incomplete", "reason": "symbolic links are not supported"}
+    for path in directory.rglob("*"):
+        if path.is_symlink():
+            return {"status": "incomplete", "reason": "symbolic links are not supported"}
+        if not path.is_dir() and not path.is_file():
+            return {"status": "incomplete", "reason": "non-regular archive entry"}
     failed = directory / "failed.json"
     if failed.exists():
         return {"status": "failed", "manifest": "failed.json"}
