@@ -328,7 +328,10 @@ replace slots, resume, pool earlier studies or use a different duration
 to meet the five-of-six 10-minute threshold. Even a passing result
 establishes collection feasibility only.
 
-### Matched V4 operations (historical 72-hour protocol)
+### Matched V4 operations
+
+This section is the historical 72-hour protocol; the current pending protocol
+is documented separately under [Matched V4-24h operations](#matched-v4-24h-operations).
 
 For the separate December 23–26, 2026 replication, use the
 [V4-R1 launch record and monitoring commands](../reports/RESEARCH_UPDATE.md#matched-timing-v4-r1-launch).
