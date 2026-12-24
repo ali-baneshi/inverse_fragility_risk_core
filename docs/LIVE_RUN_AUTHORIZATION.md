@@ -1,53 +1,63 @@
-# Bounded Live Research Authorization
+# Bounded Live Research Preauthorization
 
-Authorization ID: `matched-v4-r2-20261224`
-Status: **authorized for one bounded public-data collection only**
-Issued: **2026-12-24**
+Status: **not authorized; operational review remains open**
+Last reviewed: **2026-12-24**
 
-This is an authorization for a read-only research collection, not a production
-or trading approval. It permits one fresh `matched_timing_v4` run after the
-committed source snapshot and machine-readable launch record are created.
+This document is a preauthorization template only. No live collector may start
+from it. A future run requires explicit user approval after the corrected
+24-hour protocol, source snapshot, validation results and destination are
+recorded in a new machine-readable authorization.
 
-## Fixed Scope
+## Fixed scope for the pending review
 
-- Protocol: `research/MATCHED_PROTOCOL_V4.md`, with the inherited V3 protocol;
-  the V4 digest is checked by `research.matched_v4.specification()`.
-- Study: 72 consecutive UTC event-center hours, 721 distinct targets, twelve
-  six-hour blocks, and the all-block five-of-six 10-minute-pair decision.
+- Protocol: `research/MATCHED_PROTOCOL_V4_24H.md`, study
+  `matched_timing_v4_24h`.
+- Measurement window: 24 consecutive UTC event-center hours, four six-hour
+  blocks, 72 comparisons and 241 distinct targets.
+- Decision: every block must contain at least five complete 10-minute matched
+  pairs. The alignment wait before the first target is documented separately;
+  the first-to-last target measurement span is 24 hours.
 - Network behavior: public read-only requests only; no orders, credentials,
-  account access, retries, adaptive sampling, replacement targets or resume.
-- Source: an immutable snapshot made from the final unsigned commit immediately
-  before launch. The exact commit, snapshot digest and Python executable are
-  recorded in the run's `authorization.json`.
+  account access, retries, adaptive sampling, replacement targets, resume or
+  backfill.
+- Source: an immutable snapshot made from the final unsigned commit after all
+  review gates pass. The exact commit, snapshot digest and Python executable
+  must be recorded in the eventual authorization.
 - Destination: a new, nonexistent directory under
-  `research_store/experiments/`; never reuse `matched-v4-r1` or another run.
+  `research_store/experiments/`; never reuse `matched-v4-r1` or any prior run.
 
-## Interruption Policy
+## Required gates before authorization
 
-- Automatic restart is disabled (`Restart=no`); the process is not resumed if
-  it exits, is killed, loses power, or misses targets.
-- Preserve the directory exactly as found, including any `failed.json`, partial
-  slots and logs. A missing `status.json` means `incomplete / halted`.
+1. The system remains halted and no research process or service is active.
+2. The 24-hour protocol and verifier pass focused and full validation.
+3. Current documents contain no active 72-hour authorization claim.
+4. The preserved V4-R1 archive remains classified as incomplete.
+5. A fresh source snapshot, digest, host preflight and destination are recorded.
+6. The user explicitly authorizes the exact run after reviewing those records.
+
+## Interruption policy
+
+- Automatic restart is disabled (`Restart=no`); an exit, kill, power loss,
+  suspend or missed target halts the run permanently.
+- Preserve the directory exactly as found, including partial slots and any
+  `failed.json`. A missing `status.json` means `incomplete / halted`.
 - Do not backfill, replace slots, alter the schedule, pool runs or interpret a
   partial archive as a result.
 
-## Verification Gate
+## Verification gate
 
 Before completion, use `--status` only. After `status.json` exists, verify from
-the frozen source snapshot with:
+the frozen source snapshot with the eventual run directory:
 
 ```sh
 cd research_store/SOURCE_SNAPSHOT
-/usr/bin/python3 -E -s -B -m research.matched_v4 --status ../experiments/matched-v4-r2-20261224
-/usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v4-r2-20261224
+/usr/bin/python3 -E -s -B -m research.matched_v4_24h --status ../experiments/NEW_DIRECTORY
+/usr/bin/python3 -E -s -B -m research.verify ../experiments/NEW_DIRECTORY
 ```
 
-The second command must report `verified matched V4 windows`; otherwise the
-archive is not interpretable. Preserve the source snapshot, `authorization.json`,
-the completion manifest digest and the verifier output together.
+The second command must report `verified matched V4-24h windows`; otherwise the
+archive is not interpretable. Preserve the source snapshot, authorization,
+completion-manifest digest and verifier output together.
 
-## Exit Condition
-
-This authorization is void for any second run, a changed protocol, a changed
-source snapshot, a new host, or a new destination policy. Any further live
-collection requires a new review checkpoint and explicit authorization.
+No authorization ID, launch command, destination or machine-readable approval
+is valid until the user explicitly approves the completed review.

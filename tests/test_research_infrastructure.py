@@ -15,7 +15,8 @@ from research.verify import check
 from research.carry_legs import settle as settle_carry
 from research.evidence import validate_run
 from research.historical_verify import check_curve
-from research import clock_rehearsal, matched, matched_latency, matched_v2, matched_v3, matched_v4, matched_v4_audit
+from research import (clock_rehearsal, matched, matched_latency, matched_v2, matched_v3,
+                      matched_v4, matched_v4_24h, matched_v4_audit)
 from research.observe import spot_symbol, summarize
 from research.settlements import HOUR, MINUTE, coverage
 from research.economics import allocation, events
@@ -686,6 +687,72 @@ class ResearchInfrastructure(unittest.TestCase):
                     matched_v4.capture(failed)
             self.assertEqual(matched_v4.progress(failed), {"status": "failed", "error": "InterruptedError"})
             self.assertFalse((failed / "status.json").exists())
+
+    def test_matched_v4_24h_schedule_and_capture(self):
+        launch = 2 * HOUR - 16 * MINUTE
+        spec = matched_v4_24h.specification(launch)
+        targets = matched_v4_24h.schedule(spec)
+        self.assertEqual(spec["study"], "matched_timing_v4_24h")
+        self.assertEqual(spec["first_hour"], 3 * HOUR)
+        self.assertEqual(spec["hours"], 24)
+        self.assertEqual(spec["blocks"], 4)
+        self.assertEqual(len(targets), 241)
+        self.assertEqual(targets, sorted(set(targets)))
+        self.assertEqual(targets[0], 3 * HOUR - 15 * MINUTE)
+        self.assertEqual(targets[-1] - targets[0], 24 * HOUR)
+        for changed in ({"blocks": 3}, {"hours": 23}, {"block_hours": 4},
+                        {"min_primary_pairs_per_block": 4},
+                        {"v4_protocol_sha256": "other"},
+                        {"v4_24h_protocol_sha256": "other"},
+                        {"stages": list(matched_v2.STAGES)}):
+            with self.assertRaisesRegex(ValueError, "specification mismatch"):
+                matched_v4_24h.schedule({**spec, **changed})
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "v4-24h"
+            self.capture_v3_fixture(directory, study=matched_v4_24h)
+            result = check(directory)
+            self.assertEqual(result["status"], "verified matched V4-24h windows")
+            self.assertEqual(matched_v4_24h.progress(directory), result)
+            report = json.loads((directory / "matched.json").read_bytes())
+            self.assertEqual(len(report["rows"]), 72)
+            self.assertEqual(report["passing_blocks"], 4)
+            self.assertTrue(report["feasible"])
+            self.assertEqual(report["timing"]["complete"]["count"], 241)
+            self.assertEqual(report["by_minutes"]["10"]["pairs"], 24)
+            for index, block in enumerate(report["blocks"]):
+                self.assertEqual(block["first_hour"], (3 + 6 * index) * HOUR)
+                self.assertEqual(block["timing"]["complete"]["count"], 61)
+                self.assertEqual(block["by_minutes"]["10"]["pairs"], 6)
+            with self.assertRaises(FileExistsError):
+                matched_v4_24h.capture(directory)
+
+    def test_matched_v4_24h_block_threshold_and_interruption(self):
+        failures = {(3 + 6 * index) * HOUR - 5 * MINUTE: "funding" for index in range(4)}
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "v4-24h"
+            self.capture_v3_fixture(directory, failures, study=matched_v4_24h)
+            result = check(directory)
+            self.assertTrue(result["feasible"])
+            self.assertEqual(result["passing_blocks"], 4)
+            self.assertEqual(result["by_minutes"]["10"]["pairs"], 20)
+            failed = Path(root) / "failed"
+            with patch.object(matched_v2, "capture_targets", side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    matched_v4_24h.capture(failed)
+            self.assertEqual(matched_v4_24h.progress(failed),
+                             {"status": "failed", "error": "InterruptedError"})
+            self.assertFalse((failed / "status.json").exists())
+
+    def test_matched_v4_24h_two_losses_in_one_block_fail(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "v4-24h"
+            self.capture_v3_fixture(directory, {21 * HOUR - 5 * MINUTE: "perp"},
+                                    study=matched_v4_24h, stale=22 * HOUR - 5 * MINUTE)
+            result = check(directory)
+            self.assertEqual(result["by_minutes"]["10"]["pairs"], 22)
+            self.assertEqual(result["passing_blocks"], 3)
+            self.assertEqual(result["blocks"][-1]["by_minutes"]["10"]["pairs"], 4)
+            self.assertFalse(result["feasible"])
 
     def test_matched_v3_schedule_and_three_request_capture(self):
         spec = matched_v3.specification(2 * HOUR - 16 * MINUTE)

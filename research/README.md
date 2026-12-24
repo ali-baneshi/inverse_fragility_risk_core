@@ -328,7 +328,7 @@ replace slots, resume, pool earlier studies or use a different duration
 to meet the five-of-six 10-minute threshold. Even a passing result
 establishes collection feasibility only.
 
-### Matched V4 operations
+### Matched V4 operations (historical 72-hour protocol)
 
 For the separate December 23–26, 2026 replication, use the
 [V4-R1 launch record and monitoring commands](../reports/RESEARCH_UPDATE.md#matched-timing-v4-r1-launch).
@@ -377,14 +377,37 @@ block averages. Empty means are null.
 windows cannot rescue a failed block. Verification success is not a
 feasibility decision or a trading recommendation.
 
-**New collection requires separate authorization and review.** Use an
-unchanged source snapshot, synchronized clock and uninterrupted power
-and network. Allow 72 hours from first to last target plus scheduling
-lead time and finalization. Only then invoke
-`python3 -E -s -B -m research.matched_v4 --allow-live --out-dir NEW_DIRECTORY`
-once, with a nonexistent destination and automatic restarts disabled.
-Preserve the snapshot, evidence and final manifest digest separately.
-Never resume, backfill, replace a block or pool studies.
+The historical 72-hour protocol is frozen. Do not launch it, resume it,
+backfill it, replace a block or pool it with another study.
+
+### Matched V4-24h operations
+
+The pending replacement protocol is documented in
+[`MATCHED_PROTOCOL_V4_24H.md`](MATCHED_PROTOCOL_V4_24H.md). It measures 24
+consecutive UTC event-center hours in four six-hour blocks, using 72
+comparisons and 241 distinct targets. Every block needs at least five usable
+10-minute pairs. The first-to-last target span is 24 hours; UTC alignment lead
+time is separate and must be recorded.
+
+Run the simulated schedule, failure and integrity checks offline from the
+repository root:
+
+```sh
+python3 -B -m unittest tests.test_research_infrastructure -k matched_v4_24h
+```
+
+For an existing archive, use only the frozen-source status and verifier
+commands after a completion manifest exists:
+
+```sh
+python3 -E -s -B -m research.matched_v4_24h --status DIRECTORY
+python3 -E -s -B -m research.verify DIRECTORY
+```
+
+No live V4-24h collection is currently authorized. A future launch requires
+the preauthorization gates in `docs/LIVE_RUN_AUTHORIZATION.md`, a fresh source
+snapshot, explicit user approval and a new nonexistent destination. Never
+resume, backfill, replace slots or pool studies.
 
 ## Clock rehearsal
 

@@ -25,13 +25,17 @@ def specification(launch: int) -> dict:
             "min_primary_pairs_per_block": MIN_PAIRS}
 
 
-def schedule(spec: dict) -> list[int]:
-    validate_specification(spec, specification, "matched V4 specification mismatch")
+def _schedule(spec: dict, factory, expected_targets: int, message: str) -> list[int]:
+    validate_specification(spec, factory, message)
     targets = {target for index in range(spec["hours"]) for duration in matched.DURATIONS
                for target in matched.endpoints(spec["first_hour"] + index * HOUR, duration)}
-    if len(targets) != 721:
+    if len(targets) != expected_targets:
         raise ValueError("unexpected matched V4 target count")
     return sorted(targets)
+
+
+def schedule(spec: dict) -> list[int]:
+    return _schedule(spec, specification, 721, "matched V4 specification mismatch")
 
 
 def _summary(rows: list[dict], records: dict[int, dict]) -> dict:
@@ -42,22 +46,27 @@ def _summary(rows: list[dict], records: dict[int, dict]) -> dict:
             "timing": matched_v2.timing_summary([records[target] for target in targets], matched_v3.STAGES)}
 
 
-def analyze(directory: Path, spec: dict) -> dict:
-    records = matched_v3.read_slots(directory, schedule(spec))
+def _analyze(directory: Path, spec: dict, schedule_fn, block_count: int,
+             block_hours: int, min_pairs: int) -> dict:
+    records = matched_v3.read_slots(directory, schedule_fn(spec))
     symbol = spot_symbol(json.loads((directory / "metadata.json").read_bytes()))
     rows = []
-    blocks = []
-    for block in range(BLOCKS):
-        first = spec["first_hour"] + block * BLOCK_HOURS * HOUR
+    block_reports = []
+    for block in range(block_count):
+        first = spec["first_hour"] + block * block_hours * HOUR
         pairs = [matched.compare(first + offset * HOUR, duration, records, symbol, include_context=False)
-                 for offset in range(BLOCK_HOURS) for duration in matched.DURATIONS]
+                 for offset in range(block_hours) for duration in matched.DURATIONS]
         summary = _summary(pairs, records)
-        summary["feasible"] = summary["by_minutes"]["10"]["pairs"] >= MIN_PAIRS
-        blocks.append(summary)
+        summary["feasible"] = summary["by_minutes"]["10"]["pairs"] >= min_pairs
+        block_reports.append(summary)
         rows.extend(pairs)
-    passing = sum(block["feasible"] for block in blocks)
-    return {**_summary(rows, records), "scheduled_hours": spec["hours"], "blocks": blocks,
-            "passing_blocks": passing, "feasible": passing == BLOCKS, "rows": rows}
+    passing = sum(block["feasible"] for block in block_reports)
+    return {**_summary(rows, records), "scheduled_hours": spec["hours"], "blocks": block_reports,
+            "passing_blocks": passing, "feasible": passing == block_count, "rows": rows}
+
+
+def analyze(directory: Path, spec: dict) -> dict:
+    return _analyze(directory, spec, schedule, BLOCKS, BLOCK_HOURS, MIN_PAIRS)
 
 
 def capture(directory: Path) -> None:

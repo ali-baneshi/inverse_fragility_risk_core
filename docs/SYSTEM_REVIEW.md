@@ -1,6 +1,6 @@
 # System Review and Simplification Register
 
-Status: **one bounded live research run authorized; not production-ready**
+Status: **operationally halted for review; no live run authorized**
 Freeze timestamp: **2026-12-24T04:10:43Z**  
 Review baseline: Git `71bcd09b82357a58e3c523256bd240990bf364a1`
 Latest review checkpoint: current `HEAD` (unsigned commits)
@@ -54,7 +54,7 @@ not a release certificate.
 | CLI and recovery | `cli.py`, `xray.py`, `recovery.py`, `deployment.py` | Operator commands and readiness gates | Commands can be mistaken for venue reconciliation; recovery is intentionally conservative | Document boundaries; add negative command tests before refactor |
 | Paper runner | `hyperliquid_paper.py` | Public client, feed validation, simulated broker, session, funding, reports | No crash resume, modeled fills, funding ambiguity, disk growth, large class | Split client/feed/broker/session/reporting without changing assumptions |
 | Research archive | `research/archive.py`, `verify.py`, `evidence.py`, `bundle.py` | Experiment directories, provenance, status and failure manifests | Manifest is integrity-only, not authenticity; hard kills still need preservation | Explicit interruption classification added; retain bundle/authenticity limits |
-| Matched protocols | `matched.py`, `matched_v2.py`, `matched_v3.py`, `matched_v4.py` and audits | Version-specific schedules, capture loops, audits | Remaining capture duplication; interruption and timeout handling differ | Shared status/specification plumbing is extracted; keep V1–V4 protocol adapters frozen |
+| Matched protocols | `matched.py`, `matched_v2.py`, `matched_v3.py`, `matched_v4.py`, `matched_v4_24h.py` and audits | Version-specific schedules, capture loops, audits | Remaining capture duplication; interruption and timeout handling differ | Shared status/specification plumbing is extracted; keep historical adapters frozen and keep V4-24h isolated |
 | Data collection | `fetch_public_data.py`, `observe.py`, `boundaries.py`, settlements | Staged snapshots and public responses | Public data are observations, not venue/account truth; network and clock dependence | Retain read-only scope; strengthen provenance and failure manifests |
 | Strategy research | `strategy_research.py`, walk-forward and synthetic modules | Replays, folds, accounting and summaries | Large multi-purpose module; hidden coupling between path and accounting models | Separate orchestration from accounting; preserve archived readers |
 | Solidity blueprint | `contracts/src/ExAnteRiskGuard.sol` | Conceptual contract and Foundry tests | Operator/oracle supplied truth; no custody or exchange integration | Isolate as non-production blueprint; do not expand it |
@@ -198,10 +198,10 @@ The next implementation tranches are deliberately bounded:
 | C5 simplification | compatibility boundaries and focused suite results | unsigned |
 | C6 acceptance | full suite, optimized suite, Ruff, Mypy scope, Foundry and go/no-go | unsigned |
 
-No general production or repeated 72-hour collection is authorized. The single
-bounded authorization in `docs/LIVE_RUN_AUTHORIZATION.md` applies only to
-`matched-v4-r2-20261224`; a new source, host, destination or run requires a new
-review and explicit authorization.
+No live collection is authorized. The previous 72-hour authorization was
+premature and is superseded by the pending 24-hour protocol review. A new
+source, host, destination or run requires all review gates to pass and explicit
+user authorization.
 
 ## Implementation Progress
 
@@ -241,11 +241,13 @@ review and explicit authorization.
   not justified: V1–V4 capture and audit semantics differ, and a facade-only
   split would add import and drift risk without a new invariant. No expansion
   or generic capture engine is approved.
-- **C6 complete for one bounded run (2026-12-24):** The final paper,
-  provenance and security limitations are recorded, all validation gates pass,
-  and `docs/LIVE_RUN_AUTHORIZATION.md` fixes the exact read-only protocol,
-  source-snapshot, destination, interruption and verification rules. This does
-  not make the paper runner production-ready or authorize any second run.
+- **C6 reopened (2026-12-24):** The prior 72-hour authorization was withdrawn
+  before launch. The final review must add and validate the fixed 24-hour
+  protocol, reconcile current documentation, and record an explicit go/no-go
+  decision. No live collection may start while this gate is open.
+- **24-hour protocol implementation in progress:** `matched_timing_v4_24h` is a
+  separate four-block adapter with 241 targets and independent verification;
+  historical V4 remains frozen and no live authorization exists.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 460 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
@@ -255,12 +257,13 @@ review and explicit authorization.
 
 ## Acceptance State
 
-The operational freeze, bounded correctness/durability review and C6 acceptance
-are complete for the one authorized read-only run. The research infrastructure
-is **not production-ready**: capture semantics remain version-adapted, public
-data do not prove venue truth, local hashes do not authenticate writers, and
-paper execution does not establish live-money safety. Passing tests establish
-regression coverage, not venue truth or host/network continuity.
+The operational freeze and bounded correctness/durability review are complete,
+but C6 remains open for the corrected 24-hour protocol review. The research
+infrastructure is **not production-ready**: capture semantics remain
+version-adapted, public data do not prove venue truth, local hashes do not
+authenticate writers, and paper execution does not establish live-money safety.
+Passing tests establish regression coverage, not venue truth or host/network
+continuity.
 
 Validation recorded on 2026-12-24:
 
@@ -271,8 +274,10 @@ Validation recorded on 2026-12-24:
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
-Open before any future run: a new review and explicit authorization. The
-remaining paper, provenance and security limitations are documented rather
-than hidden; compatibility-facade splits and generic capture refactoring are
-explicitly deferred to avoid over-engineering. CI action references and
-developer tool versions are immutable in the workflow and project metadata.
+Open before any future run: complete the 24-hour protocol review, reconcile all
+current documents, record validation evidence and obtain explicit user
+authorization. The remaining paper, provenance and security limitations are
+documented rather than hidden; compatibility-facade splits and generic capture
+refactoring remain explicitly deferred to avoid over-engineering. CI action
+references and developer tool versions are immutable in the workflow and
+project metadata.
