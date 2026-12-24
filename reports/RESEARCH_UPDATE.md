@@ -595,9 +595,9 @@ attempts and 201 funding attempts. No results or means are reported
 before the final manifest and audit.
 
 The frozen source and launch files still match their recorded hashes.
-This checkpoint is informational only. Preserve the running process and
-do not restart, resume, backfill or pool this attempt with the interrupted
-V4 archive.
+This checkpoint is informational only. The process was later halted under the
+system review freeze; do not restart, resume, backfill or pool this attempt
+with the interrupted V4 archive.
 
 ## System review freeze
 
