@@ -199,10 +199,12 @@ artifact destination, interruption policy and independent verification command.
   malformed JSON and invalid-encoding failure manifests are explicit failures.
   Archive verification also classifies non-directory paths and malformed status
   encodings instead of leaking filesystem or decoder exceptions; capture
-  semantics remain version-adapted. Failure injection now covers state-file
-  replacement failure after audit publication. Additional capture failure cases
-  and compatibility refactors remain open; no live collection may resume while
-  they are unresolved.
+  semantics remain version-adapted. Boundary progress intentionally retains its
+  legacy nested `failure` field, unlike the top-level matched and clock error;
+  normalizing that public shape requires a compatibility review. Failure
+  injection now covers state-file replacement failure after audit publication.
+  Additional capture failure cases and compatibility refactors remain open; no
+  live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 457 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
