@@ -3,7 +3,7 @@
 Status: **operationally halted for review**  
 Freeze timestamp: **2026-12-24T04:10:43Z**  
 Review baseline: Git `71bcd09b82357a58e3c523256bd240990bf364a1`
-Latest review checkpoint: Git `9003391`
+Latest review checkpoint: current `HEAD` (unsigned commits)
 
 This document is the canonical review register for the inverse-fragility
 research infrastructure. It separates confirmed behavior, documented limits,
