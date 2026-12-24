@@ -119,6 +119,11 @@ class ResearchInfrastructure(unittest.TestCase):
                 matched_v2.incomplete_status(directory, [1]),
                 {"status": "failed", "error": "invalid failure manifest"},
             )
+            write(directory / "specification.json", matched.specification(2 * HOUR - 16 * MINUTE))
+            self.assertEqual(
+                matched.progress(directory),
+                {"status": "failed", "error": "invalid failure manifest"},
+            )
 
     @staticmethod
     def matched_sample(target, symbol):

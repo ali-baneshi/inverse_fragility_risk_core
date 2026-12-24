@@ -3,7 +3,6 @@
 import argparse
 import json
 import statistics
-from datetime import datetime, timezone
 from pathlib import Path
 
 from research.archive import digest, experiment, verify, write
@@ -11,6 +10,7 @@ from research.boundaries import attempt, evaluate, now_ms
 from research.boundary_depth import FEE_BPS, round_trip
 from research.fetch_public_data import _Client
 from research.matched_audit import reconcile
+from research.matched_common import incomplete_status
 from research.observe import HOUR, spot_symbol
 
 STUDY = "matched_timing_v1"
@@ -122,13 +122,8 @@ def progress(directory: Path) -> dict:
     if (directory / "status.json").exists():
         verify(directory)
         return check_matched(directory, spec)
-    if (directory / "failed.json").exists():
-        return json.loads((directory / "failed.json").read_bytes())
     targets = schedule(spec)
-    pending = [target for target in targets if not (directory / f"slot-{target}.json").is_file()]
-    return {"status": "incomplete", "recorded_unverified": len(targets) - len(pending),
-            "scheduled": len(targets), "next_missing_utc": datetime.fromtimestamp(
-                pending[0] / 1000, timezone.utc).isoformat() if pending else None}
+    return incomplete_status(directory, targets)
 
 
 if __name__ == "__main__":

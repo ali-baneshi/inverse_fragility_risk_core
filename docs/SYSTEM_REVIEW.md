@@ -193,10 +193,10 @@ artifact destination, interruption policy and independent verification command.
 - **C4 in progress:** Sidecar commits now leave a durable `.commit` intent
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
   Shared matched-protocol specification validation and incomplete-status
-  reporting now live in `research/matched_common.py`, including explicit
-  handling for malformed failure manifests. Archive verification also classifies
-  non-directory paths instead of leaking a filesystem exception; capture
-  semantics remain version-adapted. Failure injection now covers state-file
+  reporting now live in `research/matched_common.py` across V1–V4, including
+  explicit handling for malformed failure manifests. Archive verification also
+  classifies non-directory paths instead of leaking a filesystem exception;
+  capture semantics remain version-adapted. Failure injection now covers state-file
   replacement failure after audit publication. Additional capture failure cases
   and compatibility refactors remain open; no live collection may resume while
   they are unresolved.
