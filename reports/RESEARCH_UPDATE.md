@@ -644,7 +644,7 @@ acceptance checks remain open.
 ### Validation checkpoint
 
 On December 24, 2026, both `python3 run_all.py` and `python3 -O run_all.py`
-passed all 11 verification suites. The run included 456 adapter/accounting
+passed all 11 verification suites. The run included 457 adapter/accounting
 tests, the 6,000-step adversarial invariant fuzzer, core hardening,
 fault-injection, research, hygiene and Foundry checks. `ruff check .` also
 passed. Mypy is provisioned by CI because it is not installed in the base

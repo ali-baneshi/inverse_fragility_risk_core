@@ -193,12 +193,13 @@ artifact destination, interruption policy and independent verification command.
 - **C4 in progress:** Sidecar commits now leave a durable `.commit` intent
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
   Shared matched-protocol specification validation and incomplete-status
-  reporting now live in `research/matched_common.py`; capture semantics remain
+  reporting now live in `research/matched_common.py`, including explicit
+  handling for malformed failure manifests; capture semantics remain
   version-adapted. Failure injection now covers state-file replacement failure
   after audit publication. Additional capture failure cases and compatibility
   refactors remain open; no live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
-  both pass all 11 suites, including 456 adapter/accounting tests, the
+  both pass all 11 suites, including 457 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
   Foundry. `ruff check .` passes. Mypy 2.5.0 passes the 16 files configured in
   `pyproject.toml` from an isolated temporary target; it is not installed in
@@ -215,8 +216,8 @@ continuity.
 
 Validation recorded on 2026-12-24:
 
-- `python3 run_all.py`: all 11 suites passed.
-- `python3 -O run_all.py`: all 11 suites passed.
+- `python3 run_all.py`: all 11 suites passed (457 adapter/accounting tests).
+- `python3 -O run_all.py`: all 11 suites passed (457 adapter/accounting tests).
 - `ruff check .`: passed.
 - Mypy 2.5.0, configured 16-file scope: passed.
 - Foundry: 61 Solidity tests passed through the runner.

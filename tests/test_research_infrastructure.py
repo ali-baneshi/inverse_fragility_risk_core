@@ -103,6 +103,16 @@ class ResearchInfrastructure(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "completion manifest missing"):
                 verify(directory)
 
+    def test_matched_status_handles_invalid_failure_manifest(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "interrupted"
+            directory.mkdir()
+            (directory / "failed.json").write_bytes(b"not-json")
+            self.assertEqual(
+                matched_v2.incomplete_status(directory, [1]),
+                {"status": "failed", "error": "invalid failure manifest"},
+            )
+
     @staticmethod
     def matched_sample(target, symbol):
         def record(response):
