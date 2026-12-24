@@ -18,11 +18,11 @@ public HTTPS -> HyperliquidPublicClient -> PaperSession -> SidecarEngine/RiskCor
                                     ticks/fill evidence  forensics.py
 ```
 
-**Verified in code:** These are alternative paths. CLI evaluation saves state without audit or fill/cancel. Sidecar serializes mutations, locks state/audit paths and appends audit before checkpoint; paper calls it in-process with a separate broker. A sleeve needs a snapshot before new risk passes the lease. Approval reserves capacity until reported fill or cancellation; snapshots and flows update state. Sequenced event deduplication is bounded. Restart checks audit/checkpoint binding; ordinary faults need reconciliation and acknowledgement, while integrity faults restrict mutations. Contracts: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
+**Verified in code:** These are alternative paths. CLI evaluation saves state without audit or fill/cancel. Sidecar serializes mutations, locks state/audit/commit paths, writes a durable `.commit` intent marker, then appends audit and publishes the checkpoint; paper calls it in-process with a separate broker. A sleeve needs a snapshot before new risk passes the lease. Approval reserves capacity until reported fill or cancellation; snapshots and flows update state. Sequenced event deduplication is bounded. Restart checks audit/checkpoint binding and refuses any remaining commit marker; ordinary faults need reconciliation and acknowledgement, while integrity faults restrict mutations. Contracts: `docs/05_API_CLI_AND_OPERATIONS_GUIDE.md`.
 
 **Modeling assumption:** Adapters provide truthful data, identities and risk roots. Sample volatility may not represent future daily volatility; displayed depth may not be fillable.
 
-**Out of scope / not guaranteed:** Core cannot verify venue truth or force execution. HTTP is plaintext, locks cover cooperating processes, and hashes cannot authenticate or prevent coordinated rollback. Writes can be ambiguous; changed identities can defeat deduplication. Paper broker/core recovery is not atomic, paper cannot resume, and funding, feed or shutdown failures can halt exposed. Logs and temporary summary storage grow on disk.
+**Out of scope / not guaranteed:** Core cannot verify venue truth or force execution. HTTP is plaintext, locks cover cooperating processes, and hashes cannot authenticate or prevent coordinated rollback. The commit marker makes ambiguous writes explicit and fail-closed, but it does not make the two files a distributed transaction or authenticate a writer. Changed identities can defeat deduplication. Paper broker/core recovery is not atomic, paper cannot resume, and funding, feed or shutdown failures can halt exposed. Logs and temporary summary storage grow on disk.
 
 ---
 

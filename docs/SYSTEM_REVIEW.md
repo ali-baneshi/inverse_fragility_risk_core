@@ -71,10 +71,10 @@ recorded exposure is required.
 
 The sidecar appends an audit event and then replaces the checkpoint. If the
 checkpoint write fails, the audit can durably describe a mutation that the
-checkpoint does not contain. Restart detects the mismatch and halts, which is
-safe, but the commit is ambiguous and requires reconciliation. The review must
-replace the implicit two-file ordering with an explicit durable commit marker or
-recovery protocol; adding more flags is not a sufficient fix.
+checkpoint does not contain. The sidecar now writes a durable sibling `.commit`
+intent marker before either write and refuses to restart while that marker
+remains. This makes the ambiguity explicit and fail-closed; it does not claim
+that two files form a distributed transaction or authenticate a writer.
 
 ### F-003 — Hard interruption has no explicit archive state
 
@@ -151,10 +151,12 @@ artifact destination, interruption policy and independent verification command.
 
 - **C1/C2 complete (2026-12-24):** V4-R1 halted and preserved; inventory,
   trust boundaries and debt register committed.
-- **C3 in progress:** `RiskCore` now requires a matching recorded position for
+- **C3 complete:** `RiskCore` now requires a matching recorded position for
   `reduce_only` approval and rejects incompatible or oversized reductions while
   preserving the emergency bypass for ordinary clock, telemetry and fault
   gates. `research.archive.classify()` now identifies missing completion
   manifests as `incomplete` rather than allowing a raw `FileNotFoundError`.
-- The sidecar durable commit protocol and shared research primitives remain
-  open findings; no live collection may resume while they are unresolved.
+- **C4 in progress:** Sidecar commits now leave a durable `.commit` intent
+  marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
+  Shared research primitives, broader failure injection and compatibility
+  refactors remain open; no live collection may resume while they are unresolved.

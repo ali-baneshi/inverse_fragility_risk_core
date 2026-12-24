@@ -99,13 +99,13 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         code, payload = self.engine.handle("/snapshot", {})
         self.assertEqual(code, 500, payload)
         self.assertIn("RuntimeError: clock failed", payload["error"])
-        self.assertIn("reject audit failed", payload["error"])
+        self.assertIn("reject commit failed", payload["error"])
         self.assertEqual(self.engine.startup_integrity_halt, "RUNTIME_IO_FAILURE")
         self.assertTrue(self.engine.core.fault_halted)
         self.engine.close()
         self.engine = self.open_engine()
-        self.assertFalse(self.engine.core.fault_halted)
-        self.assertIsNone(self.engine.core.last_snapshot_ts)
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
+        self.assertTrue(self.engine.core.fault_halted)
 
     def assert_integrity_halt_blocks_mutations(self):
         code, health = self.engine.handle("/health", {}, now=1004.0)
@@ -140,7 +140,7 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assertEqual(report.realized_pnl_total, -3.0)
         self.engine.close()
         self.engine = self.open_engine()
-        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_SPLIT_BRAIN")
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
         self.assertEqual(self.engine.handle("/acknowledge_fault", {"reason": "retry"}, now=1005.0)[0], 503)
 
     def test_rejection_checkpoint_failure_also_latches_integrity(self):
@@ -153,7 +153,7 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assert_integrity_halt_blocks_mutations()
         self.engine.close()
         self.engine = self.open_engine()
-        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_SPLIT_BRAIN")
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
 
     def test_directory_sync_failure_after_audit_append_latches_integrity(self):
         real_fsync = os.fsync
@@ -173,7 +173,7 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assertTrue(analyze_audit_log(self.audit).chain_valid)
         self.engine.close()
         self.engine = self.open_engine()
-        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_SPLIT_BRAIN")
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
 
     def test_successful_commit_syncs_audit_and_checkpoint_directories(self):
         real_fsync = os.fsync
@@ -186,7 +186,7 @@ class SidecarIOIntegrityTests(unittest.TestCase):
 
         with patch("inverse_fragility.sidecar.os.fsync", side_effect=track_fsync):
             self.assertEqual(self.engine.handle("/fill", self.cashflow(), now=1001.0)[0], 200)
-        self.assertEqual(len(directories), 2)
+        self.assertEqual(len(directories), 4)
         self.assertTrue(analyze_audit_log(self.audit).chain_valid)
         self.assertEqual(json.loads(self.state.read_text())["sleeves"]["A"]["equity"], 9997.0)
 
@@ -407,7 +407,7 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assertIsNone(self.engine.startup_integrity_halt)
         self.assertTrue(self.engine.core.fault_halted)
 
-    def test_error_after_checkpoint_publication_is_an_ambiguous_outcome(self):
+    def test_error_after_checkpoint_publication_is_an_explicit_ambiguous_halt(self):
         persist = self.engine._persist_atomic
 
         def fail_after_publication():
@@ -421,10 +421,9 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assert_integrity_halt_blocks_mutations()
         self.engine.close()
         self.engine = self.open_engine()
-        self.assertIsNone(self.engine.startup_integrity_halt)
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
         self.assertEqual(self.engine.core.sleeves["A"].equity, 9997.0)
-        self.assertEqual(self.engine.handle("/fill", self.cashflow(), now=1005.0),
-                         (200, {"ok": True, "duplicate": True}))
+        self.assertEqual(self.engine.handle("/fill", self.cashflow(), now=1005.0)[0], 503)
 
 
 if __name__ == "__main__":

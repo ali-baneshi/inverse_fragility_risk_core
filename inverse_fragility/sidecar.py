@@ -149,11 +149,15 @@ class SidecarEngine:
     ) -> None:
         state_path = Path(state_path).resolve()
         audit_path = Path(audit_path).resolve() if audit_path is not None else None
+        commit_path = state_path.with_name(state_path.name + ".commit")
         if audit_path is not None and state_path == audit_path:
             raise ValueError("state and audit paths must be different")
+        if audit_path is not None and commit_path == audit_path:
+            raise ValueError("audit path conflicts with the commit marker")
         self.lock = threading.Lock()
         self._ownership = _ownership if _ownership is not None else acquire_file_ownership(
-            [state_path, audit_path] if audit_path is not None else [state_path]
+            [state_path, commit_path, audit_path]
+            if audit_path is not None else [state_path, commit_path]
         )
         self._closed = False
         try:
@@ -184,9 +188,12 @@ class SidecarEngine:
     ) -> None:
         self.state_path = state_path
         self.audit_path = audit_path
+        self.commit_path = state_path.with_name(state_path.name + ".commit")
         self.clock = clock if clock is not None else LocalMonotonicClock()
         self.last_audit_hash, audit_state_hash = self._recover_audit_head()
-        self.startup_integrity_halt: Optional[str] = None
+        self.startup_integrity_halt: Optional[str] = (
+            "AUDIT_STATE_COMMIT_INCOMPLETE" if self.commit_path.exists() else None
+        )
         if state_path.exists():
             raw_state = state_path.read_text(encoding="utf-8")
             try:
@@ -218,7 +225,9 @@ class SidecarEngine:
                 and self.audit_path.exists()
                 and self.audit_path.stat().st_size > 0
             )
-            if audit_has_entries and checkpoint_hash is None:
+            if self.startup_integrity_halt is not None:
+                pass
+            elif audit_has_entries and checkpoint_hash is None:
                 self.startup_integrity_halt = "AUDIT_STATE_CHECKPOINT_MISSING"
             elif checkpoint_hash is not None and checkpoint_hash != self.last_audit_hash:
                 self.startup_integrity_halt = "AUDIT_STATE_SPLIT_BRAIN"
@@ -232,7 +241,12 @@ class SidecarEngine:
                     self.startup_integrity_halt = "AUDIT_STATE_CONTENT_MISMATCH"
         else:
             self.core = RiskCore(config) if config is not None else RiskCore()
-            if self.audit_path and self.audit_path.exists() and self.audit_path.stat().st_size > 0:
+            if (
+                self.startup_integrity_halt is None
+                and self.audit_path
+                and self.audit_path.exists()
+                and self.audit_path.stat().st_size > 0
+            ):
                 self.startup_integrity_halt = "AUDIT_STATE_MISSING"
         if (
             self.startup_integrity_halt is None
@@ -280,6 +294,41 @@ class SidecarEngine:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
 
+    def _sync_directory(self) -> None:
+        dir_fd = os.open(self.state_path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+
+    def _begin_commit(self, event: str) -> None:
+        """Persist an intent marker before touching audit or checkpoint state."""
+        self.commit_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema_version": 1,
+            "event": event,
+            "previous_audit_hash": self.last_audit_hash,
+        }
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=self.commit_path.name + ".", suffix=".tmp", dir=self.commit_path.parent
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, sort_keys=True, separators=(",", ":"))
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self.commit_path)
+            self._sync_directory()
+        finally:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+
+    def _finish_commit(self) -> None:
+        """Remove the intent marker only after audit and checkpoint are durable."""
+        self.commit_path.unlink()
+        self._sync_directory()
+
     def _audit(self, event: str, payload: Dict[str, Any], *, now: Optional[float] = None) -> None:
         if not self.audit_path:
             return
@@ -313,7 +362,7 @@ class SidecarEngine:
     def _commit(
         self, pre_state: Dict[str, Any], event: str, payload: Dict[str, Any], *, now: Optional[float] = None
     ) -> Tuple[int, Dict[str, Any]]:
-        """Audit first, then persist; roll back memory if either step fails."""
+        """Record intent, audit, checkpoint, then clear the recovery marker."""
         if event in ("config", "snapshot") and pre_state["cfg"] != self.core.cfg:
             payload = {
                 **payload,
@@ -328,11 +377,13 @@ class SidecarEngine:
                 "fault_reason": self.core.fault_reason,
             }
         try:
+            self._begin_commit(event)
             if now is None:
                 self._audit(event, payload)
             else:
                 self._audit(event, payload, now=now)
             self._persist_atomic()
+            self._finish_commit()
         except Exception as exc:
             self.core.restore_runtime_state(pre_state)
             self._latch_io_failure(f"COMMIT_FAILED:{event}")
@@ -350,11 +401,10 @@ class SidecarEngine:
         """Reject a request, restoring any partially mutated core state.
 
         A route that captured ``pre_state`` before mutating passes it here so a
-        mid-mutation ``ValueError`` cannot leave half-applied state behind.  A
-        fail-closed rejection then persists the halt flag: the audit entry is
-        written first, and the state file is replaced afterwards.  If either
-        write fails the in-memory core stays halted and the caller receives a
-        clean HTTP 500 instead of an unhandled exception.
+        mid-mutation ``ValueError`` cannot leave half-applied state behind. A
+        fail-closed rejection uses the same durable intent marker as a normal
+        mutation; an interrupted write therefore forces explicit recovery on
+        restart.
         """
         was_halted = (
             pre_state.get("fault_halted", False)
@@ -371,15 +421,13 @@ class SidecarEngine:
                 "fault_reason": self.core.fault_reason,
             }
         try:
+            self._begin_commit(event)
             self._audit(event, payload)
-        except Exception as exc:
-            self._latch_io_failure(f"AUDIT_FAILED:{event}")
-            return 500, {"error": f"reject audit failed: {exc}"}
-        try:
             self._persist_atomic()
+            self._finish_commit()
         except Exception as exc:
-            self._latch_io_failure(f"REJECT_PERSIST_FAILED:{event}")
-            return 500, {"error": f"reject persist failed: {exc}"}
+            self._latch_io_failure(f"REJECT_COMMIT_FAILED:{event}")
+            return 500, {"error": f"reject commit failed: {exc}"}
         return 400, {"error": payload.get("error", "rejected")}
 
     def reject_malformed(self, route: str, error: str) -> Tuple[int, Dict[str, Any]]:

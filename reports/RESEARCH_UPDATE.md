@@ -624,6 +624,17 @@ with artifacts but no completion manifest as `incomplete` with an explicit
 interruption reason. Focused regression tests cover both changes. No result or
 readiness claim follows from these code checks.
 
+### Durability review checkpoint
+
+The sidecar mutation path now writes a durable sibling `.commit` intent marker
+before audit and checkpoint publication and removes it only after both writes
+finish. Injected failures after audit append, checkpoint replacement and
+directory sync leave the marker and force
+`AUDIT_STATE_COMMIT_INCOMPLETE` on restart. The system remains fail-closed, but
+this marker is not a distributed transaction and does not authenticate writers.
+Focused I/O, cashflow and capital-flow replay suites pass. Shared research
+primitive extraction and broader acceptance checks remain open.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

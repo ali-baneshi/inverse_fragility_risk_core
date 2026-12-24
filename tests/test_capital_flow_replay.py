@@ -143,7 +143,7 @@ class CapitalFlowReplayTests(unittest.TestCase):
         self.assertEqual(self.engine.core.capital_flow_streams, {})
         self.engine.close()
         self.engine = SidecarEngine(self.state, self.audit)
-        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_SPLIT_BRAIN")
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
 
     def test_rejected_flows_halt_risk_and_persist_without_booking(self):
         cases = (

@@ -150,7 +150,7 @@ class CashflowReplayTests(unittest.TestCase):
         self.assertEqual(self.engine.core.cashflow_streams, {})
         self.engine.close()
         self.engine = self.open_engine()
-        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_SPLIT_BRAIN")
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
 
     def test_independent_producers_and_limit(self):
         self.assertEqual(self.fill()[0], 200)
