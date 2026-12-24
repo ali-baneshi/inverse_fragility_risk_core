@@ -249,9 +249,9 @@ user authorization.
   separate four-block adapter with 241 targets and independent verification;
   historical V4 remains frozen and no live authorization exists.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
-  both pass all 11 suites, including 460 adapter/accounting tests, the
+  both pass all 11 suites, including 463 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
-  Foundry. `ruff check .` passes. Mypy 2.5.0 passes the 16 files configured in
+  Foundry. `ruff check .` passes. Mypy 2.5.0 passes the 18 files configured in
   `pyproject.toml` from an isolated temporary target; it is not installed in
   the base environment, so CI still owns dependency provisioning.
 
@@ -267,10 +267,12 @@ continuity.
 
 Validation recorded on 2026-12-24:
 
-- `python3 run_all.py`: all 11 suites passed (460 adapter/accounting tests).
-- `python3 -O run_all.py`: all 11 suites passed (460 adapter/accounting tests).
+- `python3 run_all.py`: all 11 suites passed (463 adapter/accounting tests).
+- `python3 -O run_all.py`: all 11 suites passed (463 adapter/accounting tests).
+- Focused matched V4/V4-24h tests: 7 passed, including 241-target schedule,
+  four-block threshold, interruption and two-loss failure cases.
 - `ruff check .`: passed.
-- Mypy 2.5.0, configured 16-file scope: passed.
+- Mypy 2.5.0, configured 18-file scope: passed.
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
