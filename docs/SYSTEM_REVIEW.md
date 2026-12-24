@@ -233,10 +233,16 @@ artifact destination, interruption policy and independent verification command.
   changing supported canonical state/audit symlink aliases. Hard-link aliases
   remain explicitly unsupported and documented rather than silently treated as
   equivalent ownership identities.
-- **C5 in progress:** Additional capture failure cases are covered by the
-  shared filesystem boundary, while capture semantics remain version-adapted.
-  Compatibility-facade splits and the final provenance/security review remain
-  open; no live collection may resume while they are unresolved.
+- **C5 complete (bounded, 2026-12-24):** The compatibility review keeps the
+  public `RiskCore`, `SidecarEngine` and versioned matched adapters intact.
+  Shared specification/status, failure-manifest and filesystem-boundary
+  plumbing now has focused regression coverage, but a broad module split is
+  not justified: V1–V4 capture and audit semantics differ, and a facade-only
+  split would add import and drift risk without a new invariant. No expansion
+  or generic capture engine is approved.
+- **C6 pending:** Final paper, provenance and security review plus an explicit
+  go/no-go record remain open; no live collection may resume while they are
+  unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 460 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
@@ -248,10 +254,10 @@ artifact destination, interruption policy and independent verification command.
 
 The operational freeze and correctness/durability fixes are complete. The
 research infrastructure is **not ready for a new 72-hour run** because the
-bounded compatibility refactors and remaining matched-protocol capture
-primitives have not yet been implemented and reviewed. Passing tests establish
-regression coverage, not venue truth, writer authenticity, or host/network
-continuity.
+final paper, provenance and security review plus an explicit go/no-go record
+remain open. Capture semantics remain version-adapted by design. Passing tests
+establish regression coverage, not venue truth, writer authenticity, or
+host/network continuity.
 
 Validation recorded on 2026-12-24:
 
@@ -262,7 +268,8 @@ Validation recorded on 2026-12-24:
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
-Open before C6: compatibility-facade module splits, broader matched-protocol
-capture refactoring, and a final review of unresolved paper, provenance and
-security limitations. CI action references and developer tool versions are now
-immutable in the workflow and project metadata.
+Open before C6: final review of unresolved paper, provenance and security
+limitations, followed by an explicit authorization if and only if every gate
+passes. Compatibility-facade splits and generic capture refactoring are
+explicitly deferred to avoid over-engineering. CI action references and
+developer tool versions are immutable in the workflow and project metadata.
