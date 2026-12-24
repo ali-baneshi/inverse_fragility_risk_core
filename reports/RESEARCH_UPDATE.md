@@ -9,7 +9,9 @@ matched timing runs missed their primary coverage threshold. V3 passed for
 one six-hour window. The [V4 interruption](#matched-timing-v4-interruption)
 left reliability across days unresolved. The [offline clock rehearsal](#clock-rehearsal-v1)
 passed for 24 hours but did not test network access or market data.
-The [V4-R1 replication](#matched-timing-v4-r1-launch) is a separate attempt.
+The [V4-R1 replication](#matched-timing-v4-r1-launch) was a separate attempt;
+it was halted on December 24, 2026 after 245 of 721 targets and remains an
+incomplete archive with no coverage decision.
 
 ## Paired synthetic study
 
@@ -525,7 +527,12 @@ off-host; it is not in Git. Check its digest before extraction:
 
 One overnight pass does not establish 72-hour uptime or network reliability.
 
-## Matched timing V4-R1 launch
+## Matched timing V4-R1 launch (historical record)
+
+This section preserves the launch and intermediate checkpoints for audit
+purposes. It is superseded by the [system review freeze](#system-review-freeze):
+the service is stopped, the archive is incomplete, and none of the launch or
+monitoring commands below authorizes a new collection.
 
 The separate read-only replication started December 23, 2026 at
 03:39:27.330 UTC (07:09:27.330 Tehran). The host reported AC power, a
