@@ -1,4 +1,4 @@
-# Research update — December 19–23, 2026
+# Research update — December 19–24, 2026
 
 ## Decision
 
