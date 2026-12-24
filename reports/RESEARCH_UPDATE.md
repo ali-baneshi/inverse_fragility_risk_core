@@ -576,6 +576,22 @@ the [final verification](../research/README.md#matched-v4-operations):
 (cd research_store/source-6cea294 && /usr/bin/python3 -E -s -B -m research.verify ../experiments/matched-v4-r1)
 ```
 
+### V4-R1 live checkpoint — first 24 hours
+
+At December 24, 2026 03:45 UTC (07:15 Tehran), the service remained
+active with zero restarts. The host journal shows one boot since launch.
+The collector recorded the first 241 of 721 scheduled targets, through
+03:45 UTC, and the next target is 03:55 UTC. Forty recorded slots contain
+request errors; these are retained observations, not evidence of a
+coverage decision. The stage counts were 241 spot attempts, 201 perpetual
+attempts and 201 funding attempts. No results or means are reported
+before the final manifest and audit.
+
+The frozen source and launch files still match their recorded hashes.
+This checkpoint is informational only. Preserve the running process and
+do not restart, resume, backfill or pool this attempt with the interrupted
+V4 archive.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612
