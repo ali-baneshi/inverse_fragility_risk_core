@@ -77,7 +77,9 @@ checkpoint write fails, the audit can durably describe a mutation that the
 checkpoint does not contain. The sidecar now writes a durable sibling `.commit`
 intent marker before either write and refuses to restart while that marker
 remains. This makes the ambiguity explicit and fail-closed; it does not claim
-that two files form a distributed transaction or authenticate a writer.
+that two files form a distributed transaction or authenticate a writer. If the
+filesystem cannot create the marker itself, no local protocol can guarantee a
+durable restart signal; the runtime still fails closed for the current process.
 
 ### F-003 — Hard interruption has no explicit archive state
 
