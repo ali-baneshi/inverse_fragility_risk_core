@@ -40,5 +40,5 @@ select = ["F"]
 python_version = "3.10"
 explicit_package_bases = true
 follow_imports = "silent"
-files = ["inverse_fragility/json_utils.py", "inverse_fragility/deployment.py", "research/archive.py", "research/economics.py", "research/calibration.py", "research/active.py", "research/strategy_research.py", "research/fetch_public_data.py"]
+files = ["inverse_fragility/json_utils.py", "inverse_fragility/deployment.py", "research/archive.py", "research/economics.py", "research/calibration.py", "research/active.py", "research/strategy_research.py", "research/fetch_public_data.py", "research/matched_common.py", "research/matched.py", "research/matched_v2.py", "research/matched_v3.py", "research/matched_v4.py", "research/matched_v2_audit.py", "research/matched_v4_audit.py", "research/verify.py"]
 check_untyped_defs = true

@@ -138,8 +138,10 @@ verification rather than “fixed” in place.
 - `strategy_research.py` mixes orchestration, replay and accounting models.
 - `tests/test_hardening.py` is a 5,000-line cross-subsystem suite; failures do
   not identify a clear ownership boundary.
-- CI action references and Ruff/Mypy versions are pinned; Mypy remains scoped
-  to eight files and is provisioned by CI rather than the base environment.
+- CI action references and Ruff/Mypy versions are pinned; Mypy now covers the
+  original eight files plus the matched-protocol, audit and verification
+  modules (16 files total) and is provisioned by CI rather than the base
+  environment. Broader package coverage remains intentionally deferred.
 - The conceptual Solidity blueprint, paper runner and research collectors share
   a package but have different trust and readiness models; this creates false
   production-readiness signals unless the boundaries stay explicit.
@@ -198,8 +200,8 @@ artifact destination, interruption policy and independent verification command.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 456 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
-  Foundry. `ruff check .` passes. Mypy 2.5.0 passes the eight files configured
-  in `pyproject.toml` from an isolated temporary target; it is not installed in
+  Foundry. `ruff check .` passes. Mypy 2.5.0 passes the 16 files configured in
+  `pyproject.toml` from an isolated temporary target; it is not installed in
   the base environment, so CI still owns dependency provisioning.
 
 ## Acceptance State
@@ -216,7 +218,7 @@ Validation recorded on 2026-12-24:
 - `python3 run_all.py`: all 11 suites passed.
 - `python3 -O run_all.py`: all 11 suites passed.
 - `ruff check .`: passed.
-- Mypy 2.5.0, configured eight-file scope: passed.
+- Mypy 2.5.0, configured 16-file scope: passed.
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
