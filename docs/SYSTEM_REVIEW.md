@@ -127,6 +127,14 @@ even though every archived artifact entry passes. The separately recorded
 manifest digest is the trusted checkpoint; the self-entry must be excluded from
 verification rather than “fixed” in place.
 
+### F-007 — Archive verification could follow symlinks
+
+Status: **resolved on 2026-12-24**. A crafted experiment directory containing a
+symlinked artifact could make verification hash bytes outside the evidence
+root. Archive classification now rejects a symlinked root or any symlink below
+it before completion verification. This keeps the manifest bound to ordinary
+directory contents without adding a general sandbox or archive format.
+
 ## Maintainability and Scope Debt
 
 - `RiskCore` combines validation, risk math, sleeve accounting, sequencing and
@@ -198,7 +206,8 @@ artifact destination, interruption policy and independent verification command.
   archive failure parser is shared by matched, clock and boundary readers;
   malformed JSON and invalid-encoding failure manifests are explicit failures.
   Archive verification also classifies non-directory paths and malformed status
-  encodings instead of leaking filesystem or decoder exceptions; capture
+  encodings instead of leaking filesystem or decoder exceptions; symlinked
+  archive roots and artifacts are rejected before hashing. Capture
   semantics remain version-adapted. Boundary progress intentionally retains its
   legacy nested `failure` field, unlike the top-level matched and clock error;
   normalizing that public shape requires a compatibility review. Failure

@@ -24,8 +24,9 @@ manifest; such a directory is explicitly `incomplete / halted`, must be
 preserved, and is never eligible for completion verification or pooled
 analysis. See [the system review register](../docs/SYSTEM_REVIEW.md).
 Keep the whole directory. Never edit or complete a manifest by hand.
-The manifest detects drift, not a coordinated rewrite. Verify against a
-separately trusted digest before accepting a transferred archive.
+The manifest detects drift, not a coordinated rewrite; symlinked archive roots
+and artifacts are rejected rather than followed. Verify against a separately
+trusted digest before accepting a transferred archive.
 
 For the December review freeze, verify the separately recorded digest of
 `research_store/review_freeze-v1-20261224/bundle-sha256.txt`, then run
