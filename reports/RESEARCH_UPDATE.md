@@ -606,6 +606,11 @@ and must not be passed to final verification, resumed, backfilled or pooled.
 The halted archive and frozen source export were copied to
 `research_store/review_freeze-v1-20261224/`; the bundle manifest digest is
 `eff31449aacdb7a44b1385e0c93c69829923ef646c4ca00105dc4fda280f87c9`.
+The manifest contains 346 artifact entries plus a self-referential line. All
+346 artifact entries pass `sha256sum -c` when that self-line is excluded; the
+self-line records an older digest and fails if checked. Preserve the historical
+file unchanged, verify the separately recorded manifest digest, then verify
+the non-self entries.
 
 The review register is `../docs/SYSTEM_REVIEW.md`. Its first confirmed findings
 are the ghost-position reduce-only approval in `RiskCore`, fail-closed but
@@ -628,17 +633,18 @@ readiness claim follows from these code checks.
 
 The sidecar mutation path now writes a durable sibling `.commit` intent marker
 before audit and checkpoint publication and removes it only after both writes
-finish. Injected failures after audit append, checkpoint replacement and
-directory sync leave the marker and force
+finish. Injected failures after audit append, state replacement and directory
+sync leave the marker and force
 `AUDIT_STATE_COMMIT_INCOMPLETE` on restart. The system remains fail-closed, but
 this marker is not a distributed transaction and does not authenticate writers.
-Focused I/O, cashflow and capital-flow replay suites pass. Shared research
-primitive extraction and broader acceptance checks remain open.
+Focused I/O, cashflow and capital-flow replay suites pass. Shared
+specification/status plumbing is extracted; capture refactoring and broader
+acceptance checks remain open.
 
 ### Validation checkpoint
 
 On December 24, 2026, both `python3 run_all.py` and `python3 -O run_all.py`
-passed all 11 verification suites. The run included 455 adapter/accounting
+passed all 11 verification suites. The run included 456 adapter/accounting
 tests, the 6,000-step adversarial invariant fuzzer, core hardening,
 fault-injection, research, hygiene and Foundry checks. `ruff check .` also
 passed. Mypy was initially unavailable in the base environment, so its CI

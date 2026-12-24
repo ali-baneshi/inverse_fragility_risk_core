@@ -24,6 +24,11 @@ not a release certificate.
 - The halted archive and frozen source export were copied to
   `research_store/review_freeze-v1-20261224/`. The bundle manifest digest is
   `eff31449aacdb7a44b1385e0c93c69829923ef646c4ca00105dc4fda280f87c9`.
+- The manifest contains 346 artifact entries plus a self-referential line. All
+  346 artifact entries pass `sha256sum -c` when the self-line is excluded; the
+  self-line records an older digest and fails if checked. Do not rewrite this
+  historical bundle. Verify the separately recorded manifest digest and then
+  check the non-self entries.
 - The original interrupted V4 archive remains separate and unchanged. V4-R1
   must never be resumed, backfilled, or combined with either archive.
 
@@ -113,6 +118,14 @@ Matched V1–V4 each carry schedule, capture and audit logic. Historical protoco
 semantics must remain frozen, but shared target generation, slot validation,
 manifest handling and interruption reporting can be consolidated without
 changing any study definition.
+
+### F-006 — The freeze manifest cannot self-authenticate
+
+Status: **open evidence-handling limitation**. The retained freeze manifest
+includes its own earlier digest, so a literal `sha256sum -c` reports one failure
+even though every archived artifact entry passes. The separately recorded
+manifest digest is the trusted checkpoint; the self-entry must be excluded from
+verification rather than “fixed” in place.
 
 ## Maintainability and Scope Debt
 

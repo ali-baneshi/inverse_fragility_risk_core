@@ -27,6 +27,12 @@ Keep the whole directory. Never edit or complete a manifest by hand.
 The manifest detects drift, not a coordinated rewrite. Verify against a
 separately trusted digest before accepting a transferred archive.
 
+For the December review freeze, verify the separately recorded digest of
+`research_store/review_freeze-v1-20261224/bundle-sha256.txt`, then run
+`(cd research_store/review_freeze-v1-20261224 && tail -n +2 bundle-sha256.txt | sha256sum -c -)`.
+The first manifest line is a historical self-hash and is intentionally excluded
+from this check; do not rewrite the frozen file to make it self-consistent.
+
 ## Synthetic research closure
 
 `PREREGISTRATION.md` fixes the separate offline synthetic study;
