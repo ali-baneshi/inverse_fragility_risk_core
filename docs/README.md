@@ -13,6 +13,7 @@ current interface contract.
 | How do I design or review a study? | [Research and execution playbook](04_RESEARCH_EXECUTION_AND_DEFI_PLAYBOOK.md) | [Runnable workflows](../research/README.md) |
 | What was observed? | [Evidence guide](03_EMPIRICAL_EXPERIMENTS_AND_FINDINGS.md) | [Findings and limitations](../reports/RESEARCH_UPDATE.md) |
 | What can I reproduce? | [Report inventory and retention](../reports/README.md) | [Registered evidence](../reports/registry.json) |
+| What is being reviewed now? | [System review and simplification register](SYSTEM_REVIEW.md) | [Operational freeze and findings](../reports/RESEARCH_UPDATE.md#system-review-freeze) |
 
 ## Study map
 

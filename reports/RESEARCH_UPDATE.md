@@ -592,6 +592,27 @@ This checkpoint is informational only. Preserve the running process and
 do not restart, resume, backfill or pool this attempt with the interrupted
 V4 archive.
 
+## System review freeze
+
+On December 24, 2026 at 04:10:43 UTC, the V4-R1 replication was halted for a
+full maintainability and correctness review. The transient
+`research-matched-v4-r1.service` had `Restart=no`; it was stopped together with
+the status watcher, and no `research-*` user service or collector process
+remained. The host was left running for offline inspection.
+
+At halt, the archive contained 245 of 721 scheduled targets and reported no
+completion manifest. It is therefore **incomplete / halted / not interpretable**
+and must not be passed to final verification, resumed, backfilled or pooled.
+The halted archive and frozen source export were copied to
+`research_store/review_freeze-v1-20261224/`; the bundle manifest digest is
+`eff31449aacdb7a44b1385e0c93c69829923ef646c4ca00105dc4fda280f87c9`.
+
+The review register is `../docs/SYSTEM_REVIEW.md`. Its first confirmed findings
+are the ghost-position reduce-only approval in `RiskCore`, fail-closed but
+non-atomic sidecar audit/checkpoint commits, and the lack of an explicit
+interruption manifest after hard termination. This freeze is an operational
+checkpoint, not a strategy result or a readiness decision.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

@@ -19,7 +19,10 @@ For a study-by-study index see the [documentation map](../docs/README.md).
 Experiment runs create an exclusive output directory with
 `specification.json` and `provenance.json`. A completed run has
 `status.json` with SHA-256 digests; lock files are excluded. A caught
-failure can leave `failed.json`. A hard interruption may leave neither.
+failure can leave `failed.json`. A hard interruption may leave neither
+manifest; such a directory is explicitly `incomplete / halted`, must be
+preserved, and is never eligible for completion verification or pooled
+analysis. See [the system review register](../docs/SYSTEM_REVIEW.md).
 Keep the whole directory. Never edit or complete a manifest by hand.
 The manifest detects drift, not a coordinated rewrite. Verify against a
 separately trusted digest before accepting a transferred archive.
