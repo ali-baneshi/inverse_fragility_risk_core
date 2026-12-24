@@ -29,6 +29,17 @@ def write(path: Path, value: Any) -> None:
         stream.write(canonical(json_safe(value)) + b"\n")
 
 
+def failure_record(directory: Path) -> dict[str, Any]:
+    """Read a failure manifest without leaking parser or shape errors."""
+    try:
+        record = json.loads((Path(directory) / "failed.json").read_bytes())
+    except (OSError, json.JSONDecodeError):
+        return {"status": "failed", "error": "invalid failure manifest"}
+    if not isinstance(record, dict) or not isinstance(record.get("error"), str):
+        return {"status": "failed", "error": "invalid failure manifest"}
+    return {**record, "status": "failed"}
+
+
 def classify(directory: Path) -> dict[str, Any]:
     """Classify an experiment without treating a missing manifest as success."""
     directory = Path(directory)

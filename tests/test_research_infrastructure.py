@@ -93,6 +93,10 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(clock_rehearsal.progress(directory)["recorded_unverified"], 1)
             write(directory / "failed.json", {"error": "KeyboardInterrupt"})
             self.assertEqual(clock_rehearsal.progress(directory)["status"], "failed")
+            (directory / "failed.json").write_bytes(b"not-json")
+            self.assertEqual(clock_rehearsal.progress(directory), {
+                "status": "failed", "error": "invalid failure manifest",
+            })
 
     def test_archive_classifies_missing_completion_manifest(self):
         with TemporaryDirectory() as root:
@@ -785,6 +789,11 @@ class ResearchInfrastructure(unittest.TestCase):
                 self.assertEqual([slot["state"] for slot in result["slots"]], ["recorded_unverified", "due"])
             write(directory / "failed.json", {"status": "failed"})
             self.assertEqual(progress(directory)["status"], "failed")
+            (directory / "failed.json").write_bytes(b"not-json")
+            self.assertEqual(progress(directory), {
+                "status": "failed",
+                "failure": {"status": "failed", "error": "invalid failure manifest"},
+            })
 
     def test_scheduled_failures_remain_in_denominator(self):
         metadata = {"tokens": [{"name": "USDC", "index": 0}, {"name": "UBTC", "index": 7}],

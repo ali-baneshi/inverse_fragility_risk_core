@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from research.archive import canonical, experiment, provenance, verify
+from research.archive import canonical, experiment, failure_record, provenance, verify
 
 STUDY = "clock_rehearsal_v1"
 SECOND = 1_000_000_000
@@ -100,7 +100,7 @@ def progress(directory: Path) -> dict:
         verify(directory)
         return check_clock(directory, spec)
     if (directory / "failed.json").exists():
-        return {"status": "failed", "error": json.loads((directory / "failed.json").read_bytes())["error"]}
+        return failure_record(directory)
     if canonical(spec) != canonical(specification(spec["start_ns"])):
         raise ValueError("clock rehearsal specification mismatch")
     path = directory / "ticks.jsonl"

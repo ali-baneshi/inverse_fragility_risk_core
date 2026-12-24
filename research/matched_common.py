@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from research.archive import canonical
+from research.archive import canonical, failure_record
 
 
 SpecificationFactory = Callable[[int], dict]
@@ -24,12 +23,7 @@ def incomplete_status(directory: Path, targets: list[int]) -> dict:
     """Report progress without treating an unverified archive as complete."""
     failed = directory / "failed.json"
     if failed.exists():
-        try:
-            record = json.loads(failed.read_bytes())
-        except (OSError, json.JSONDecodeError):
-            return {"status": "failed", "error": "invalid failure manifest"}
-        if not isinstance(record, dict) or not isinstance(record.get("error"), str):
-            return {"status": "failed", "error": "invalid failure manifest"}
+        record = failure_record(directory)
         return {"status": "failed", "error": record["error"]}
     pending = [target for target in targets if not (directory / f"slot-{target}.json").is_file()]
     return {

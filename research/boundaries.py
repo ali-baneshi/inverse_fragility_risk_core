@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from research.archive import experiment, verify, write
+from research.archive import experiment, failure_record, verify, write
 from research.fetch_public_data import _Client
 from research.observe import HOUR, collect, spot_symbol, summarize
 
@@ -72,7 +72,7 @@ def progress(directory: Path) -> dict:
         verify(directory)
         return check_boundaries(directory, spec)
     if (directory / "failed.json").exists():
-        return {"status": "failed", "failure": json.loads((directory / "failed.json").read_bytes())}
+        return {"status": "failed", "failure": failure_record(directory)}
     current = now_ms()
     slots = []
     for hour in hours:
