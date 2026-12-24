@@ -191,6 +191,7 @@ Validation recorded on 2026-12-24:
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
-Open before C6: compatibility-facade module splits, shared matched-protocol
-helpers, CI action/tool pinning, and a final review of unresolved paper,
-provenance and security limitations.
+Open before C6: compatibility-facade module splits, broader matched-protocol
+capture refactoring, and a final review of unresolved paper, provenance and
+security limitations. CI action references and developer tool versions are now
+immutable in the workflow and project metadata.
