@@ -102,6 +102,13 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(classify(directory)["status"], "incomplete")
             with self.assertRaisesRegex(ValueError, "completion manifest missing"):
                 verify(directory)
+            not_directory = Path(root) / "archive.json"
+            write(not_directory, {"study": "test"})
+            self.assertEqual(classify(not_directory), {
+                "status": "missing", "reason": "path is not a directory",
+            })
+            with self.assertRaisesRegex(ValueError, "path is not a directory"):
+                verify(not_directory)
 
     def test_matched_status_handles_invalid_failure_manifest(self):
         with TemporaryDirectory() as root:
