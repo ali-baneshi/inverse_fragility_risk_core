@@ -56,7 +56,8 @@ def classify(directory: Path) -> dict[str, Any]:
             record = json.loads(status.read_bytes())
         except (OSError, json.JSONDecodeError):
             return {"status": "incomplete", "reason": "invalid status manifest"}
-        if isinstance(record, dict) and record.get("status") == "complete":
+        if (isinstance(record, dict) and record.get("status") == "complete"
+                and isinstance(record.get("sha256"), dict)):
             return {"status": "complete", "manifest": "status.json"}
         return {"status": "incomplete", "manifest": "status.json"}
     if any(directory.iterdir()):
@@ -113,7 +114,9 @@ def verify(directory: Path) -> None:
         reason = classification.get("reason", classification["status"])
         raise ValueError(f"incomplete experiment: {reason}")
     record = json.loads((directory / "status.json").read_bytes())
-    if record["status"] != "complete" or (directory / "failed.json").exists():
+    if (not isinstance(record, dict) or record.get("status") != "complete"
+            or not isinstance(record.get("sha256"), dict)
+            or (directory / "failed.json").exists()):
         raise ValueError("incomplete experiment")
     actual = {str(path.relative_to(directory)): digest(path.read_bytes())
               for path in directory.rglob("*") if path.is_file() and path != directory / "status.json"

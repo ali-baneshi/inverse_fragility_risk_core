@@ -113,6 +113,12 @@ class ResearchInfrastructure(unittest.TestCase):
             })
             with self.assertRaisesRegex(ValueError, "path is not a directory"):
                 verify(not_directory)
+            malformed = Path(root) / "malformed"
+            malformed.mkdir()
+            write(malformed / "status.json", {"status": "complete"})
+            self.assertEqual(classify(malformed), {"status": "incomplete", "manifest": "status.json"})
+            with self.assertRaisesRegex(ValueError, "incomplete experiment"):
+                verify(malformed)
 
     def test_matched_status_handles_invalid_failure_manifest(self):
         with TemporaryDirectory() as root:

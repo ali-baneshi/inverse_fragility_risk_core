@@ -188,8 +188,9 @@ artifact destination, interruption policy and independent verification command.
 - **C3 complete:** `RiskCore` now requires a matching recorded position for
   `reduce_only` approval and rejects ghost or incompatible reductions while
   preserving the emergency bypass for ordinary clock, telemetry and fault
-  gates. `research.archive.classify()` now identifies missing completion
-  manifests as `incomplete` rather than allowing a raw `FileNotFoundError`.
+  gates. `research.archive.classify()` now identifies missing or malformed
+  completion manifests as `incomplete` rather than leaking filesystem or
+  manifest-shape exceptions.
 - **C4 in progress:** Sidecar commits now leave a durable `.commit` intent
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
   Shared matched-protocol specification validation and incomplete-status
