@@ -174,6 +174,18 @@ class ResearchInfrastructure(unittest.TestCase):
                 {"status": "failed", "error": "invalid failure manifest"},
             )
 
+    def test_matched_status_does_not_follow_symlinked_slots(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "interrupted"
+            directory.mkdir()
+            target = Path(root) / "outside-slot.json"
+            target.write_bytes(b"{}")
+            (directory / "slot-1.json").symlink_to(target)
+            status = matched_v2.incomplete_status(directory, [1])
+            self.assertEqual(status["recorded_unverified"], 0)
+            self.assertEqual(status["scheduled"], 1)
+            self.assertEqual(status["next_missing_utc"], "1970-01-01T00:00:00.001000+00:00")
+
     @staticmethod
     def matched_sample(target, symbol):
         def record(response):

@@ -220,6 +220,8 @@ artifact destination, interruption policy and independent verification command.
   Archive verification also classifies non-directory paths and malformed status
   encodings instead of leaking filesystem or decoder exceptions; symlinked
   archive roots, artifacts and non-regular entries are rejected before hashing.
+  Incomplete matched progress also ignores symlinked slot paths instead of
+  following them as recorded evidence.
   Capture semantics remain version-adapted. Boundary progress intentionally retains its
   legacy nested `failure` field, unlike the top-level matched and clock error;
   normalizing that public shape requires a compatibility review. Failure

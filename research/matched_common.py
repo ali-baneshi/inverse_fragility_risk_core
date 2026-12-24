@@ -25,7 +25,14 @@ def incomplete_status(directory: Path, targets: list[int]) -> dict:
     if failed.exists():
         record = failure_record(directory)
         return {"status": "failed", "error": record["error"]}
-    pending = [target for target in targets if not (directory / f"slot-{target}.json").is_file()]
+    pending = [
+        target
+        for target in targets
+        if not (
+            (slot := directory / f"slot-{target}.json").is_file()
+            and not slot.is_symlink()
+        )
+    ]
     return {
         "status": "incomplete",
         "recorded_unverified": len(targets) - len(pending),
