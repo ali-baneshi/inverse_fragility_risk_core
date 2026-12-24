@@ -648,8 +648,10 @@ Focused I/O, cashflow and capital-flow replay suites pass. Shared
 specification/status plumbing is extracted, and malformed JSON or invalid
 encoding in failure/status manifests now produces explicit incomplete or
 failed classifications. Boundary progress retains its legacy nested failure
-field for compatibility; capture refactoring and broader acceptance checks
-remain open.
+field for compatibility. Archive status readers now reject symlinked roots,
+artifacts and non-regular entries before reading manifests or slot data, and
+ownership locks reject symlink paths without following their targets. Capture
+refactoring and broader acceptance checks remain open.
 
 ### Validation checkpoint
 

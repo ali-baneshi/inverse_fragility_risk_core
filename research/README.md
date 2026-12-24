@@ -26,8 +26,9 @@ analysis. See [the system review register](../docs/SYSTEM_REVIEW.md).
 Keep the whole directory. Never edit or complete a manifest by hand.
 The manifest detects drift, not a coordinated rewrite; symlinked roots,
 symlinked artifacts and non-regular entries are rejected rather than followed
-or ignored. Verify against a separately trusted digest before accepting a
-transferred archive.
+or ignored. Offline status readers apply the same filesystem boundary before
+reading manifests or slot data. Verify against a separately trusted digest
+before accepting a transferred archive.
 
 For the December review freeze, verify the separately recorded digest of
 `research_store/review_freeze-v1-20261224/bundle-sha256.txt`, then run
