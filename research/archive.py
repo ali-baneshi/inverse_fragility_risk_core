@@ -33,7 +33,7 @@ def failure_record(directory: Path) -> dict[str, Any]:
     """Read a failure manifest without leaking parser or shape errors."""
     try:
         record = json.loads((Path(directory) / "failed.json").read_bytes())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {"status": "failed", "error": "invalid failure manifest"}
     if not isinstance(record, dict) or not isinstance(record.get("error"), str):
         return {"status": "failed", "error": "invalid failure manifest"}
@@ -54,7 +54,7 @@ def classify(directory: Path) -> dict[str, Any]:
     if status.exists():
         try:
             record = json.loads(status.read_bytes())
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return {"status": "incomplete", "reason": "invalid status manifest"}
         if (isinstance(record, dict) and record.get("status") == "complete"
                 and isinstance(record.get("sha256"), dict)):

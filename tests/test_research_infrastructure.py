@@ -97,6 +97,10 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(clock_rehearsal.progress(directory), {
                 "status": "failed", "error": "invalid failure manifest",
             })
+            (directory / "failed.json").write_bytes(b"\xff")
+            self.assertEqual(clock_rehearsal.progress(directory), {
+                "status": "failed", "error": "invalid failure manifest",
+            })
 
     def test_archive_classifies_missing_completion_manifest(self):
         with TemporaryDirectory() as root:
@@ -119,12 +123,23 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(classify(malformed), {"status": "incomplete", "manifest": "status.json"})
             with self.assertRaisesRegex(ValueError, "incomplete experiment"):
                 verify(malformed)
+            (malformed / "status.json").write_bytes(b"\xff")
+            self.assertEqual(classify(malformed), {
+                "status": "incomplete", "reason": "invalid status manifest",
+            })
+            with self.assertRaisesRegex(ValueError, "invalid status manifest"):
+                verify(malformed)
 
     def test_matched_status_handles_invalid_failure_manifest(self):
         with TemporaryDirectory() as root:
             directory = Path(root) / "interrupted"
             directory.mkdir()
             (directory / "failed.json").write_bytes(b"not-json")
+            self.assertEqual(
+                matched_v2.incomplete_status(directory, [1]),
+                {"status": "failed", "error": "invalid failure manifest"},
+            )
+            (directory / "failed.json").write_bytes(b"\xff")
             self.assertEqual(
                 matched_v2.incomplete_status(directory, [1]),
                 {"status": "failed", "error": "invalid failure manifest"},
