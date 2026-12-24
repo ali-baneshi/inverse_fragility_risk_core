@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from research import matched
-from research.archive import digest, experiment, verify, write
+from research.archive import digest, experiment, filesystem_boundary, verify, write
 from research.boundaries import now_ms
 from research.fetch_public_data import _Client
 from research.matched_common import incomplete_status as shared_incomplete_status
@@ -165,6 +165,9 @@ def capture(directory: Path) -> None:
 
 
 def progress(directory: Path) -> dict:
+    boundary = filesystem_boundary(directory)
+    if boundary is not None:
+        return boundary
     spec = json.loads((directory / "specification.json").read_bytes())
     targets = schedule(spec)
     if (directory / "status.json").exists():

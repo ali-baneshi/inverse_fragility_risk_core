@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from research import matched, matched_v2, matched_v3
-from research.archive import digest, experiment, verify, write
+from research.archive import digest, experiment, filesystem_boundary, verify, write
 from research.matched_common import incomplete_status as shared_incomplete_status
 from research.matched_common import validate_specification
 from research.observe import HOUR, spot_symbol
@@ -68,6 +68,9 @@ def capture(directory: Path) -> None:
 
 
 def progress(directory: Path) -> dict:
+    boundary = filesystem_boundary(directory)
+    if boundary is not None:
+        return boundary
     spec = json.loads((directory / "specification.json").read_bytes())
     targets = schedule(spec)
     if (directory / "status.json").exists():

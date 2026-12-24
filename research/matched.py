@@ -5,7 +5,7 @@ import json
 import statistics
 from pathlib import Path
 
-from research.archive import digest, experiment, verify, write
+from research.archive import digest, experiment, filesystem_boundary, verify, write
 from research.boundaries import attempt, evaluate, now_ms
 from research.boundary_depth import FEE_BPS, round_trip
 from research.fetch_public_data import _Client
@@ -118,6 +118,9 @@ def capture(directory: Path) -> None:
 
 
 def progress(directory: Path) -> dict:
+    boundary = filesystem_boundary(directory)
+    if boundary is not None:
+        return boundary
     spec = json.loads((directory / "specification.json").read_bytes())
     if (directory / "status.json").exists():
         verify(directory)

@@ -40,13 +40,13 @@ def failure_record(directory: Path) -> dict[str, Any]:
     return {**record, "status": "failed"}
 
 
-def classify(directory: Path) -> dict[str, Any]:
-    """Classify an experiment without treating a missing manifest as success."""
+def filesystem_boundary(directory: Path) -> dict[str, Any] | None:
+    """Reject archive roots and entries that could escape ordinary files."""
     directory = Path(directory)
-    if not directory.exists():
-        return {"status": "missing", "reason": "directory does not exist"}
     if directory.is_symlink():
         return {"status": "missing", "reason": "path is a symbolic link"}
+    if not directory.exists():
+        return {"status": "missing", "reason": "directory does not exist"}
     if not directory.is_dir():
         return {"status": "missing", "reason": "path is not a directory"}
     for path in directory.rglob("*"):
@@ -54,6 +54,15 @@ def classify(directory: Path) -> dict[str, Any]:
             return {"status": "incomplete", "reason": "symbolic links are not supported"}
         if not path.is_dir() and not path.is_file():
             return {"status": "incomplete", "reason": "non-regular archive entry"}
+    return None
+
+
+def classify(directory: Path) -> dict[str, Any]:
+    """Classify an experiment without treating a missing manifest as success."""
+    directory = Path(directory)
+    boundary = filesystem_boundary(directory)
+    if boundary is not None:
+        return boundary
     failed = directory / "failed.json"
     if failed.exists():
         return {"status": "failed", "manifest": "failed.json"}

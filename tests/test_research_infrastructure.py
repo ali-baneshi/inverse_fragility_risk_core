@@ -123,6 +123,11 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(classify(linked_directory), {
                 "status": "missing", "reason": "path is a symbolic link",
             })
+            broken_link = Path(root) / "broken-link"
+            broken_link.symlink_to(directory / "missing")
+            self.assertEqual(classify(broken_link), {
+                "status": "missing", "reason": "path is a symbolic link",
+            })
             symlinked = Path(root) / "symlinked-artifact"
             with experiment(symlinked, {"study": "test"}):
                 write(symlinked / "payload.json", {"value": 1})
@@ -182,9 +187,42 @@ class ResearchInfrastructure(unittest.TestCase):
             target.write_bytes(b"{}")
             (directory / "slot-1.json").symlink_to(target)
             status = matched_v2.incomplete_status(directory, [1])
-            self.assertEqual(status["recorded_unverified"], 0)
-            self.assertEqual(status["scheduled"], 1)
-            self.assertEqual(status["next_missing_utc"], "1970-01-01T00:00:00.001000+00:00")
+            self.assertEqual(status, {
+                "status": "incomplete", "reason": "symbolic links are not supported",
+            })
+
+    def test_progress_readers_reject_symlinked_archive_entries(self):
+        with TemporaryDirectory() as root:
+            root_path = Path(root)
+            outside = root_path / "outside.json"
+            outside.write_bytes(b"{}")
+
+            matched_directory = root_path / "matched"
+            matched_directory.mkdir()
+            write(matched_directory / "specification.json", matched.specification(2 * HOUR - 16 * MINUTE))
+            (matched_directory / "slot-1.json").symlink_to(outside)
+            self.assertEqual(matched.progress(matched_directory), {
+                "status": "incomplete", "reason": "symbolic links are not supported",
+            })
+
+            clock_directory = root_path / "clock"
+            clock_directory.mkdir()
+            clock_spec = clock_rehearsal.specification({"boot": 0, "monotonic": 0, "wall": 0})
+            write(clock_directory / "specification.json", clock_spec)
+            (clock_directory / "ticks.jsonl").symlink_to(outside)
+            self.assertEqual(clock_rehearsal.progress(clock_directory), {
+                "status": "incomplete", "reason": "symbolic links are not supported",
+            })
+
+            boundary_directory = root_path / "boundaries"
+            boundary_directory.mkdir()
+            write(boundary_directory / "specification.json", {
+                "study": STUDY, "first_hour": HOUR, "hours": 1, "offsets": list(OFFSETS),
+            })
+            (boundary_directory / f"{HOUR}_{OFFSETS[0]}.json").symlink_to(outside)
+            self.assertEqual(progress(boundary_directory), {
+                "status": "incomplete", "reason": "symbolic links are not supported",
+            })
 
     @staticmethod
     def matched_sample(target, symbol):

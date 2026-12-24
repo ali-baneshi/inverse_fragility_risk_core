@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from research.archive import experiment, failure_record, verify, write
+from research.archive import experiment, failure_record, filesystem_boundary, verify, write
 from research.fetch_public_data import _Client
 from research.observe import HOUR, collect, spot_symbol, summarize
 
@@ -66,6 +66,9 @@ def schedule(spec: dict) -> range:
 
 
 def progress(directory: Path) -> dict:
+    boundary = filesystem_boundary(directory)
+    if boundary is not None:
+        return boundary
     spec = json.loads((directory / "specification.json").read_bytes())
     hours = schedule(spec)
     if (directory / "status.json").exists():
@@ -78,7 +81,8 @@ def progress(directory: Path) -> dict:
     for hour in hours:
         for offset in OFFSETS:
             target = hour + offset
-            if (directory / f"{hour}_{offset}.json").is_file():
+            record_path = directory / f"{hour}_{offset}.json"
+            if record_path.is_file() and not record_path.is_symlink():
                 state = "recorded_unverified"
             elif current < target:
                 state = "pending"

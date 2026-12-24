@@ -6,7 +6,14 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from research.archive import canonical, experiment, failure_record, provenance, verify
+from research.archive import (
+    canonical,
+    experiment,
+    failure_record,
+    filesystem_boundary,
+    provenance,
+    verify,
+)
 
 STUDY = "clock_rehearsal_v1"
 SECOND = 1_000_000_000
@@ -95,6 +102,9 @@ def check_clock(directory: Path, spec: dict) -> dict:
 
 
 def progress(directory: Path) -> dict:
+    boundary = filesystem_boundary(directory)
+    if boundary is not None:
+        return boundary
     spec = json.loads((directory / "specification.json").read_bytes())
     if (directory / "status.json").exists():
         verify(directory)
