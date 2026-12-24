@@ -240,7 +240,7 @@ class RiskCore:
     Ex-Ante survival gate hardened against real-world failure modes:
       - Two dimensionless invariants: S_price (Distance-to-Floor) & S_struct (Max Fault Domain)
       - Conservative mark-to-market: unrealized losses shrink cushion immediately; unrealized gains never inflate it
-      - Always-allow reduce-only exits (never trap positions inside a burning building)
+      - Matching reduce-only exits bypass ordinary risk gates without inventing exposure
       - Reconciliation guard (halts new risk if confirmed account equity diverges from virtual sleeves)
       - Dead-man's telemetry lease + In-flight reservation + Reality-gap slippage brake
       - Asymmetric Ulysses Timelock on config changes + JSON state persistence (anti-amnesia)
@@ -1470,21 +1470,47 @@ class RiskCore:
             raise ValueError("non-finite price capacity")
         return max(0.0, min(intent.desired_notional, capacity))
 
+    def _reduce_only_capacity(self, intent: TradeIntent) -> Tuple[float, Optional[str]]:
+        """Return recorded reduction capacity and a rejection reason, if any."""
+        matches = [
+            position for position in self.positions
+            if position.strategy_id == intent.strategy_id
+            and _canonical_asset(position.asset) == _canonical_asset(intent.asset)
+            and position.venue == intent.venue
+            and position.collateral == intent.collateral
+            and position.side != intent.side
+        ]
+        if not matches:
+            return 0.0, "REDUCE_ONLY_NO_MATCHING_POSITION"
+        capacity = math.fsum(position.notional for position in matches)
+        if not math.isfinite(capacity) or capacity <= 0.0:
+            return 0.0, "REDUCE_ONLY_NO_MATCHING_POSITION"
+        if intent.desired_notional > capacity and not math.isclose(
+            intent.desired_notional, capacity, rel_tol=0.0,
+            abs_tol=max(1e-9, 4 * math.ulp(capacity)),
+        ):
+            return capacity, "REDUCE_ONLY_EXCEEDS_POSITION"
+        return capacity, None
+
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:
-        """Ex-Ante survival gate: always allows reduce-only exits; gates all new risk."""
+        """Ex-Ante survival gate: matching reductions bypass ordinary risk gates."""
         try:
             self.validate_intent(intent)
         except ValueError:
             return Decision("REJECT", 0.0, 0.0, 0.0, "INVALID_INTENT_INPUT")
 
-        # Rule 0: Never block closing/reducing an existing position (anti-trap invariant)
+        # Rule 0: Never block a matching reduction because of ordinary risk gates,
+        # but do not approve a reduction for a nonexistent or incompatible position.
         if intent.reduce_only:
+            _, reduction_error = self._reduce_only_capacity(intent)
+            if reduction_error is not None:
+                return Decision("REJECT", 0.0, float("inf"), 0.0, reduction_error)
             # Preserve sub-cent dust so adapters can still close tiny residuals;
             # never round a positive exit up above the requested notional.
             approved = round(intent.desired_notional, 2)
             if approved <= 0.0 or approved > intent.desired_notional:
                 approved = intent.desired_notional
-            return Decision("ALLOW", approved, float("inf"), 0.0, "REDUCE_ONLY_ALWAYS_ALLOWED")
+            return Decision("ALLOW", approved, float("inf"), 0.0, "REDUCE_ONLY_MATCHED_POSITION")
 
         try:
             now = _require_finite(now, "now")

@@ -200,7 +200,10 @@ class CoreReleaseRegressionTests(unittest.TestCase):
         self.assertIsNotNone(first.order_id)
         self.assertEqual(core.evaluate(intent, 2).reason, "IN_FLIGHT_RESERVATION_LIMIT")
         self.assertIn(first.order_id, core.in_flight)
-        self.assertEqual(core.evaluate(replace(intent, reduce_only=True), 2).action, "ALLOW")
+        self.assertEqual(
+            core.evaluate(replace(intent, reduce_only=True), 2).reason,
+            "REDUCE_ONLY_NO_MATCHING_POSITION",
+        )
         self.assertTrue(core.request_config_update(
             replace(core.cfg, max_in_flight_reservations=2), 2).startswith("TIMELOCKED_"))
         core.on_cancel(first.order_id)

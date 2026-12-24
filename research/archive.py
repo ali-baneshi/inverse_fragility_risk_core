@@ -29,6 +29,31 @@ def write(path: Path, value: Any) -> None:
         stream.write(canonical(json_safe(value)) + b"\n")
 
 
+def classify(directory: Path) -> dict[str, Any]:
+    """Classify an experiment without treating a missing manifest as success."""
+    directory = Path(directory)
+    if not directory.exists():
+        return {"status": "missing", "reason": "directory does not exist"}
+    failed = directory / "failed.json"
+    if failed.exists():
+        return {"status": "failed", "manifest": "failed.json"}
+    status = directory / "status.json"
+    if status.exists():
+        try:
+            record = json.loads(status.read_bytes())
+        except (OSError, json.JSONDecodeError):
+            return {"status": "incomplete", "reason": "invalid status manifest"}
+        if isinstance(record, dict) and record.get("status") == "complete":
+            return {"status": "complete", "manifest": "status.json"}
+        return {"status": "incomplete", "manifest": "status.json"}
+    if any(directory.iterdir()):
+        return {
+            "status": "incomplete",
+            "reason": "completion manifest missing; likely interrupted",
+        }
+    return {"status": "empty", "reason": "directory has no artifacts"}
+
+
 def provenance(active: bool = False) -> dict[str, Any]:
     try:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
@@ -70,6 +95,10 @@ def experiment(directory: Path, spec: dict[str, Any], *, allow_empty: bool = Fal
 
 
 def verify(directory: Path) -> None:
+    classification = classify(directory)
+    if classification["status"] != "complete":
+        reason = classification.get("reason", classification["status"])
+        raise ValueError(f"incomplete experiment: {reason}")
     record = json.loads((directory / "status.json").read_bytes())
     if record["status"] != "complete" or (directory / "failed.json").exists():
         raise ValueError("incomplete experiment")

@@ -14,12 +14,13 @@ See the architecture overview and verification commands in `README.md`. `contrac
 
 **Verified in code:** Position notional must be positive and finite; a flat sleeve cannot have an unrealized mark. Closing needs a position and post-startup snapshot and cannot consume an opening reservation. For one position, supplied asset and side must match and oppose it. Multiple unidentified positions require a corrected snapshot with unique IDs and marks summing to the sleeve mark within `1e-8`; synthetic unidentified entries coexist with independently identified snapshot legs. Partial releases cannot cross zero; completed releases reconcile within the snapshot tolerance. Partial closes retain notional until a later snapshot. Invalid fills and snapshots fault-halt.
 
-Canary entries respect price capacity; completed returns at or below −100% are accepted and positive cumulative returns saturate at the largest finite float. Negative marked sleeve equity persistently halts. A valid `reduce_only` intent bypasses ordinary core gates, but its accounting fill can still fail; an integrity halt blocks evaluation.
+Canary entries respect price capacity; completed returns at or below −100% are accepted and positive cumulative returns saturate at the largest finite float. Negative marked sleeve equity persistently halts. A `reduce_only` intent must match a recorded position by sleeve, asset, venue, collateral and opposing side, then bypasses ordinary core gates; its accounting fill can still fail. An integrity halt blocks evaluation of unmatched reductions.
 
 `RiskCore.evaluate` relies on the caller's `reduce_only` flag: after syntactic
-validation it approves before checking the clock, sleeve registration, or any
-existing position. It does not verify that the requested order actually reduces
-exposure. The caller and venue adapter must make that determination; a sidecar
+validation it checks for a recorded position with matching sleeve, asset, venue,
+collateral and opposing side, then bypasses the clock and ordinary risk gates.
+It rejects a ghost or oversized reduction. The venue adapter must still verify
+actual execution and residual exposure; a sidecar
 integrity halt can block evaluation before the core is called.
 
 Schema 10 saves positions, marks, reservation cap, recovery-flow accounting and latest sequenced cashflows, closes and capital flows. Version 5 saves positions without cashflow identity history; version 4 omits positions. Versions 1–6 with sleeves require independently reconciled close history, versions 1–7 capital history: each confirmation needs a fresh non-mismatched snapshot, no in-flight orders and separate fault acknowledgement. Positive v1–3 sleeves remain permanently fault-halted because clipped losses cannot be ruled out; zero-equity or insolvent legacy sleeves are rejected. Preserve state and reconcile externally.

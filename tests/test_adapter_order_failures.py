@@ -77,7 +77,10 @@ class AdapterOrderFailureTests(unittest.TestCase):
         entry = TradeIntent("A", "BTC", "venue", "USDC", "long", 3000.0)
         self.assertEqual(core.evaluate(entry, 1002.0).reason, "FAULT_HALT_OPERATOR_RESET_REQUIRED")
         exit_intent = TradeIntent("A", "BTC", "venue", "USDC", "short", 100.0, reduce_only=True)
-        self.assertEqual(core.evaluate(exit_intent, 1002.0).action, "ALLOW")
+        self.assertEqual(
+            core.evaluate(exit_intent, 1002.0).reason,
+            "REDUCE_ONLY_NO_MATCHING_POSITION",
+        )
 
     def test_transport_errors_remain_halted_until_reconciliation(self):
         for error_type in (TimeoutError, ConnectionError):

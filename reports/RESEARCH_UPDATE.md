@@ -613,6 +613,17 @@ non-atomic sidecar audit/checkpoint commits, and the lack of an explicit
 interruption manifest after hard termination. This freeze is an operational
 checkpoint, not a strategy result or a readiness decision.
 
+### Correctness review checkpoint
+
+The first offline correctness tranche is complete. `RiskCore` now requires a
+recorded position matching sleeve, canonical asset, venue, collateral and
+opposing side before approving `reduce_only`; it rejects ghost and oversized
+reductions while still allowing a matched emergency close through ordinary
+clock, telemetry and fault gates. The archive layer now classifies a directory
+with artifacts but no completion manifest as `incomplete` with an explicit
+interruption reason. Focused regression tests cover both changes. No result or
+readiness claim follows from these code checks.
+
 ## December evidence recovery
 
 The local `research_store/december-v1.zip` contains 144 files (6,682,612

@@ -146,3 +146,15 @@ The next implementation tranches are deliberately bounded:
 No future 72-hour collection is authorized until C6 passes and a new explicit
 authorization records the exact source, protocol, host continuity conditions,
 artifact destination, interruption policy and independent verification command.
+
+## Implementation Progress
+
+- **C1/C2 complete (2026-12-24):** V4-R1 halted and preserved; inventory,
+  trust boundaries and debt register committed.
+- **C3 in progress:** `RiskCore` now requires a matching recorded position for
+  `reduce_only` approval and rejects incompatible or oversized reductions while
+  preserving the emergency bypass for ordinary clock, telemetry and fault
+  gates. `research.archive.classify()` now identifies missing completion
+  manifests as `incomplete` rather than allowing a raw `FileNotFoundError`.
+- The sidecar durable commit protocol and shared research primitives remain
+  open findings; no live collection may resume while they are unresolved.

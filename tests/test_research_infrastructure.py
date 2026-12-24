@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from inverse_fragility.risk_core import RiskConfig
-from research.archive import digest, experiment, verify, write
+from research.archive import classify, digest, experiment, verify, write
 from research.boundaries import capture as capture_boundaries
 from research.boundaries import OFFSETS, STUDY, progress
 from research.boundary_depth import analyze, round_trip
@@ -93,6 +93,15 @@ class ResearchInfrastructure(unittest.TestCase):
             self.assertEqual(clock_rehearsal.progress(directory)["recorded_unverified"], 1)
             write(directory / "failed.json", {"error": "KeyboardInterrupt"})
             self.assertEqual(clock_rehearsal.progress(directory)["status"], "failed")
+
+    def test_archive_classifies_missing_completion_manifest(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "interrupted"
+            directory.mkdir()
+            write(directory / "specification.json", {"study": "test"})
+            self.assertEqual(classify(directory)["status"], "incomplete")
+            with self.assertRaisesRegex(ValueError, "completion manifest missing"):
+                verify(directory)
 
     @staticmethod
     def matched_sample(target, symbol):
