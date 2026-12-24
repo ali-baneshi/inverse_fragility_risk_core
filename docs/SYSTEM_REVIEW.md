@@ -137,6 +137,16 @@ any non-regular entry before completion verification. This keeps the manifest
 bound to ordinary directory contents without adding a general sandbox or
 archive format.
 
+### F-008 — Ownership lock paths could follow symlinks
+
+Status: **resolved on 2026-12-24**. `acquire_file_ownership()` previously used
+text-mode `Path.open()` for sibling lock files, so a pre-existing symlink at a
+lock path could redirect the open and advisory lock to an unrelated file. Lock
+creation now uses `O_NOFOLLOW`; a symlinked lock is rejected before opening its
+target, while documented state and audit symlink aliases continue to resolve to
+their canonical targets. This is local filesystem-boundary hardening, not a
+replacement for authenticated writers or protection from uncooperative users.
+
 ## Maintainability and Scope Debt
 
 - `RiskCore` combines validation, risk math, sleeve accounting, sequencing and
@@ -214,6 +224,10 @@ artifact destination, interruption policy and independent verification command.
   legacy nested `failure` field, unlike the top-level matched and clock error;
   normalizing that public shape requires a compatibility review. Failure
   injection now covers state-file replacement failure after audit publication.
+  Ownership lock creation now rejects pre-existing symlinked lock paths without
+  changing supported canonical state/audit symlink aliases. Hard-link aliases
+  remain explicitly unsupported and documented rather than silently treated as
+  equivalent ownership identities.
   Additional capture failure cases and compatibility refactors remain open; no
   live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`

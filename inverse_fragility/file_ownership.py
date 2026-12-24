@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
+import os
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Iterable
@@ -23,7 +25,24 @@ def acquire_file_ownership(paths: Iterable[Path]) -> ExitStack:
     try:
         for path in sorted(lock_paths):
             path.parent.mkdir(parents=True, exist_ok=True)
-            handle = stack.enter_context(path.open("a+", encoding="utf-8"))
+            try:
+                fd = os.open(
+                    path,
+                    os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+                    0o600,
+                )
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise OwnershipError(
+                        f"ownership lock must not be a symbolic link: {path}"
+                    ) from exc
+                raise
+            try:
+                handle = os.fdopen(fd, "a+", encoding="utf-8")
+            except BaseException:
+                os.close(fd)
+                raise
+            stack.enter_context(handle)
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:

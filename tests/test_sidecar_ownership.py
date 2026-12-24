@@ -75,6 +75,17 @@ class SidecarOwnershipTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "locked"):
                     SidecarEngine(state, audit)
 
+    def test_symlinked_ownership_lock_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "state.json"
+            lock_target = root / "unrelated.lock"
+            lock_target.write_text("untouched", encoding="utf-8")
+            (root / "state.json.lock").symlink_to(lock_target)
+            with self.assertRaisesRegex(RuntimeError, "symbolic link"):
+                SidecarEngine(state)
+            self.assertEqual(lock_target.read_text(encoding="utf-8"), "untouched")
+
     def test_cli_cannot_initialize_or_evaluate_while_engine_owns_state(self):
         with tempfile.TemporaryDirectory() as directory:
             state, audit = Path(directory) / "state.json", Path(directory) / "audit.jsonl"
