@@ -143,6 +143,25 @@ class SidecarIOIntegrityTests(unittest.TestCase):
         self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
         self.assertEqual(self.engine.handle("/acknowledge_fault", {"reason": "retry"}, now=1005.0)[0], 503)
 
+    def test_state_replace_failure_preserves_marker_and_halts_restart(self):
+        real_replace = os.replace
+
+        def fail_state_replace(source, destination):
+            if Path(destination) == self.state:
+                raise OSError("state replace failed")
+            real_replace(source, destination)
+
+        with patch("inverse_fragility.sidecar.os.replace", side_effect=fail_state_replace):
+            code, payload = self.engine.handle("/fill", self.cashflow(), now=1001.0)
+        self.assertEqual(code, 500, payload)
+        self.assertIn("state replace failed", payload["error"])
+        self.assertTrue(self.engine.commit_path.exists())
+        self.assertTrue(analyze_audit_log(self.audit).chain_valid)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.assertEqual(self.engine.startup_integrity_halt, "AUDIT_STATE_COMMIT_INCOMPLETE")
+        self.assertEqual(self.engine.handle("/acknowledge_fault", {"reason": "retry"}, now=1005.0)[0], 503)
+
     def test_rejection_checkpoint_failure_also_latches_integrity(self):
         with patch.object(self.engine, "_persist_atomic", side_effect=OSError("disk full")):
             code, payload = self.engine.handle("/snapshot", {

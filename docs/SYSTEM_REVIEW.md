@@ -165,10 +165,11 @@ artifact destination, interruption policy and independent verification command.
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
   Shared matched-protocol specification validation and incomplete-status
   reporting now live in `research/matched_common.py`; capture semantics remain
-  version-adapted. Broader failure injection and compatibility refactors remain
-  open; no live collection may resume while they are unresolved.
+  version-adapted. Failure injection now covers state-file replacement failure
+  after audit publication. Additional capture failure cases and compatibility
+  refactors remain open; no live collection may resume while they are unresolved.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
-  both pass all 11 suites, including 455 adapter/accounting tests, the
+  both pass all 11 suites, including 456 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
   Foundry. `ruff check .` passes. Mypy 2.5.0 passes the eight files configured
   in `pyproject.toml` from an isolated temporary target; it is not installed in
