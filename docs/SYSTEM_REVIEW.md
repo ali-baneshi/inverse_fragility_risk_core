@@ -166,5 +166,27 @@ artifact destination, interruption policy and independent verification command.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 455 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
-  Foundry. `ruff check .` passes. Mypy remains unrun because it is not installed
-  locally; CI's configured scope is recorded as a reproducibility debt.
+  Foundry. `ruff check .` passes. Mypy 2.5.0 passes the eight files configured
+  in `pyproject.toml` from an isolated temporary target; it is not installed in
+  the base environment, so CI still owns dependency provisioning.
+
+## Acceptance State
+
+The operational freeze and correctness/durability fixes are complete. The
+research infrastructure is **not ready for a new 72-hour run** because the
+bounded compatibility refactors and shared matched-protocol primitives have
+not yet been implemented and reviewed. Passing tests establish regression
+coverage, not venue truth, writer authenticity, or host/network continuity.
+
+Validation recorded on 2026-12-24:
+
+- `python3 run_all.py`: all 11 suites passed.
+- `python3 -O run_all.py`: all 11 suites passed.
+- `ruff check .`: passed.
+- Mypy 2.5.0, configured eight-file scope: passed.
+- Foundry: 61 Solidity tests passed through the runner.
+- `systemctl --user list-units --type=service 'research-*'`: no active project unit.
+
+Open before C6: compatibility-facade module splits, shared matched-protocol
+helpers, CI action/tool pinning, and a final review of unresolved paper,
+provenance and security limitations.

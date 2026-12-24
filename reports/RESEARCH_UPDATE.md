@@ -641,8 +641,13 @@ On December 24, 2026, both `python3 run_all.py` and `python3 -O run_all.py`
 passed all 11 verification suites. The run included 455 adapter/accounting
 tests, the 6,000-step adversarial invariant fuzzer, core hardening,
 fault-injection, research, hygiene and Foundry checks. `ruff check .` also
-passed. Mypy was not run because it is not installed in this environment; this
-remains an explicit CI/toolchain debt, not a claim of type-check completion.
+passed. Mypy was initially unavailable in the base environment, so its CI
+provisioning remains an explicit toolchain concern.
+
+An isolated Mypy 2.5.0 installation was then used without changing project
+dependencies; the eight files configured in `pyproject.toml` passed. The base
+environment still does not provide Mypy, so CI remains responsible for
+reproducible dependency provisioning.
 
 ## December evidence recovery
 
