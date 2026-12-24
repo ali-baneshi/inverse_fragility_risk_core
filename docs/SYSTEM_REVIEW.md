@@ -178,9 +178,10 @@ artifact destination, interruption policy and independent verification command.
 
 The operational freeze and correctness/durability fixes are complete. The
 research infrastructure is **not ready for a new 72-hour run** because the
-bounded compatibility refactors and shared matched-protocol primitives have
-not yet been implemented and reviewed. Passing tests establish regression
-coverage, not venue truth, writer authenticity, or host/network continuity.
+bounded compatibility refactors and remaining matched-protocol capture
+primitives have not yet been implemented and reviewed. Passing tests establish
+regression coverage, not venue truth, writer authenticity, or host/network
+continuity.
 
 Validation recorded on 2026-12-24:
 
