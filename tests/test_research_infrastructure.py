@@ -117,6 +117,20 @@ class ResearchInfrastructure(unittest.TestCase):
             })
             with self.assertRaisesRegex(ValueError, "path is not a directory"):
                 verify(not_directory)
+            linked_directory = Path(root) / "linked-directory"
+            linked_directory.symlink_to(directory, target_is_directory=True)
+            self.assertEqual(classify(linked_directory), {
+                "status": "missing", "reason": "path is a symbolic link",
+            })
+            symlinked = Path(root) / "symlinked-artifact"
+            with experiment(symlinked, {"study": "test"}):
+                write(symlinked / "payload.json", {"value": 1})
+                (symlinked / "payload-link.json").symlink_to(symlinked / "payload.json")
+            self.assertEqual(classify(symlinked), {
+                "status": "incomplete", "reason": "symbolic links are not supported",
+            })
+            with self.assertRaisesRegex(ValueError, "symbolic links are not supported"):
+                verify(symlinked)
             malformed = Path(root) / "malformed"
             malformed.mkdir()
             write(malformed / "status.json", {"status": "complete"})
