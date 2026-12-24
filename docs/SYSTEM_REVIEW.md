@@ -196,9 +196,10 @@ artifact destination, interruption policy and independent verification command.
   Shared matched-protocol specification validation and incomplete-status
   reporting now live in `research/matched_common.py` across V1–V4, while the
   archive failure parser is shared by matched, clock and boundary readers;
-  malformed failure manifests are explicit failures. Archive verification also
-  classifies non-directory paths instead of leaking a filesystem exception;
-  capture semantics remain version-adapted. Failure injection now covers state-file
+  malformed JSON and invalid-encoding failure manifests are explicit failures.
+  Archive verification also classifies non-directory paths and malformed status
+  encodings instead of leaking filesystem or decoder exceptions; capture
+  semantics remain version-adapted. Failure injection now covers state-file
   replacement failure after audit publication. Additional capture failure cases
   and compatibility refactors remain open; no live collection may resume while
   they are unresolved.
