@@ -232,7 +232,7 @@ class ResearchInfrastructure(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "artifact mismatch"):
                 matched_latency.analyze(directory)
             (directory / "status.json").unlink()
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaisesRegex(ValueError, "completion manifest missing"):
                 matched_latency.analyze(directory)
             other = Path(root) / "other"
             with experiment(other, {"study": "other"}):

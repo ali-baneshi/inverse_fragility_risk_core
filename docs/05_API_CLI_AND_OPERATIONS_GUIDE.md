@@ -19,7 +19,8 @@ Canary entries respect price capacity; completed returns at or below −100% are
 `RiskCore.evaluate` relies on the caller's `reduce_only` flag: after syntactic
 validation it checks for a recorded position with matching sleeve, asset, venue,
 collateral and opposing side, then bypasses the clock and ordinary risk gates.
-It rejects a ghost or oversized reduction. The venue adapter must still verify
+It rejects a ghost or incompatible reduction, but does not compare dollar
+notional with entry notional because market movement can change close value. The venue adapter must still verify
 actual execution and residual exposure; a sidecar
 integrity halt can block evaluation before the core is called.
 

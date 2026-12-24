@@ -65,7 +65,10 @@ position. A fresh core can therefore approve a reduction for a nonexistent
 position. This is a correctness and adapter-safety defect, not merely a
 documentation limitation. The intended invariant is preserved by allowing a
 matching reduction to bypass ordinary telemetry/fault gates, but a matching
-recorded exposure is required.
+recorded exposure is required. The core does not compare requested dollar
+notional with entry notional because market-price movement can make a valid
+close larger or smaller; the adapter and fill reconciliation remain responsible
+for actual quantity and residual exposure.
 
 ### F-002 — Sidecar persistence is fail-closed but not atomic
 
@@ -152,7 +155,7 @@ artifact destination, interruption policy and independent verification command.
 - **C1/C2 complete (2026-12-24):** V4-R1 halted and preserved; inventory,
   trust boundaries and debt register committed.
 - **C3 complete:** `RiskCore` now requires a matching recorded position for
-  `reduce_only` approval and rejects incompatible or oversized reductions while
+  `reduce_only` approval and rejects ghost or incompatible reductions while
   preserving the emergency bypass for ordinary clock, telemetry and fault
   gates. `research.archive.classify()` now identifies missing completion
   manifests as `incomplete` rather than allowing a raw `FileNotFoundError`.
@@ -160,3 +163,8 @@ artifact destination, interruption policy and independent verification command.
   marker and enter `AUDIT_STATE_COMMIT_INCOMPLETE` on restart if it remains.
   Shared research primitives, broader failure injection and compatibility
   refactors remain open; no live collection may resume while they are unresolved.
+- **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
+  both pass all 11 suites, including 455 adapter/accounting tests, the
+  6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
+  Foundry. `ruff check .` passes. Mypy remains unrun because it is not installed
+  locally; CI's configured scope is recorded as a reproducibility debt.

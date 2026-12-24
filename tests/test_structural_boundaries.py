@@ -41,9 +41,9 @@ class StructuralBoundaryTests(unittest.TestCase):
         wrong_side = TradeIntent("A", "BTC", "one", "USDC", "long", 100.0, reduce_only=True)
         self.assertEqual(core.evaluate(wrong_side, now=2.0).reason,
                          "REDUCE_ONLY_NO_MATCHING_POSITION")
-        oversized = TradeIntent("A", "BTC", "one", "USDC", "short", 4000.01, reduce_only=True)
-        self.assertEqual(core.evaluate(oversized, now=2.0).reason,
-                         "REDUCE_ONLY_EXCEEDS_POSITION")
+        marked_larger = TradeIntent("A", "BTC", "one", "USDC", "short", 4000.01, reduce_only=True)
+        self.assertEqual(core.evaluate(marked_larger, now=2.0).reason,
+                         "REDUCE_ONLY_MATCHED_POSITION")
 
     def test_matching_reduce_only_bypasses_clock_and_fault_gates(self):
         core = RiskCore(RiskConfig())

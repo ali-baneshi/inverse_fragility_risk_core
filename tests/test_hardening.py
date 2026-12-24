@@ -191,6 +191,12 @@ def test_slippage_is_side_aware() -> None:
 
 def test_clock_skew_blocks_new_risk_but_not_exits() -> None:
     core = _fresh_core()
+    core.on_snapshot(
+        1001.0, 10000.0,
+        [Position("A", "BTC", "venue", "USDC", "long", 100.0)],
+        {"BTC": 0.04},
+        sleeve_unrealized_pnl={"A": 0.0},
+    )
     blocked = core.evaluate(TradeIntent("A", "BTC", "venue", "USDC", "long", 100.0), 500.0)
     if not (blocked.action == "REJECT" and blocked.reason == "CLOCK_SKEW_DETECTED"):
         raise AssertionError()
@@ -1671,7 +1677,8 @@ def test_paper_independent_ledger_triggers_reconciliation_halt() -> None:
             },
             now=book.received_at + 2,
         )[1]
-        if not (allowed["action"] == "ALLOW"):
+        if not (allowed["action"] == "REJECT" and
+                allowed["reason"] == "REDUCE_ONLY_NO_MATCHING_POSITION"):
             raise AssertionError()
 
 
@@ -2262,6 +2269,12 @@ def test_suggest_vault_sweep_rejects_invalid_bounds() -> None:
 
 def test_reduce_only_preserves_sub_cent_dust() -> None:
     core = _fresh_core()
+    core.on_snapshot(
+        1000.5, 10000.0,
+        [Position("A", "BTC", "venue", "USDC", "short", 100.0)],
+        {"BTC": 0.04},
+        sleeve_unrealized_pnl={"A": 0.0},
+    )
     dust = core.evaluate(
         TradeIntent("A", "BTC", "venue", "USDC", "long", 0.001, 1.0, reduce_only=True),
         now=1001.0,
@@ -3718,7 +3731,7 @@ def test_reject_malformed_audit_io_failure_returns_500() -> None:
                 body = json.loads(response.read() or b"{}")
                 status = response.status
                 connection.close()
-            if not (status == 500):
+            if not (status == 503):
                 raise AssertionError(body)
             if not ("error" in body):
                 raise AssertionError()
@@ -3727,7 +3740,7 @@ def test_reject_malformed_audit_io_failure_returns_500() -> None:
             response = connection.getresponse()
             if not (response.status == 503):
                 raise AssertionError()
-            if not (json.loads(response.read())["reason"] == "RUNTIME_IO_FAILURE"):
+            if not (json.loads(response.read())["reason"] == "AUDIT_STATE_COMMIT_INCOMPLETE"):
                 raise AssertionError()
             connection.close()
             connection = http.client.HTTPConnection(host, port, timeout=3.0)
@@ -4494,7 +4507,7 @@ def test_sticky_fault_halt_survives_snapshot_and_requires_ack() -> None:
         code, decision = engine.handle(
             "/evaluate", {"intent": {**intent, "reduce_only": True}}, now=1005.0
         )
-        if not (code == 200 and decision["action"] == "ALLOW"):
+        if not (code == 200 and decision["reason"] == "REDUCE_ONLY_NO_MATCHING_POSITION"):
             raise AssertionError()
         code, _ = engine.handle("/acknowledge_fault", {"reason": ""}, now=1006.0)
         if not (code == 400):

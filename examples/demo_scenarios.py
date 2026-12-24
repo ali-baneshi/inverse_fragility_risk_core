@@ -55,7 +55,7 @@ def run_demos() -> None:
 
     # 5. Stale telemetry rejects NEW entry, yet ALWAYS ALLOWS reduce-only exit!
     d5_new = core.evaluate(TradeIntent("meanrev_B", "BTC", "venue_B", "USDT", "short", 500.0), now=t + 60)
-    d5_exit = core.evaluate(TradeIntent("trend_A", "BTC", "venue_A", "USDC", "short", 1500.0, reduce_only=True), now=t + 60)
+    d5_exit = core.evaluate(TradeIntent("trend_A", "ETH", "venue_A", "USDC", "long", 1e-8, reduce_only=True), now=t + 60)
     if not (d5_new.action == "REJECT" and d5_exit.action == "ALLOW"):
         raise AssertionError()
     print(f"[5a] Stale telemetry NEW entry -> {d5_new.action:6s} | {d5_new.reason}")

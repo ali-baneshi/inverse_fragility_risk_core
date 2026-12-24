@@ -601,6 +601,9 @@ class _Fuzzer:
             raise AssertionError()
 
         if reduce_only:
+            if dec.reason == "REDUCE_ONLY_NO_MATCHING_POSITION":
+                self.counts["reduce_unmatched"] = self.counts.get("reduce_unmatched", 0) + 1
+                return
             if not (dec.action == "ALLOW" and dec.order_id is None):
                 raise AssertionError(f"Blocked reduce_only exit: {dec}")
             self.counts["reduce_eval"] += 1

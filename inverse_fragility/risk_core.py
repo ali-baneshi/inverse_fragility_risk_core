@@ -1485,11 +1485,6 @@ class RiskCore:
         capacity = math.fsum(position.notional for position in matches)
         if not math.isfinite(capacity) or capacity <= 0.0:
             return 0.0, "REDUCE_ONLY_NO_MATCHING_POSITION"
-        if intent.desired_notional > capacity and not math.isclose(
-            intent.desired_notional, capacity, rel_tol=0.0,
-            abs_tol=max(1e-9, 4 * math.ulp(capacity)),
-        ):
-            return capacity, "REDUCE_ONLY_EXCEEDS_POSITION"
         return capacity, None
 
     def evaluate(self, intent: TradeIntent, now: float) -> Decision:

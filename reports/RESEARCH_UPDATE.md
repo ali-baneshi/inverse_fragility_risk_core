@@ -617,7 +617,7 @@ checkpoint, not a strategy result or a readiness decision.
 
 The first offline correctness tranche is complete. `RiskCore` now requires a
 recorded position matching sleeve, canonical asset, venue, collateral and
-opposing side before approving `reduce_only`; it rejects ghost and oversized
+opposing side before approving `reduce_only`; it rejects ghost and incompatible
 reductions while still allowing a matched emergency close through ordinary
 clock, telemetry and fault gates. The archive layer now classifies a directory
 with artifacts but no completion manifest as `incomplete` with an explicit
@@ -634,6 +634,15 @@ directory sync leave the marker and force
 this marker is not a distributed transaction and does not authenticate writers.
 Focused I/O, cashflow and capital-flow replay suites pass. Shared research
 primitive extraction and broader acceptance checks remain open.
+
+### Validation checkpoint
+
+On December 24, 2026, both `python3 run_all.py` and `python3 -O run_all.py`
+passed all 11 verification suites. The run included 455 adapter/accounting
+tests, the 6,000-step adversarial invariant fuzzer, core hardening,
+fault-injection, research, hygiene and Foundry checks. `ruff check .` also
+passed. Mypy was not run because it is not installed in this environment; this
+remains an explicit CI/toolchain debt, not a claim of type-check completion.
 
 ## December evidence recovery
 
