@@ -19,11 +19,11 @@ one remained incomplete. See `research/PREREGISTRATION.md` and
 
 The operational review is recorded in [`SYSTEM_REVIEW.md`](SYSTEM_REVIEW.md).
 The live V4-R1 collector was halted and its incomplete archive was preserved on
-December 24, 2026. No new 72-hour collection is authorized until the review's
-C6 acceptance gate passes and a separate authorization records the exact
-source, protocol, host-continuity conditions, destination, interruption policy
-and independent verification command. The deferred refactors listed below are
-review work, not permission to expand the research system or resume collection.
+December 24, 2026. C6 now authorizes exactly one fresh, read-only
+`matched-v4-r2-20261224` collection under `docs/LIVE_RUN_AUTHORIZATION.md`.
+This bounded study is not production approval, does not authorize a restart or
+resume of V4-R1, and does not authorize any second run. The deferred refactors
+listed below remain review boundaries, not permission to expand the system.
 
 | Milestone | Status | Remaining work |
 | --- | --- | --- |

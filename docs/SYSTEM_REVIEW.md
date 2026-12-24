@@ -1,6 +1,6 @@
 # System Review and Simplification Register
 
-Status: **operationally halted for review**  
+Status: **one bounded live research run authorized; not production-ready**
 Freeze timestamp: **2026-12-24T04:10:43Z**  
 Review baseline: Git `71bcd09b82357a58e3c523256bd240990bf364a1`
 Latest review checkpoint: current `HEAD` (unsigned commits)
@@ -198,9 +198,10 @@ The next implementation tranches are deliberately bounded:
 | C5 simplification | compatibility boundaries and focused suite results | unsigned |
 | C6 acceptance | full suite, optimized suite, Ruff, Mypy scope, Foundry and go/no-go | unsigned |
 
-No future 72-hour collection is authorized until C6 passes and a new explicit
-authorization records the exact source, protocol, host continuity conditions,
-artifact destination, interruption policy and independent verification command.
+No general production or repeated 72-hour collection is authorized. The single
+bounded authorization in `docs/LIVE_RUN_AUTHORIZATION.md` applies only to
+`matched-v4-r2-20261224`; a new source, host, destination or run requires a new
+review and explicit authorization.
 
 ## Implementation Progress
 
@@ -240,9 +241,11 @@ artifact destination, interruption policy and independent verification command.
   not justified: V1–V4 capture and audit semantics differ, and a facade-only
   split would add import and drift risk without a new invariant. No expansion
   or generic capture engine is approved.
-- **C6 pending:** Final paper, provenance and security review plus an explicit
-  go/no-go record remain open; no live collection may resume while they are
-  unresolved.
+- **C6 complete for one bounded run (2026-12-24):** The final paper,
+  provenance and security limitations are recorded, all validation gates pass,
+  and `docs/LIVE_RUN_AUTHORIZATION.md` fixes the exact read-only protocol,
+  source-snapshot, destination, interruption and verification rules. This does
+  not make the paper runner production-ready or authorize any second run.
 - **Validation checkpoint:** `python3 run_all.py` and `python3 -O run_all.py`
   both pass all 11 suites, including 460 adapter/accounting tests, the
   6,000-step adversarial fuzzer, fault injection, research checks, hygiene and
@@ -252,12 +255,12 @@ artifact destination, interruption policy and independent verification command.
 
 ## Acceptance State
 
-The operational freeze and correctness/durability fixes are complete. The
-research infrastructure is **not ready for a new 72-hour run** because the
-final paper, provenance and security review plus an explicit go/no-go record
-remain open. Capture semantics remain version-adapted by design. Passing tests
-establish regression coverage, not venue truth, writer authenticity, or
-host/network continuity.
+The operational freeze, bounded correctness/durability review and C6 acceptance
+are complete for the one authorized read-only run. The research infrastructure
+is **not production-ready**: capture semantics remain version-adapted, public
+data do not prove venue truth, local hashes do not authenticate writers, and
+paper execution does not establish live-money safety. Passing tests establish
+regression coverage, not venue truth or host/network continuity.
 
 Validation recorded on 2026-12-24:
 
@@ -268,8 +271,8 @@ Validation recorded on 2026-12-24:
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
-Open before C6: final review of unresolved paper, provenance and security
-limitations, followed by an explicit authorization if and only if every gate
-passes. Compatibility-facade splits and generic capture refactoring are
+Open before any future run: a new review and explicit authorization. The
+remaining paper, provenance and security limitations are documented rather
+than hidden; compatibility-facade splits and generic capture refactoring are
 explicitly deferred to avoid over-engineering. CI action references and
 developer tool versions are immutable in the workflow and project metadata.
