@@ -1,14 +1,15 @@
-# Bounded Live Research Preauthorization
+# Bounded Live Research Authorization
 
-Status: **not authorized; operational review remains open**
-Last reviewed: **2026-12-24**
+Authorization ID: `matched-v4-24h-r1-20261224`
+Status: **authorized for one bounded public-data collection only**
+Issued: **2026-12-24**
 
-This document is a preauthorization template only. No live collector may start
-from it. A future run requires explicit user approval after the corrected
-24-hour protocol, source snapshot, validation results and destination are
-recorded in a new machine-readable authorization.
+The user explicitly authorized this one read-only 24-hour measurement-window
+collection after the review, protocol implementation and validation gates
+completed. This is not production or trading approval, and it does not permit
+any second run or any change to the frozen scope.
 
-## Fixed scope for the pending review
+## Fixed scope
 
 - Protocol: `research/MATCHED_PROTOCOL_V4_24H.md`, study
   `matched_timing_v4_24h`.
@@ -26,14 +27,14 @@ recorded in a new machine-readable authorization.
 - Destination: a new, nonexistent directory under
   `research_store/experiments/`; never reuse `matched-v4-r1` or any prior run.
 
-## Required gates before authorization
+## Launch evidence
 
-1. The system remains halted and no research process or service is active.
-2. The 24-hour protocol and verifier pass focused and full validation.
-3. Current documents contain no active 72-hour authorization claim.
-4. The preserved V4-R1 archive remains classified as incomplete.
-5. A fresh source snapshot, digest, host preflight and destination are recorded.
-6. The user explicitly authorizes the exact run after reviewing those records.
+- Source snapshot, archive digest, host preflight and destination are recorded
+  in `research_store/live_authorizations/matched-v4-24h-r1-20261224.json`.
+- The frozen source snapshot is made from the final unsigned commit immediately
+  before launch.
+- The preserved V4-R1 archive remains incomplete and is not resumed, backfilled
+  or pooled with this run.
 
 ## Interruption policy
 
@@ -59,5 +60,6 @@ The second command must report `verified matched V4-24h windows`; otherwise the
 archive is not interpretable. Preserve the source snapshot, authorization,
 completion-manifest digest and verifier output together.
 
-No authorization ID, launch command, destination or machine-readable approval
-is valid until the user explicitly approves the completed review.
+This authorization is void for a changed protocol, source snapshot, host,
+destination or second run. Any further collection requires a new review and
+explicit authorization.

@@ -1,6 +1,6 @@
 # System Review and Simplification Register
 
-Status: **operationally halted for review; no live run authorized**
+Status: **one bounded 24-hour live research run authorized; not production-ready**
 Freeze timestamp: **2026-12-24T04:10:43Z**  
 Review baseline: Git `71bcd09b82357a58e3c523256bd240990bf364a1`
 Latest review checkpoint: current `HEAD` (unsigned commits)
@@ -241,11 +241,11 @@ user authorization.
   not justified: V1–V4 capture and audit semantics differ, and a facade-only
   split would add import and drift risk without a new invariant. No expansion
   or generic capture engine is approved.
-- **C6 pending explicit go/no-go (2026-12-24):** The prior 72-hour
+- **C6 authorized for one bounded run (2026-12-24):** The prior 72-hour
   authorization was withdrawn before launch. The fixed 24-hour protocol,
   verifier, documentation reconciliation and validation evidence are complete;
-  only explicit user authorization remains outstanding. No live collection may
-  start while this gate is open.
+  this authorization permits exactly one fresh read-only collection and does
+  not make the system production-ready or authorize a second run.
 - **24-hour protocol complete:** `matched_timing_v4_24h` is a separate
   four-block adapter with 241 targets and independent verification; historical
   V4 remains frozen and no live authorization exists.
@@ -258,9 +258,9 @@ user authorization.
 
 ## Acceptance State
 
-The operational freeze, bounded correctness/durability review and corrected
-24-hour protocol validation are complete, but C6 remains open for explicit user
-go/no-go. The research infrastructure is **not production-ready**: capture
+The operational freeze, bounded correctness/durability review, corrected
+24-hour protocol validation and explicit bounded authorization are complete for
+one read-only collection. The research infrastructure is **not production-ready**: capture
 semantics remain version-adapted, public data do not prove venue truth, local
 hashes do not authenticate writers, and paper execution does not establish
 live-money safety. Passing tests establish regression coverage, not venue truth
@@ -277,9 +277,8 @@ Validation recorded on 2026-12-24:
 - Foundry: 61 Solidity tests passed through the runner.
 - `systemctl --user list-units --type=service 'research-*'`: no active project unit.
 
-Open before any future run: obtain explicit user authorization for the exact
-24-hour run after the completed review evidence is inspected. The remaining
-paper, provenance and security limitations are
+Open before any future run: obtain a new review and explicit authorization for
+any second collection. The remaining paper, provenance and security limitations are
 documented rather than hidden; compatibility-facade splits and generic capture
 refactoring remain explicitly deferred to avoid over-engineering. CI action
 references and developer tool versions are immutable in the workflow and
